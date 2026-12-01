@@ -2,6 +2,19 @@
 
 OpenDetective is an open-source, evidence-grounded investigative environment for criminal, corporate, fraud, and OSINT investigations.
 
+## Run the desktop development build
+
+Use Node.js 22.12 or later. From the repository root, run:
+
+```sh
+npm ci
+npm start
+```
+
+Choose **New case**, enter a title, and select **Create case**. The case is stored locally. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it.
+
+The sections below describe the earlier terminal-first design.
+
 ## What OpenDetective does
 
 - Create and manage investigation cases.

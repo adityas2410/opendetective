@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "rootDir": "desktop",
+    "outDir": "dist/main"
+  },
+  "include": ["desktop/*.cts", "desktop/cases.ts"]
+}

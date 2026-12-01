@@ -7,7 +7,12 @@ __pycache__/
 htmlcov/
 dist/
 build/
+node_modules/
 *.egg-info/
 data/
 cases/
+
+# Local planning and research notes
+/REQUIREMENTS.md
+/RESEARCH.md
 
