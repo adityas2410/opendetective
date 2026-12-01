@@ -32,3 +32,20 @@ input { width: 100%; padding: 10px 12px; border: 1px solid #52636c; border-radiu
 .case { display: flex; justify-content: space-between; gap: 20px; text-align: left; width: 100%; padding: 16px; color: inherit; background: transparent; border: 0; overflow-wrap: anywhere; }
 .case:hover:enabled { background: #1d252a; }
 [role="alert"] { color: #ffbfb3; }
+.evidence-panel { margin-top: 32px; border-top: 1px solid #2d373d; }
+.evidence-files { margin-top: 8px; }
+.evidence-row { display: flex; align-items: center; }
+.evidence-row:has([aria-pressed="true"]) { background: #253239; }
+.evidence-row .case { min-width: 0; }
+.preview { padding: 16px; border: 1px solid #39464d; border-radius: 10px; overflow-wrap: anywhere; }
+.preview h3 { margin: 0 0 16px; }
+.remove-evidence { flex: none; margin-right: 12px; padding: 6px 10px; color: #ffbfb3; }
+.preview-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.preview-controls label { margin: 0; }
+.preview-controls select { font: inherit; }
+.image-preview, .pdf-page { display: block; max-width: 100%; height: auto; margin: auto; }
+.pdf-page { background: white; }
+.text-preview { white-space: pre-wrap; margin: 0; }
+.table-scroll { overflow-x: auto; }
+.table-scroll table { border-collapse: collapse; width: 100%; }
+.table-scroll td, .table-scroll th { border: 1px solid #39464d; padding: 6px 10px; white-space: pre-wrap; }

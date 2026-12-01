@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MAX_TITLE_LENGTH, type CaseRecord, type CasesApi } from '../cases';
+import { EvidenceView } from './evidence-view';
 import './styles.css';
 
 declare global {
@@ -63,6 +64,7 @@ function App() {
             <p className="muted">Created <time dateTime={activeCase.createdAt}>
               {new Date(activeCase.createdAt).toLocaleDateString(undefined, { dateStyle: 'long' })}
             </time></p>
+            <EvidenceView key={activeCase.id} caseId={activeCase.id} />
           </section>
         ) : (
           <section aria-labelledby="case-list-title">

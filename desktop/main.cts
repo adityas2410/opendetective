@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MAX_TITLE_LENGTH, type CaseRecord } from './cases.js';
+import { registerEvidence } from './evidence-store.cjs';
 
 function openWindow() {
   const window = new BrowserWindow({
@@ -35,6 +36,7 @@ void app.whenReady().then(() => {
       createdAt TEXT NOT NULL
     ) STRICT
   `);
+  registerEvidence(database, dataDirectory);
 
   const list = database.prepare('SELECT id, title, createdAt FROM cases ORDER BY createdAt DESC, id');
   const insert = database.prepare('INSERT INTO cases (id, title, createdAt) VALUES (?, ?, ?)');
