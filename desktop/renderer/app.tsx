@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MAX_TITLE_LENGTH, type CaseRecord, type CasesApi } from '../cases';
 import { EvidenceView } from './evidence-view';
+import { ConfirmationDialog } from './confirmation-dialog';
 import './styles.css';
 
 declare global {
@@ -18,6 +19,9 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [confirmingDeletion, setConfirmingDeletion] = useState(false);
+  const [deletingCase, setDeletingCase] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   async function loadCases() {
     setLoading(true);
@@ -53,18 +57,50 @@ function App() {
     }
   }
 
+  async function deleteCase(record: CaseRecord) {
+    if (deletingCase) return;
+    setConfirmingDeletion(false);
+    setDeletingCase(true);
+    setDeleteError('');
+    try {
+      await window.cases.delete(record.id);
+      setCases((previous) => previous.filter((entry) => entry.id !== record.id));
+      setActiveCase(undefined);
+    } catch (failure) {
+      setDeleteError(failure instanceof Error && failure.message.includes('Wait for the evidence import')
+        ? 'Wait for the evidence import to finish, then try again.'
+        : 'Could not finish deleting this case. Try again.');
+    } finally {
+      setDeletingCase(false);
+    }
+  }
+
   return (
     <>
       <header className="topbar">OpenDetective</header>
       <main>
         {activeCase ? (
           <section aria-labelledby="case-title">
-            <button className="secondary" onClick={() => setActiveCase(undefined)}>← All cases</button>
+            <div className="heading case-toolbar">
+              <button className="secondary" disabled={deletingCase} onClick={() => {
+                setDeleteError('');
+                setActiveCase(undefined);
+              }}>← All cases</button>
+              <button className="secondary case-delete" disabled={deletingCase}
+                onClick={() => setConfirmingDeletion(true)}>
+                {deletingCase ? 'Deleting…' : 'Delete case'}
+              </button>
+            </div>
             <h1 id="case-title">{activeCase.title}</h1>
+            {deleteError && <p role="alert">{deleteError}</p>}
             <p className="muted">Created <time dateTime={activeCase.createdAt}>
               {new Date(activeCase.createdAt).toLocaleDateString(undefined, { dateStyle: 'long' })}
             </time></p>
             <EvidenceView key={activeCase.id} caseId={activeCase.id} />
+            {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
+              description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."
+              action="Delete case" onCancel={() => setConfirmingDeletion(false)}
+              onConfirm={() => void deleteCase(activeCase)} />}
           </section>
         ) : (
           <section aria-labelledby="case-list-title">

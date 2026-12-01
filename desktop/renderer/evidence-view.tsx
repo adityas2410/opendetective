@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { parse } from 'csv-parse/browser/esm/sync';
 import { evidenceFormats, type EvidenceApi, type EvidenceRecord } from '../evidence';
+import { ConfirmationDialog } from './confirmation-dialog';
 
 const PdfPreview = lazy(() => import('./pdf-preview'));
 
@@ -106,38 +107,6 @@ function FilePreview({ caseId, file }: { caseId: string; file: EvidenceRecord })
   );
 }
 
-function RemoveEvidenceDialog({ file, onCancel, onConfirm }: {
-  file: EvidenceRecord;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const cancelButton = useRef<HTMLButtonElement>(null);
-
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    element.showModal();
-    cancelButton.current?.focus();
-    return () => element.close();
-  }, []);
-
-  return (
-    <dialog ref={dialog} className="remove-dialog" aria-labelledby="remove-title"
-      aria-describedby="remove-description" onCancel={(event) => {
-        event.preventDefault();
-        onCancel();
-      }}>
-      <h2 id="remove-title">Remove “{file.name}”?</h2>
-      <p id="remove-description">This deletes the copy saved in this case. Your original file stays where it is.</p>
-      <div className="actions">
-        <button ref={cancelButton} className="secondary" onClick={onCancel}>Cancel</button>
-        <button className="danger" onClick={onConfirm}>Remove</button>
-      </div>
-    </dialog>
-  );
-}
-
 export function EvidenceView({ caseId }: { caseId: string }) {
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [active, setActive] = useState<EvidenceRecord>();
@@ -216,7 +185,9 @@ export function EvidenceView({ caseId }: { caseId: string }) {
         ))}
       </ul>}
       {active && <FilePreview key={active.id} caseId={caseId} file={active} />}
-      {pendingRemoval && <RemoveEvidenceDialog file={pendingRemoval}
+      {pendingRemoval && <ConfirmationDialog title={`Remove “${pendingRemoval.name}”?`}
+        description="This deletes the copy saved in this case. Your original file stays where it is."
+        action="Remove"
         onCancel={() => setPendingRemoval(undefined)}
         onConfirm={() => void removeFile(pendingRemoval)} />}
     </section>

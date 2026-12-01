@@ -22,6 +22,9 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string) 
     CREATE TABLE IF NOT EXISTS pending_evidence_removals (
       id TEXT PRIMARY KEY NOT NULL REFERENCES evidence(id) ON DELETE CASCADE
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS pending_case_deletions (
+      caseId TEXT PRIMARY KEY NOT NULL REFERENCES cases(id) ON DELETE CASCADE
+    ) STRICT;
   `);
   const findCase = database.prepare('SELECT id FROM cases WHERE id = ?');
   const list = database.prepare(
@@ -34,6 +37,35 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string) 
   const markForRemoval = database.prepare('INSERT OR IGNORE INTO pending_evidence_removals (id) VALUES (?)');
   const forgetRemoval = database.prepare('DELETE FROM pending_evidence_removals WHERE id = ?');
   const removeRecord = database.prepare('DELETE FROM evidence WHERE caseId = ? AND id = ?');
+  const markCaseForDeletion = database.prepare('INSERT OR IGNORE INTO pending_case_deletions (caseId) VALUES (?)');
+  const findPendingCase = database.prepare('SELECT caseId FROM pending_case_deletions WHERE caseId = ?');
+  const deleteCaseEvidence = database.prepare('DELETE FROM evidence WHERE caseId = ?');
+  const deleteCase = database.prepare('DELETE FROM cases WHERE id = ?');
+  const importsInProgress = new Set<string>();
+
+  function finishCaseDeletion(caseId: string) {
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(caseId)) {
+      throw new Error('Invalid case ID.');
+    }
+    rmSync(join(dataDirectory, 'evidence', caseId), { recursive: true, force: true });
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      deleteCaseEvidence.run(caseId);
+      deleteCase.run(caseId);
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  for (const { caseId } of database.prepare('SELECT caseId FROM pending_case_deletions').all()) {
+    try {
+      finishCaseDeletion(caseId as string);
+    } catch (error) {
+      console.error('Could not finish deleting case:', error);
+    }
+  }
 
   function finishRemoval(caseId: string, id: string) {
     try {
@@ -71,20 +103,31 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string) 
     requireCase(caseId);
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) throw new Error('The case window is unavailable.');
+    if (importsInProgress.has(caseId) || findPendingCase.get(caseId)) {
+      throw new Error('Another operation is in progress for this case.');
+    }
+    importsInProgress.add(caseId);
+    try {
+      const selection = await dialog.showOpenDialog(window, {
+        title: 'Import evidence',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Evidence files', extensions: Object.keys(evidenceFormats) }],
+      });
+      if (selection.canceled) return { files: [], errors: [] };
+      requireCase(caseId);
+      return await importFiles(caseId, selection.filePaths);
+    } finally {
+      importsInProgress.delete(caseId);
+    }
+  });
 
-    const selection = await dialog.showOpenDialog(window, {
-      title: 'Import evidence',
-      properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Evidence files', extensions: Object.keys(evidenceFormats) }],
-    });
-
+  async function importFiles(caseId: string, filePaths: string[]) {
     const files: EvidenceRecord[] = [];
     const errors: string[] = [];
-    if (selection.canceled) return { files, errors };
     const directory = join(dataDirectory, 'evidence', caseId);
     await mkdir(directory, { recursive: true });
 
-    for (const source of selection.filePaths) {
+    for (const source of filePaths) {
       const name = basename(source);
       const extension = extname(name).slice(1).toLowerCase();
       if (!Object.hasOwn(evidenceFormats, extension)) {
@@ -111,7 +154,7 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string) 
       }
     }
     return { files, errors };
-  });
+  }
 
   ipcMain.handle('evidence:read', async (_event, caseId: unknown, id: unknown) => {
     requireCase(caseId);
@@ -141,5 +184,13 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string) 
       markForRemoval.run(id);
       finishRemoval(caseId, id);
     }
+  });
+
+  ipcMain.handle('cases:delete', (_event, caseId: unknown) => {
+    if (typeof caseId !== 'string') throw new Error('Case not found.');
+    if (!findCase.get(caseId)) return;
+    if (importsInProgress.has(caseId)) throw new Error('Wait for the evidence import to finish.');
+    markCaseForDeletion.run(caseId);
+    finishCaseDeletion(caseId);
   });
 }

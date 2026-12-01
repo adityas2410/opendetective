@@ -5,6 +5,7 @@ import type { EvidenceApi } from './evidence.js';
 contextBridge.exposeInMainWorld('cases', {
   list: () => ipcRenderer.invoke('cases:list'),
   create: (title) => ipcRenderer.invoke('cases:create', title),
+  delete: (caseId) => ipcRenderer.invoke('cases:delete', caseId),
 } satisfies CasesApi);
 
 contextBridge.exposeInMainWorld('evidence', {
