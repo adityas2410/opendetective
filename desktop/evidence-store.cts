@@ -27,7 +27,7 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string) 
   const list = database.prepare(
     'SELECT id, name, format, importedAt FROM evidence WHERE caseId = ? ORDER BY importedAt DESC, id',
   );
-  const find = database.prepare('SELECT name FROM evidence WHERE caseId = ? AND id = ?');
+  const find = database.prepare('SELECT id FROM evidence WHERE caseId = ? AND id = ?');
   const insert = database.prepare(
     'INSERT INTO evidence (id, caseId, name, format, importedAt) VALUES (?, ?, ?, ?, ?)',
   );
@@ -134,27 +134,12 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string) 
     }
   });
 
-  ipcMain.handle('evidence:remove', async (event, caseId: unknown, id: unknown) => {
+  ipcMain.handle('evidence:remove', (_event, caseId: unknown, id: unknown) => {
     requireCase(caseId);
     if (typeof id !== 'string') throw new Error('Evidence not found.');
-    const record = find.get(caseId, id);
-    if (!record) return true;
-    const window = BrowserWindow.fromWebContents(event.sender);
-    if (!window) throw new Error('The case window is unavailable.');
-
-    const { response } = await dialog.showMessageBox(window, {
-      type: 'warning',
-      message: 'Remove this file from the case?',
-      detail: `${record.name}\n\nOpenDetective will delete its saved copy. The original file will stay where it is.`,
-      buttons: ['Cancel', 'Remove'],
-      defaultId: 0,
-      cancelId: 0,
-    });
-    if (response !== 1) return false;
     if (find.get(caseId, id)) {
       markForRemoval.run(id);
       finishRemoval(caseId, id);
     }
-    return true;
   });
 }

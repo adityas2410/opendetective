@@ -40,6 +40,20 @@ input { width: 100%; padding: 10px 12px; border: 1px solid #52636c; border-radiu
 .preview { padding: 16px; border: 1px solid #39464d; border-radius: 10px; overflow-wrap: anywhere; }
 .preview h3 { margin: 0 0 16px; }
 .remove-evidence { flex: none; margin-right: 12px; padding: 6px 10px; color: #ffbfb3; }
+.remove-dialog {
+  width: min(440px, calc(100% - 48px));
+  padding: 24px;
+  color: inherit;
+  background: #192126;
+  border: 1px solid #39464d;
+  border-radius: 10px;
+  box-shadow: 0 16px 48px #0008;
+}
+.remove-dialog::backdrop { background: #080c10b3; }
+.remove-dialog h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
+.remove-dialog p { color: #acb8c0; line-height: 1.5; margin: 10px 0 20px; }
+.danger { border: 1px solid transparent; border-radius: 7px; padding: 9px 15px; font-weight: 600; background: #ffbfb3; color: #351913; }
+.danger:hover { background: #ffab9a; }
 .preview-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .preview-controls label { margin: 0; }
 .preview-controls select { font: inherit; }

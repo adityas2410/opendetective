@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { parse } from 'csv-parse/browser/esm/sync';
 import { evidenceFormats, type EvidenceApi, type EvidenceRecord } from '../evidence';
 
@@ -106,11 +106,44 @@ function FilePreview({ caseId, file }: { caseId: string; file: EvidenceRecord })
   );
 }
 
+function RemoveEvidenceDialog({ file, onCancel, onConfirm }: {
+  file: EvidenceRecord;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    element.showModal();
+    cancelButton.current?.focus();
+    return () => element.close();
+  }, []);
+
+  return (
+    <dialog ref={dialog} className="remove-dialog" aria-labelledby="remove-title"
+      aria-describedby="remove-description" onCancel={(event) => {
+        event.preventDefault();
+        onCancel();
+      }}>
+      <h2 id="remove-title">Remove “{file.name}”?</h2>
+      <p id="remove-description">This deletes the copy saved in this case. Your original file stays where it is.</p>
+      <div className="actions">
+        <button ref={cancelButton} className="secondary" onClick={onCancel}>Cancel</button>
+        <button className="danger" onClick={onConfirm}>Remove</button>
+      </div>
+    </dialog>
+  );
+}
+
 export function EvidenceView({ caseId }: { caseId: string }) {
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [active, setActive] = useState<EvidenceRecord>();
   const [importing, setImporting] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState<EvidenceRecord>();
   const [errors, setErrors] = useState<string[]>([]);
 
   useEffect(() => {
@@ -141,13 +174,13 @@ export function EvidenceView({ caseId }: { caseId: string }) {
 
   async function removeFile(file: EvidenceRecord) {
     if (removing || importing) return;
+    setPendingRemoval(undefined);
     setRemoving(true);
     setErrors([]);
     try {
-      if (await window.evidence.remove(caseId, file.id)) {
-        setFiles((current) => current?.filter((entry) => entry.id !== file.id));
-        setActive((current) => current?.id === file.id ? undefined : current);
-      }
+      await window.evidence.remove(caseId, file.id);
+      setFiles((current) => current?.filter((entry) => entry.id !== file.id));
+      setActive((current) => current?.id === file.id ? undefined : current);
     } catch {
       setErrors([`${file.name}: could not remove the saved copy. Try again.`]);
     } finally {
@@ -159,7 +192,8 @@ export function EvidenceView({ caseId }: { caseId: string }) {
     <section className="evidence-panel" aria-labelledby="evidence-title">
       <div className="heading">
         <h2 id="evidence-title">Evidence</h2>
-        <button className="primary" disabled={!files || importing || removing} onClick={() => void importFiles()}>
+        <button className="primary" disabled={!files || importing || removing}
+          onClick={() => void importFiles()}>
           {importing ? 'Importing…' : 'Import evidence'}
         </button>
       </div>
@@ -174,7 +208,7 @@ export function EvidenceView({ caseId }: { caseId: string }) {
             </button>
             {active?.id === file.id && (
               <button className="secondary remove-evidence" aria-label={`Remove ${file.name}`}
-                disabled={removing || importing} onClick={() => void removeFile(file)}>
+                disabled={removing || importing} onClick={() => setPendingRemoval(file)}>
                 {removing ? 'Removing…' : 'Remove'}
               </button>
             )}
@@ -182,6 +216,9 @@ export function EvidenceView({ caseId }: { caseId: string }) {
         ))}
       </ul>}
       {active && <FilePreview key={active.id} caseId={caseId} file={active} />}
+      {pendingRemoval && <RemoveEvidenceDialog file={pendingRemoval}
+        onCancel={() => setPendingRemoval(undefined)}
+        onConfirm={() => void removeFile(pendingRemoval)} />}
     </section>
   );
 }
