@@ -8,7 +8,7 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; }
-button, input { font: inherit; }
+button, input, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }
 :focus-visible { outline: 2px solid #9ce8d2; outline-offset: 4px; }
@@ -21,11 +21,14 @@ h1 { margin: 0; font-size: 2.25rem; letter-spacing: -.035em; overflow-wrap: anyw
 .secondary { color: inherit; background: #1d252a; border: 1px solid #39464d; }
 .case-toolbar { margin-bottom: 24px; }
 .case-delete { color: #ffbfb3; }
+.case-description { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .muted, .empty { color: #acb8c0; }
 .empty { padding: 26px 0; border-top: 1px solid #2d373d; }
 form { margin-top: 24px; border: 1px solid #39464d; border-radius: 10px; padding: 20px; background: #192126; }
 label { display: block; margin-bottom: 8px; font-weight: 600; }
-input { width: 100%; padding: 10px 12px; border: 1px solid #52636c; border-radius: 6px; background: #101519; color: inherit; }
+input, textarea { width: 100%; padding: 10px 12px; border: 1px solid #52636c; border-radius: 6px; background: #101519; color: inherit; }
+textarea { display: block; resize: vertical; }
+.description-label { margin-top: 16px; }
 .actions { margin-top: 16px; justify-content: flex-end; }
 .cases { padding: 0; margin: 24px 0; list-style: none; }
 .cases li { border-bottom: 1px solid #2d373d; }

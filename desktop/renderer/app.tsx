@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MAX_TITLE_LENGTH, type CaseRecord, type CasesApi } from '../cases';
+import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord, type CasesApi } from '../cases';
 import { EvidenceView } from './evidence-view';
 import { ConfirmationDialog } from './confirmation-dialog';
 import './styles.css';
@@ -11,13 +11,53 @@ declare global {
   }
 }
 
+function CaseForm({ onSave, onCancel }: {
+  onSave: (details: CaseDetails) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving || !title.trim()) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onSave({ title, description });
+    } catch {
+      setError('Could not save the case. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save}>
+      <label htmlFor="title">Case title</label>
+      <input id="title" value={title} maxLength={MAX_TITLE_LENGTH} required autoFocus
+        disabled={saving} onChange={(event) => setTitle(event.target.value)} />
+      <label className="description-label" htmlFor="description">Investigation description <span className="muted">(optional)</span></label>
+      <textarea id="description" rows={4} value={description} maxLength={MAX_DESCRIPTION_LENGTH}
+        disabled={saving} onChange={(event) => setDescription(event.target.value)} />
+      {error && <p role="alert">{error}</p>}
+      <div className="actions">
+        <button className="secondary" type="button" disabled={saving} onClick={onCancel}>Cancel</button>
+        <button className="primary" disabled={saving || !title.trim()}>
+          {saving ? 'Saving…' : 'Create case'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function App() {
   const [cases, setCases] = useState<CaseRecord[]>([]);
   const [activeCase, setActiveCase] = useState<CaseRecord>();
   const [creating, setCreating] = useState(false);
-  const [title, setTitle] = useState('');
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [confirmingDeletion, setConfirmingDeletion] = useState(false);
   const [deletingCase, setDeletingCase] = useState(false);
@@ -39,22 +79,11 @@ function App() {
     void loadCases();
   }, []);
 
-  async function createCase(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving || !title.trim()) return;
-    setSaving(true);
-    setError('');
-    try {
-      const record = await window.cases.create(title);
-      setCases((previous) => [record, ...previous]);
-      setActiveCase(record);
-      setCreating(false);
-      setTitle('');
-    } catch {
-      setError('Could not save the case. Try again.');
-    } finally {
-      setSaving(false);
-    }
+  async function createCase(details: CaseDetails) {
+    const record = await window.cases.create(details);
+    setCases((previous) => [record, ...previous]);
+    setActiveCase(record);
+    setCreating(false);
   }
 
   async function deleteCase(record: CaseRecord) {
@@ -96,6 +125,7 @@ function App() {
             <p className="muted">Created <time dateTime={activeCase.createdAt}>
               {new Date(activeCase.createdAt).toLocaleDateString(undefined, { dateStyle: 'long' })}
             </time></p>
+            {activeCase.description && <p className="case-description">{activeCase.description}</p>}
             <EvidenceView key={activeCase.id} caseId={activeCase.id} />
             {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
               description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."
@@ -109,23 +139,7 @@ function App() {
               {!creating && <button className="primary" disabled={loading || Boolean(error)}
                 onClick={() => setCreating(true)}>New case</button>}
             </div>
-            {creating && (
-              <form onSubmit={createCase}>
-                <label htmlFor="title">Case title</label>
-                <input id="title" value={title} maxLength={MAX_TITLE_LENGTH} required autoFocus
-                  disabled={saving} onChange={(event) => setTitle(event.target.value)} />
-                <div className="actions">
-                  <button className="secondary" type="button" disabled={saving} onClick={() => {
-                    setCreating(false);
-                    setTitle('');
-                    setError('');
-                  }}>Cancel</button>
-                  <button className="primary" disabled={saving || !title.trim()}>
-                    {saving ? 'Creating…' : 'Create case'}
-                  </button>
-                </div>
-              </form>
-            )}
+            {creating && <CaseForm onSave={createCase} onCancel={() => setCreating(false)} />}
             {error && <p role="alert">{error} {!creating &&
               <button className="secondary" onClick={() => void loadCases()}>Retry</button>}</p>}
             {loading && <p role="status" className="muted">Loading cases…</p>}

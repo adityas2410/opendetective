@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { MAX_TITLE_LENGTH, type CaseRecord } from './cases.js';
+import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord } from './cases.js';
 import { registerEvidence } from './evidence-store.cjs';
 
 function openWindow() {
@@ -23,33 +23,51 @@ function openWindow() {
   void window.loadFile(join(__dirname, '../renderer/index.html'));
 }
 
+function readCaseDetails(value: unknown): CaseDetails {
+  if (typeof value !== 'object' || value === null) throw new Error('Enter valid case details.');
+  const { title, description } = value as Partial<CaseDetails>;
+  if (typeof title !== 'string' || !title.trim() || title.trim().length > MAX_TITLE_LENGTH) {
+    throw new Error('Enter a valid case title.');
+  }
+  if (typeof description !== 'string' || description.length > MAX_DESCRIPTION_LENGTH) {
+    throw new Error('Enter a valid investigation description.');
+  }
+  return { title: title.trim(), description: description.trim() };
+}
+
 void app.whenReady().then(() => {
   const dataDirectory = app.getPath('userData');
   mkdirSync(dataDirectory, { recursive: true });
   const database = new DatabaseSync(join(dataDirectory, 'opendetective.sqlite'), {
     timeout: 5000,
   });
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS cases (
-      id TEXT PRIMARY KEY NOT NULL,
-      title TEXT NOT NULL,
-      createdAt TEXT NOT NULL
-    ) STRICT
-  `);
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    database.exec(`
+      CREATE TABLE IF NOT EXISTS cases (
+        id TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        createdAt TEXT NOT NULL
+      ) STRICT
+    `);
+    if (!database.prepare('PRAGMA table_info(cases)').all().some((column) => column.name === 'description')) {
+      database.exec("ALTER TABLE cases ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+    }
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
   registerEvidence(database, dataDirectory);
 
-  const list = database.prepare('SELECT id, title, createdAt FROM cases ORDER BY createdAt DESC, id');
-  const insert = database.prepare('INSERT INTO cases (id, title, createdAt) VALUES (?, ?, ?)');
+  const list = database.prepare('SELECT id, title, description, createdAt FROM cases ORDER BY createdAt DESC, id');
+  const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt) VALUES (?, ?, ?, ?)');
 
   ipcMain.handle('cases:list', () => list.all());
   ipcMain.handle('cases:create', (_event, value: unknown): CaseRecord => {
-    const title = typeof value === 'string' ? value.trim() : '';
-    if (!title || title.length > MAX_TITLE_LENGTH) {
-      throw new Error('Enter a valid case title.');
-    }
-
-    const record = { id: randomUUID(), title, createdAt: new Date().toISOString() };
-    insert.run(record.id, record.title, record.createdAt);
+    const record = { id: randomUUID(), ...readCaseDetails(value), createdAt: new Date().toISOString() };
+    insert.run(record.id, record.title, record.description, record.createdAt);
     return record;
   });
 
