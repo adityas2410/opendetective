@@ -11,12 +11,13 @@ declare global {
   }
 }
 
-function CaseForm({ onSave, onCancel }: {
+function CaseForm({ initial, onSave, onCancel }: {
+  initial?: CaseDetails;
   onSave: (details: CaseDetails) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
+  const [title, setTitle] = useState(initial?.title ?? '');
+  const [description, setDescription] = useState(initial?.description ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -46,7 +47,7 @@ function CaseForm({ onSave, onCancel }: {
       <div className="actions">
         <button className="secondary" type="button" disabled={saving} onClick={onCancel}>Cancel</button>
         <button className="primary" disabled={saving || !title.trim()}>
-          {saving ? 'Saving…' : 'Create case'}
+          {saving ? 'Saving…' : initial ? 'Save changes' : 'Create case'}
         </button>
       </div>
     </form>
@@ -57,6 +58,7 @@ function App() {
   const [cases, setCases] = useState<CaseRecord[]>([]);
   const [activeCase, setActiveCase] = useState<CaseRecord>();
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [confirmingDeletion, setConfirmingDeletion] = useState(false);
@@ -86,6 +88,13 @@ function App() {
     setCreating(false);
   }
 
+  async function updateCase(caseId: string, details: CaseDetails) {
+    const record = await window.cases.update(caseId, details);
+    setCases((previous) => previous.map((entry) => entry.id === record.id ? record : entry));
+    setActiveCase(record);
+    setEditing(false);
+  }
+
   async function deleteCase(record: CaseRecord) {
     if (deletingCase) return;
     setConfirmingDeletion(false);
@@ -111,21 +120,28 @@ function App() {
         {activeCase ? (
           <section aria-labelledby="case-title">
             <div className="heading case-toolbar">
-              <button className="secondary" disabled={deletingCase} onClick={() => {
+              <button className="secondary" disabled={deletingCase || editing} onClick={() => {
                 setDeleteError('');
                 setActiveCase(undefined);
               }}>← All cases</button>
-              <button className="secondary case-delete" disabled={deletingCase}
-                onClick={() => setConfirmingDeletion(true)}>
-                {deletingCase ? 'Deleting…' : 'Delete case'}
-              </button>
+              <div className="case-toolbar-actions">
+                <button className="secondary" disabled={deletingCase || editing}
+                  onClick={() => setEditing(true)}>Edit case</button>
+                <button className="secondary case-delete" disabled={deletingCase || editing}
+                  onClick={() => setConfirmingDeletion(true)}>
+                  {deletingCase ? 'Deleting…' : 'Delete case'}
+                </button>
+              </div>
             </div>
             <h1 id="case-title">{activeCase.title}</h1>
             {deleteError && <p role="alert">{deleteError}</p>}
             <p className="muted">Created <time dateTime={activeCase.createdAt}>
               {new Date(activeCase.createdAt).toLocaleDateString(undefined, { dateStyle: 'long' })}
             </time></p>
-            {activeCase.description && <p className="case-description">{activeCase.description}</p>}
+            {editing ? (
+              <CaseForm initial={activeCase} onSave={(details) => updateCase(activeCase.id, details)}
+                onCancel={() => setEditing(false)} />
+            ) : activeCase.description && <p className="case-description">{activeCase.description}</p>}
             <EvidenceView key={activeCase.id} caseId={activeCase.id} />
             {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
               description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."

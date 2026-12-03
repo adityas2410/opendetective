@@ -20,6 +20,7 @@ h1 { margin: 0; font-size: 2.25rem; letter-spacing: -.035em; overflow-wrap: anyw
 .primary { color: #10221c; background: #9ce8d2; border: 1px solid transparent; }
 .secondary { color: inherit; background: #1d252a; border: 1px solid #39464d; }
 .case-toolbar { margin-bottom: 24px; }
+.case-toolbar-actions { display: flex; gap: 8px; }
 .case-delete { color: #ffbfb3; }
 .case-description { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .muted, .empty { color: #acb8c0; }

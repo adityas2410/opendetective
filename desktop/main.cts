@@ -63,11 +63,21 @@ void app.whenReady().then(() => {
 
   const list = database.prepare('SELECT id, title, description, createdAt FROM cases ORDER BY createdAt DESC, id');
   const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt) VALUES (?, ?, ?, ?)');
+  const update = database.prepare(
+    'UPDATE cases SET title = ?, description = ? WHERE id = ? RETURNING id, title, description, createdAt',
+  );
 
   ipcMain.handle('cases:list', () => list.all());
   ipcMain.handle('cases:create', (_event, value: unknown): CaseRecord => {
     const record = { id: randomUUID(), ...readCaseDetails(value), createdAt: new Date().toISOString() };
     insert.run(record.id, record.title, record.description, record.createdAt);
+    return record;
+  });
+  ipcMain.handle('cases:update', (_event, caseId: unknown, value: unknown) => {
+    if (typeof caseId !== 'string') throw new Error('Case not found.');
+    const { title, description } = readCaseDetails(value);
+    const record = update.get(title, description, caseId);
+    if (!record) throw new Error('Case not found.');
     return record;
   });
 

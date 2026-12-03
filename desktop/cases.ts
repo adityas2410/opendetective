@@ -11,6 +11,7 @@ export interface CaseRecord extends CaseDetails {
 export interface CasesApi {
   list(): Promise<CaseRecord[]>;
   create(details: CaseDetails): Promise<CaseRecord>;
+  update(caseId: string, details: CaseDetails): Promise<CaseRecord>;
   delete(caseId: string): Promise<void>;
 }
 
