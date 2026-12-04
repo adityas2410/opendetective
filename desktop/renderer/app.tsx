@@ -48,7 +48,7 @@ function CaseForm({ initial, onSave, onCancel }: {
       <div className="actions">
         <button className="secondary" type="button" disabled={saving} onClick={onCancel}>Cancel</button>
         <button className="primary" disabled={saving || !title.trim()}>
-          {saving ? 'Saving…' : initial ? 'Save changes' : 'Create case'}
+          {saving ? 'Saving…' : initial ? 'Save Changes' : 'Create Case'}
         </button>
       </div>
     </form>
@@ -67,6 +67,14 @@ function App() {
   const [deleteError, setDeleteError] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
   const chatToggle = useRef<HTMLButtonElement>(null);
+  const caseActionsButton = useRef<HTMLButtonElement>(null);
+  const caseActions = useRef<HTMLDivElement>(null);
+
+  function chooseCaseAction(action: () => void) {
+    caseActions.current?.hidePopover();
+    caseActionsButton.current?.focus();
+    action();
+  }
 
   function closeChat() {
     setChatOpen(false);
@@ -140,7 +148,7 @@ function App() {
               <path d="M12.5 4v12" />
               <path d={chatOpen ? 'm6.5 8 2 2-2 2' : 'm8.5 8-2 2 2 2'} />
             </svg>
-            {chatOpen ? 'Close chat' : 'Open chat'}
+            {chatOpen ? 'Close Chat' : 'Open Chat'}
           </button>
         )}
       </header>
@@ -155,14 +163,20 @@ function App() {
                     setDeleteError('');
                     setChatOpen(false);
                     setActiveCase(undefined);
-                  }}>← All cases</button>
-                  <div className="case-toolbar-actions">
-                    <button className="secondary" disabled={deletingCase || editing}
-                      onClick={() => setEditing(true)}>Edit case</button>
-                    <button className="secondary case-delete" disabled={deletingCase || editing}
-                      onClick={() => setConfirmingDeletion(true)}>
-                      {deletingCase ? 'Deleting…' : 'Delete case'}
-                    </button>
+                  }}>← All Cases</button>
+                  <button ref={caseActionsButton} className="secondary case-actions-toggle" type="button"
+                    popoverTarget="case-actions" aria-label="Case Actions" title="Case Actions"
+                    disabled={deletingCase || editing}>
+                    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor">
+                      <circle cx="4" cy="10" r="1.5" />
+                      <circle cx="10" cy="10" r="1.5" />
+                      <circle cx="16" cy="10" r="1.5" />
+                    </svg>
+                  </button>
+                  <div ref={caseActions} id="case-actions" className="case-actions" popover="auto">
+                    <button type="button" onClick={() => chooseCaseAction(() => setEditing(true))}>Edit Case</button>
+                    <button className="case-delete" type="button"
+                      onClick={() => chooseCaseAction(() => setConfirmingDeletion(true))}>Delete Case</button>
                   </div>
                 </div>
                 <h1 id="case-title">{activeCase.title}</h1>
@@ -180,7 +194,7 @@ function App() {
               <InvestigationChat caseId={activeCase.id} open={chatOpen} onClose={closeChat} />
             {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
               description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."
-              action="Delete case" onCancel={() => setConfirmingDeletion(false)}
+              action="Delete Case" onCancel={() => setConfirmingDeletion(false)}
               onConfirm={() => void deleteCase(activeCase)} />}
           </section>
         ) : (
@@ -188,7 +202,7 @@ function App() {
             <div className="heading">
               <h1 id="case-list-title">Cases</h1>
               {!creating && <button className="primary" disabled={loading || Boolean(error)}
-                onClick={() => setCreating(true)}>New case</button>}
+                onClick={() => setCreating(true)}>New Case</button>}
             </div>
             {creating && <CaseForm onSave={createCase} onCancel={() => setCreating(false)} />}
             {error && <p role="alert">{error} {!creating &&

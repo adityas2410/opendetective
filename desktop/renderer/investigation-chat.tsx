@@ -154,7 +154,7 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
                 ))}
               </select>
               {provider && <button className="secondary" type="button" disabled={loadingModels || sending}
-                onClick={() => setRefresh((version) => version + 1)}>Refresh models</button>}
+                onClick={() => setRefresh((version) => version + 1)}>Refresh Models</button>}
             </div>
             {modelError && <p role="alert">{modelError}</p>}
             <label htmlFor="chat-message">Message</label>

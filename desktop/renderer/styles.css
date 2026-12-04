@@ -20,8 +20,25 @@ h1 { margin: 0; font-size: 2.25rem; letter-spacing: -.035em; overflow-wrap: anyw
 .primary { color: #10221c; background: #9ce8d2; border: 1px solid transparent; }
 .secondary { color: inherit; background: #1d252a; border: 1px solid #39464d; }
 .case-toolbar { margin-bottom: 24px; }
-.case-toolbar-actions { display: flex; gap: 8px; }
-.case-delete { color: #ffbfb3; }
+.case-actions-toggle { display: inline-grid; place-items: center; anchor-name: --case-actions-trigger; }
+.case-actions {
+  position-anchor: --case-actions-trigger;
+  inset: auto;
+  top: anchor(bottom);
+  right: anchor(right);
+  margin: 6px 0 0;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid #39464d;
+  border-radius: 8px;
+  background: #192126;
+  color: inherit;
+  box-shadow: 0 8px 24px #0008;
+}
+.case-actions:popover-open { display: grid; gap: 2px; }
+.case-actions button { color: inherit; background: transparent; border: 0; border-radius: 4px; padding: 8px 10px; text-align: left; }
+.case-actions button:hover, .case-actions button:focus-visible { background: #253239; }
+.case-actions button.case-delete { color: #ffbfb3; }
 .case-description { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .muted, .empty { color: #acb8c0; }
 .empty { padding: 26px 0; border-top: 1px solid #2d373d; }

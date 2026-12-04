@@ -27,9 +27,9 @@ function CsvPreview({ rows }: { rows: string[][] }) {
   return (
     <>
       <div className="preview-controls">
-        <button className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous rows</button>
+        <button className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous Rows</button>
         <span>Rows {start + 1}–{end} of {rows.length}</span>
-        <button className="secondary" disabled={end === rows.length} onClick={() => setPage(page + 1)}>Next rows</button>
+        <button className="secondary" disabled={end === rows.length} onClick={() => setPage(page + 1)}>Next Rows</button>
       </div>
       <div className="table-scroll">
         <table aria-label="CSV contents">
@@ -163,7 +163,7 @@ export function EvidenceView({ caseId }: { caseId: string }) {
         <h2 id="evidence-title">Evidence</h2>
         <button className="primary" disabled={!files || importing || removing}
           onClick={() => void importFiles()}>
-          {importing ? 'Importing…' : 'Import evidence'}
+          {importing ? 'Importing…' : 'Import Evidence'}
         </button>
       </div>
       {errors.length > 0 && <ul role="alert">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
