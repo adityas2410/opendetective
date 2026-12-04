@@ -11,7 +11,10 @@ interface ChatModel {
   name: string;
 }
 
-const providers = [{ id: 'gemini', name: 'Google Gemini' }];
+const providers = [
+  { id: 'gemini', name: 'Google Gemini' },
+  { id: 'openai', name: 'OpenAI' },
+];
 const modelCatalog = new Map<string, ChatModel[]>();
 
 declare global {
@@ -33,7 +36,6 @@ export function InvestigationChat({ caseId }: { caseId: string }) {
   const [conversation, setConversation] = useState<Conversation>();
   const [provider, setProvider] = useState('');
   const [model, setModel] = useState('');
-  const [modelQuery, setModelQuery] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [models, setModels] = useState<ChatModel[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -90,8 +92,6 @@ export function InvestigationChat({ caseId }: { caseId: string }) {
   }
 
   const providerName = providers.find((entry) => entry.id === provider)?.name;
-  const visibleModels = models.filter((entry) =>
-    entry.id === model || `${entry.name} ${entry.id}`.toLowerCase().includes(modelQuery.trim().toLowerCase()));
 
   return (
     <section className="investigation-chat" aria-labelledby="chat-title">
@@ -113,32 +113,27 @@ export function InvestigationChat({ caseId }: { caseId: string }) {
                 setModels([]);
                 setModelError('');
                 setModel('');
-                setModelQuery('');
                 setError('');
                 setProvider(event.target.value);
               }}>
               <option value="" disabled>Choose a provider</option>
               {providers.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
             </select>
-            {models.length > 0 && (
-              <>
-                <label htmlFor="chat-model-search">Search models</label>
-                <input id="chat-model-search" type="search" value={modelQuery} disabled={sending}
-                  onChange={(event) => setModelQuery(event.target.value)} />
-              </>
-            )}
             <label htmlFor="chat-model">Model</label>
             <div className="chat-model-picker">
               <select id="chat-model" value={model} required disabled={sending || !provider || (!models.length && !model)}
                 onChange={(event) => { setModel(event.target.value); setError(''); }}>
                 <option value="" disabled>{loadingModels ? 'Loading models…' : 'Choose a model'}</option>
                 {model && !models.some((entry) => entry.id === model) && <option value={model}>{model}</option>}
-                {visibleModels.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} ({entry.id})</option>)}
+                {models.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.name === entry.id ? entry.name : `${entry.name} (${entry.id})`}
+                  </option>
+                ))}
               </select>
               {provider && <button className="secondary" type="button" disabled={loadingModels || sending}
                 onClick={() => setRefresh((version) => version + 1)}>Refresh models</button>}
             </div>
-            {models.length > 0 && visibleModels.length === 0 && <p role="status">No matching models.</p>}
             {modelError && <p role="alert">{modelError}</p>}
             <label htmlFor="chat-message">Message</label>
             <textarea id="chat-message" rows={3} value={message} maxLength={12000} required disabled={sending}

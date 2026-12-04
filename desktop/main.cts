@@ -82,14 +82,14 @@ void app.whenReady().then(() => {
 
   ipcMain.handle('chat:load', (_event, caseId: unknown) => chat('chat:load', caseId));
   ipcMain.handle('chat:models', (_event, provider: unknown) => {
-    if (provider !== 'gemini') throw new Error('Choose a supported provider.');
+    if (provider !== 'gemini' && provider !== 'openai') throw new Error('Choose a supported provider.');
     if (!requestPython) throw new Error('Chat is available in the development build.');
     return requestPython('chat:models', { provider });
   });
   ipcMain.handle('chat:send', (_event, caseId: unknown, provider: unknown, model: unknown, message: unknown) => {
-    if (provider !== 'gemini') throw new Error('Choose a supported provider.');
-    if (typeof model !== 'string' || !/^(?:models\/)?gemini-[a-z0-9._-]{1,100}$/i.test(model)) {
-      throw new Error('Enter a Gemini model ID.');
+    if (provider !== 'gemini' && provider !== 'openai') throw new Error('Choose a supported provider.');
+    if (typeof model !== 'string' || !/^(?:models\/)?[a-z0-9._-]{1,120}$/i.test(model)) {
+      throw new Error('Choose a valid model.');
     }
     if (typeof message !== 'string' || !message.trim() || message.length > 12000) {
       throw new Error('Enter a message of 1 to 12,000 characters.');
