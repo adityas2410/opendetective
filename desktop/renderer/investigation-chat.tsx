@@ -36,6 +36,7 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
   const [conversation, setConversation] = useState<Conversation>();
   const [provider, setProvider] = useState('');
   const [model, setModel] = useState('');
+  const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [models, setModels] = useState<ChatModel[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -61,6 +62,7 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
       setConversation(saved);
       setProvider(saved.provider ?? '');
       setModel(saved.model);
+      setModelSettingsOpen(!saved.model);
     }, (failure) => {
       if (active) setError(chatError(failure));
     });
@@ -101,6 +103,8 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
     }
   }
 
+  const modelName = models.find((entry) => entry.id === model)?.name ?? model;
+
   return (
     <aside id="case-chat" className="investigation-chat" aria-labelledby="chat-title" inert={!open}
       onKeyDown={(event) => {
@@ -110,7 +114,7 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
         }
       }}>
       <div className="chat-header">
-        <h2 id="chat-title" ref={title} tabIndex={-1}>Investigation chat</h2>
+        <h2 id="chat-title" ref={title} tabIndex={-1}>Case Chat</h2>
       </div>
       <div className="chat-transcript" ref={transcript} aria-live="polite">
         {!conversation && !error && <p role="status">Loading chat…</p>}
@@ -128,7 +132,18 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
         {!conversation && error && <p role="alert">{error}</p>}
       </div>
       {conversation && (
-          <form className="chat-composer" onSubmit={send}>
+        <form className="chat-composer" onSubmit={send}>
+          <button className="secondary chat-model-toggle" type="button"
+            aria-expanded={modelSettingsOpen} aria-controls="chat-model-settings"
+            onClick={() => setModelSettingsOpen((expanded) => !expanded)}>
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none"
+              stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d={modelSettingsOpen ? 'm4 6 4 4 4-4' : 'm6 4 4 4-4 4'} />
+            </svg>
+            <span>Model Settings</span>
+            {modelName && <span className="chat-selected-model" title={modelName}>{modelName}</span>}
+          </button>
+          <div id="chat-model-settings" className="chat-model-settings" hidden={!modelSettingsOpen}>
             <label htmlFor="chat-provider">Provider</label>
             <select id="chat-provider" value={provider} required disabled={sending || Boolean(conversation.provider)}
               onChange={(event) => {
@@ -153,18 +168,25 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
                   </option>
                 ))}
               </select>
-              {provider && <button className="secondary" type="button" disabled={loadingModels || sending}
-                onClick={() => setRefresh((version) => version + 1)}>Refresh Models</button>}
+              {provider && <button className="secondary chat-refresh-models" type="button"
+                title="Refresh Models" aria-label="Refresh Models" disabled={loadingModels || sending}
+                onClick={() => setRefresh((version) => version + 1)}>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+                  stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" />
+                </svg>
+              </button>}
             </div>
             {modelError && <p role="alert">{modelError}</p>}
-            <label htmlFor="chat-message">Message</label>
-            <textarea id="chat-message" rows={3} value={message} maxLength={12000} required disabled={sending}
-              onChange={(event) => setMessage(event.target.value)} />
-            {error && <p role="alert">{error}</p>}
-            <button className="primary" disabled={sending || !provider || !model || !message.trim()}>
-              {sending ? 'Sending…' : 'Send'}
-            </button>
-          </form>
+          </div>
+          <label htmlFor="chat-message">Message</label>
+          <textarea id="chat-message" rows={3} value={message} maxLength={12000} required disabled={sending}
+            onChange={(event) => setMessage(event.target.value)} />
+          {error && <p role="alert">{error}</p>}
+          <button className="primary" disabled={sending || !provider || !model || !message.trim()}>
+            {sending ? 'Sending…' : 'Send'}
+          </button>
+        </form>
       )}
     </aside>
   );
