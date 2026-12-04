@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord, type CasesApi } from '../cases';
 import { EvidenceView } from './evidence-view';
@@ -65,6 +65,13 @@ function App() {
   const [confirmingDeletion, setConfirmingDeletion] = useState(false);
   const [deletingCase, setDeletingCase] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [chatOpen, setChatOpen] = useState(false);
+  const chatToggle = useRef<HTMLButtonElement>(null);
+
+  function closeChat() {
+    setChatOpen(false);
+    chatToggle.current?.focus();
+  }
 
   async function loadCases() {
     setLoading(true);
@@ -104,6 +111,7 @@ function App() {
     try {
       await window.cases.delete(record.id);
       setCases((previous) => previous.filter((entry) => entry.id !== record.id));
+      setChatOpen(false);
       setActiveCase(undefined);
     } catch (failure) {
       const retryMessage = failure instanceof Error
@@ -119,35 +127,57 @@ function App() {
 
   return (
     <>
-      <header className="topbar">OpenDetective</header>
-      <main>
+      <header className="topbar">
+        <span>OpenDetective</span>
+        {activeCase && (
+          <button ref={chatToggle} className="secondary chat-toggle" type="button"
+            aria-expanded={chatOpen} aria-controls="case-chat"
+            onClick={() => chatOpen ? closeChat() : setChatOpen(true)}>
+            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" fill="none"
+              stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+              {chatOpen && <path d="M13 4h2.5A1.5 1.5 0 0 1 17 5.5v9a1.5 1.5 0 0 1-1.5 1.5H13z" fill="currentColor" stroke="none" opacity=".28" />}
+              <path d="M12.5 4v12" />
+              <path d={chatOpen ? 'm6.5 8 2 2-2 2' : 'm8.5 8-2 2 2 2'} />
+            </svg>
+            {chatOpen ? 'Close chat' : 'Open chat'}
+          </button>
+        )}
+      </header>
+      <main className={activeCase ? 'workspace-main' : undefined}>
         {activeCase ? (
-          <section key={activeCase.id} aria-labelledby="case-title">
-            <div className="heading case-toolbar">
-              <button className="secondary" disabled={deletingCase || editing} onClick={() => {
-                setDeleteError('');
-                setActiveCase(undefined);
-              }}>← All cases</button>
-              <div className="case-toolbar-actions">
-                <button className="secondary" disabled={deletingCase || editing}
-                  onClick={() => setEditing(true)}>Edit case</button>
-                <button className="secondary case-delete" disabled={deletingCase || editing}
-                  onClick={() => setConfirmingDeletion(true)}>
-                  {deletingCase ? 'Deleting…' : 'Delete case'}
-                </button>
+          <section key={activeCase.id} className={`case-workspace-body${chatOpen ? ' with-chat' : ''}`}
+            aria-labelledby="case-title">
+              <div className="case-workspace-content">
+                <div className="case-workspace-inner">
+                <div className="heading case-toolbar">
+                  <button className="secondary" disabled={deletingCase || editing} onClick={() => {
+                    setDeleteError('');
+                    setChatOpen(false);
+                    setActiveCase(undefined);
+                  }}>← All cases</button>
+                  <div className="case-toolbar-actions">
+                    <button className="secondary" disabled={deletingCase || editing}
+                      onClick={() => setEditing(true)}>Edit case</button>
+                    <button className="secondary case-delete" disabled={deletingCase || editing}
+                      onClick={() => setConfirmingDeletion(true)}>
+                      {deletingCase ? 'Deleting…' : 'Delete case'}
+                    </button>
+                  </div>
+                </div>
+                <h1 id="case-title">{activeCase.title}</h1>
+                {deleteError && <p role="alert">{deleteError}</p>}
+                <p className="muted">Created <time dateTime={activeCase.createdAt}>
+                  {new Date(activeCase.createdAt).toLocaleDateString(undefined, { dateStyle: 'long' })}
+                </time></p>
+                {editing ? (
+                  <CaseForm initial={activeCase} onSave={(details) => updateCase(activeCase.id, details)}
+                    onCancel={() => setEditing(false)} />
+                ) : activeCase.description && <p className="case-description">{activeCase.description}</p>}
+                <EvidenceView caseId={activeCase.id} />
+                </div>
               </div>
-            </div>
-            <h1 id="case-title">{activeCase.title}</h1>
-            {deleteError && <p role="alert">{deleteError}</p>}
-            <p className="muted">Created <time dateTime={activeCase.createdAt}>
-              {new Date(activeCase.createdAt).toLocaleDateString(undefined, { dateStyle: 'long' })}
-            </time></p>
-            {editing ? (
-              <CaseForm initial={activeCase} onSave={(details) => updateCase(activeCase.id, details)}
-                onCancel={() => setEditing(false)} />
-            ) : activeCase.description && <p className="case-description">{activeCase.description}</p>}
-            <EvidenceView caseId={activeCase.id} />
-            <InvestigationChat caseId={activeCase.id} />
+              <InvestigationChat caseId={activeCase.id} open={chatOpen} onClose={closeChat} />
             {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
               description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."
               action="Delete case" onCancel={() => setConfirmingDeletion(false)}

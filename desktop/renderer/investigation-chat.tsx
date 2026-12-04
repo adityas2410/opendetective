@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 interface Conversation {
   provider: string | null;
@@ -32,7 +32,7 @@ function chatError(error: unknown) {
     : 'Could not complete the chat request.';
 }
 
-export function InvestigationChat({ caseId }: { caseId: string }) {
+export function InvestigationChat({ caseId, open, onClose }: { caseId: string; open: boolean; onClose: () => void }) {
   const [conversation, setConversation] = useState<Conversation>();
   const [provider, setProvider] = useState('');
   const [model, setModel] = useState('');
@@ -43,6 +43,16 @@ export function InvestigationChat({ caseId }: { caseId: string }) {
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const transcript = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (open) title.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (open && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [conversation?.messages.length, open]);
 
   useEffect(() => {
     let active = true;
@@ -91,22 +101,34 @@ export function InvestigationChat({ caseId }: { caseId: string }) {
     }
   }
 
-  const providerName = providers.find((entry) => entry.id === provider)?.name;
-
   return (
-    <section className="investigation-chat" aria-labelledby="chat-title">
-      <h2 id="chat-title">Investigation chat</h2>
-      {!conversation && !error && <p role="status">Loading chat…</p>}
+    <aside id="case-chat" className="investigation-chat" aria-labelledby="chat-title" inert={!open}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}>
+      <div className="chat-header">
+        <h2 id="chat-title" ref={title} tabIndex={-1}>Investigation chat</h2>
+      </div>
+      <div className="chat-transcript" ref={transcript} aria-live="polite">
+        {!conversation && !error && <p role="status">Loading chat…</p>}
+        {conversation?.messages.length === 0 && <p className="muted">No messages yet.</p>}
+        {Boolean(conversation?.messages.length) && (
+          <ol className="chat-messages" aria-label="Chat history">
+            {conversation?.messages.map((entry, index) => (
+              <li className={entry.role === 'human' ? 'chat-message human' : 'chat-message assistant'} key={index}>
+                <strong>{entry.role === 'human' ? 'You' : 'AI'}</strong>
+                <p>{entry.text}</p>
+              </li>
+            ))}
+          </ol>
+        )}
+        {!conversation && error && <p role="alert">{error}</p>}
+      </div>
       {conversation && (
-        <>
-          {conversation.messages.length > 0 && (
-            <ol className="chat-messages" aria-label="Chat history" aria-live="polite">
-              {conversation.messages.map((entry, index) => (
-                <li key={index}><strong>{entry.role === 'human' ? 'You' : providerName}</strong><p>{entry.text}</p></li>
-              ))}
-            </ol>
-          )}
-          <form onSubmit={send}>
+          <form className="chat-composer" onSubmit={send}>
             <label htmlFor="chat-provider">Provider</label>
             <select id="chat-provider" value={provider} required disabled={sending || Boolean(conversation.provider)}
               onChange={(event) => {
@@ -138,14 +160,12 @@ export function InvestigationChat({ caseId }: { caseId: string }) {
             <label htmlFor="chat-message">Message</label>
             <textarea id="chat-message" rows={3} value={message} maxLength={12000} required disabled={sending}
               onChange={(event) => setMessage(event.target.value)} />
-            {providerName && <p className="muted">Sending shares your message and this case’s chat history with {providerName}.</p>}
+            {error && <p role="alert">{error}</p>}
             <button className="primary" disabled={sending || !provider || !model || !message.trim()}>
               {sending ? 'Sending…' : 'Send'}
             </button>
           </form>
-        </>
       )}
-      {error && <p role="alert">{error}</p>}
-    </section>
+    </aside>
   );
 }
