@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord, type CasesApi } from '../cases';
 import { EvidenceView } from './evidence-view';
 import { ConfirmationDialog } from './confirmation-dialog';
+import { InvestigationChat } from './investigation-chat';
 import './styles.css';
 
 declare global {
@@ -105,8 +106,11 @@ function App() {
       setCases((previous) => previous.filter((entry) => entry.id !== record.id));
       setActiveCase(undefined);
     } catch (failure) {
-      setDeleteError(failure instanceof Error && failure.message.includes('Wait for the evidence import')
-        ? 'Wait for the evidence import to finish, then try again.'
+      const retryMessage = failure instanceof Error
+        ? failure.message.match(/Wait for the (?:evidence import|chat request) to finish, then try again\./)?.[0]
+        : undefined;
+      setDeleteError(retryMessage
+        ? retryMessage
         : 'Could not finish deleting this case. Try again.');
     } finally {
       setDeletingCase(false);
@@ -118,7 +122,7 @@ function App() {
       <header className="topbar">OpenDetective</header>
       <main>
         {activeCase ? (
-          <section aria-labelledby="case-title">
+          <section key={activeCase.id} aria-labelledby="case-title">
             <div className="heading case-toolbar">
               <button className="secondary" disabled={deletingCase || editing} onClick={() => {
                 setDeleteError('');
@@ -142,7 +146,8 @@ function App() {
               <CaseForm initial={activeCase} onSave={(details) => updateCase(activeCase.id, details)}
                 onCancel={() => setEditing(false)} />
             ) : activeCase.description && <p className="case-description">{activeCase.description}</p>}
-            <EvidenceView key={activeCase.id} caseId={activeCase.id} />
+            <EvidenceView caseId={activeCase.id} />
+            <InvestigationChat caseId={activeCase.id} />
             {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
               description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."
               action="Delete case" onCancel={() => setConfirmingDeletion(false)}

@@ -68,3 +68,11 @@ textarea { display: block; resize: vertical; }
 .table-scroll { overflow-x: auto; }
 .table-scroll table { border-collapse: collapse; width: 100%; }
 .table-scroll td, .table-scroll th { border: 1px solid #39464d; padding: 6px 10px; white-space: pre-wrap; }
+.investigation-chat { margin-top: 32px; border-top: 1px solid #2d373d; }
+.investigation-chat select { width: 100%; min-width: 0; font: inherit; padding: 10px 12px; border: 1px solid #52636c; border-radius: 6px; background: #101519; color: inherit; }
+.investigation-chat label:not(:first-child) { margin-top: 16px; }
+.chat-model-picker { display: flex; gap: 8px; }
+.chat-model-picker button { flex: none; }
+.chat-messages { list-style: none; padding: 0; margin: 0; max-height: 420px; overflow-y: auto; }
+.chat-messages li { padding: 12px 0; border-bottom: 1px solid #2d373d; }
+.chat-messages p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
