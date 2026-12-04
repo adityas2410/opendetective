@@ -60,7 +60,42 @@ void app.whenReady().then(() => {
     database.exec('ROLLBACK');
     throw error;
   }
-  registerEvidence(database, dataDirectory);
+  const chatRequests = new Set<string>();
+  registerEvidence(database, dataDirectory, (caseId) => chatRequests.has(caseId));
+  const availableCase = database.prepare(`
+    SELECT id FROM cases WHERE id = ?
+    AND id NOT IN (SELECT caseId FROM pending_case_deletions)
+  `);
+  const requestPython = app.isPackaged ? undefined : startPythonWorker(app.getAppPath(), dataDirectory);
+
+  async function chat(method: string, caseId: unknown, params = {}) {
+    if (typeof caseId !== 'string' || !availableCase.get(caseId)) throw new Error('Case not found.');
+    if (!requestPython) throw new Error('Chat is available in the development build.');
+    if (chatRequests.has(caseId)) throw new Error('Wait for the current chat request to finish.');
+    chatRequests.add(caseId);
+    try {
+      return await requestPython(method, { caseId, ...params });
+    } finally {
+      chatRequests.delete(caseId);
+    }
+  }
+
+  ipcMain.handle('chat:load', (_event, caseId: unknown) => chat('chat:load', caseId));
+  ipcMain.handle('chat:models', (_event, provider: unknown) => {
+    if (provider !== 'gemini') throw new Error('Choose a supported provider.');
+    if (!requestPython) throw new Error('Chat is available in the development build.');
+    return requestPython('chat:models', { provider });
+  });
+  ipcMain.handle('chat:send', (_event, caseId: unknown, provider: unknown, model: unknown, message: unknown) => {
+    if (provider !== 'gemini') throw new Error('Choose a supported provider.');
+    if (typeof model !== 'string' || !/^(?:models\/)?gemini-[a-z0-9._-]{1,100}$/i.test(model)) {
+      throw new Error('Enter a Gemini model ID.');
+    }
+    if (typeof message !== 'string' || !message.trim() || message.length > 12000) {
+      throw new Error('Enter a message of 1 to 12,000 characters.');
+    }
+    return chat('chat:send', caseId, { provider, model, message: message.trim() });
+  });
 
   const list = database.prepare('SELECT id, title, description, createdAt FROM cases ORDER BY createdAt DESC, id');
   const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt) VALUES (?, ?, ?, ?)');
@@ -84,7 +119,6 @@ void app.whenReady().then(() => {
 
   app.once('will-quit', () => database.close());
   openWindow();
-  if (!app.isPackaged) startPythonWorker(app.getAppPath());
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openWindow();
   });

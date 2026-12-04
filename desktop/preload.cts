@@ -15,3 +15,10 @@ contextBridge.exposeInMainWorld('evidence', {
   read: (caseId, id) => ipcRenderer.invoke('evidence:read', caseId, id),
   remove: (caseId, id) => ipcRenderer.invoke('evidence:remove', caseId, id),
 } satisfies EvidenceApi);
+
+contextBridge.exposeInMainWorld('investigationChat', {
+  load: (caseId: string) => ipcRenderer.invoke('chat:load', caseId),
+  models: (provider: string) => ipcRenderer.invoke('chat:models', provider),
+  send: (caseId: string, provider: string, model: string, message: string) =>
+    ipcRenderer.invoke('chat:send', caseId, provider, model, message),
+});

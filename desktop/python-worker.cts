@@ -4,21 +4,27 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { app } from 'electron';
 
-export function startPythonWorker(projectDirectory: string) {
+export function startPythonWorker(projectDirectory: string, dataDirectory: string) {
   const windows = process.platform === 'win32';
   const venvPython = join(projectDirectory, '.venv', ...(windows ? ['Scripts', 'python.exe'] : ['bin', 'python']));
   const python = existsSync(venvPython) ? venvPython : windows ? 'python' : 'python3';
   const script = join(projectDirectory, 'src', 'opendetective', 'worker.py');
-  const worker = spawn(python, ['-X', 'utf8', script], { windowsHide: true });
+  const worker = spawn(python, ['-X', 'utf8', '-B', script, dataDirectory, projectDirectory], {
+    windowsHide: true,
+    env: { ...process.env, LANGSMITH_TRACING: 'false', LANGCHAIN_TRACING_V2: 'false' },
+  });
   const responses = createInterface({ input: worker.stdout });
+  const pending = new Map<number, { resolve: (result: unknown) => void; reject: (error: Error) => void }>();
+  let nextId = 0;
   let stopping = false;
 
   function stop() {
     stopping = true;
-    clearTimeout(timeout);
     responses.close();
     worker.stdin.destroy();
     worker.kill();
+    for (const request of pending.values()) request.reject(new Error('The Python worker stopped.'));
+    pending.clear();
   }
 
   function fail(error: unknown) {
@@ -27,7 +33,6 @@ export function startPythonWorker(projectDirectory: string) {
     stop();
   }
 
-  const timeout = setTimeout(() => fail('Timed out waiting for pong.'), 5000);
   app.once('will-quit', stop);
   worker.on('error', fail);
   worker.stdin.on('error', fail);
@@ -36,17 +41,36 @@ export function startPythonWorker(projectDirectory: string) {
     fail(`Exited (${signal ?? code}).`);
     app.removeListener('will-quit', stop);
   });
-  responses.once('line', (line) => {
+  responses.on('line', (line) => {
     try {
       const response = JSON.parse(line);
-      if (response?.id !== 1 || response.result !== 'pong') {
-        throw new Error('Unexpected ping response.');
-      }
-      clearTimeout(timeout);
-      console.info('Python worker: pong');
+      const request = pending.get(response?.id);
+      if (!request) return;
+      pending.delete(response.id);
+      if (typeof response.error === 'string') request.reject(new Error(response.error));
+      else request.resolve(response.result);
     } catch (error) {
       fail(error);
     }
   });
-  worker.stdin.write(`${JSON.stringify({ id: 1, method: 'ping' })}\n`);
+  function request(method: string, params = {}, timeoutMs = 60000): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      if (stopping) {
+        reject(new Error('The Python worker is unavailable. Restart OpenDetective to try again.'));
+        return;
+      }
+      const id = ++nextId;
+      const timeout = setTimeout(() => fail('Timed out waiting for Python.'), timeoutMs);
+      pending.set(id, {
+        resolve: (result) => { clearTimeout(timeout); resolve(result); },
+        reject: (error) => { clearTimeout(timeout); reject(error); },
+      });
+      worker.stdin.write(`${JSON.stringify({ id, method, ...params })}\n`);
+    });
+  }
+  void request('ping', {}, 5000).then((result) => {
+    if (result === 'pong') console.info('Python worker: pong');
+    else fail('Unexpected ping response.');
+  }, fail);
+  return request;
 }

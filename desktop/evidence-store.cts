@@ -8,7 +8,7 @@ import { evidenceFormats, type EvidenceFormat, type EvidenceRecord } from './evi
 
 const previewLimit = 32 * 1024 * 1024;
 
-export function registerEvidence(database: DatabaseSync, dataDirectory: string) {
+export function registerEvidence(database: DatabaseSync, dataDirectory: string, chatBusy: (caseId: string) => boolean) {
   database.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS evidence (
@@ -187,6 +187,9 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string) 
   });
 
   ipcMain.handle('cases:delete', (_event, caseId: unknown) => {
+    if (typeof caseId === 'string' && chatBusy(caseId)) {
+      throw new Error('Wait for the chat request to finish, then try again.');
+    }
     if (typeof caseId !== 'string') throw new Error('Case not found.');
     if (!findCase.get(caseId)) return;
     if (importsInProgress.has(caseId)) throw new Error('Wait for the evidence import to finish.');
