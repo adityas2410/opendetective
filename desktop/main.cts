@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord } from './cases.js';
 import { registerEvidence } from './evidence-store.cjs';
+import { startPythonWorker } from './python-worker.cjs';
 
 function openWindow() {
   const window = new BrowserWindow({
@@ -83,6 +84,7 @@ void app.whenReady().then(() => {
 
   app.once('will-quit', () => database.close());
   openWindow();
+  if (!app.isPackaged) startPythonWorker(app.getAppPath());
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openWindow();
   });
