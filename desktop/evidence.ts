@@ -21,6 +21,5 @@ export interface EvidenceApi {
   list(caseId: string): Promise<EvidenceRecord[]>;
   import(caseId: string): Promise<{ files: EvidenceRecord[]; errors: string[] }>;
   read(caseId: string, evidenceId: string): Promise<Uint8Array>;
-  openFolder(caseId: string): Promise<void>;
   remove(caseId: string, evidenceId: string): Promise<void>;
 }

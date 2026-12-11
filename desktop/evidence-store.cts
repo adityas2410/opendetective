@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { constants, rmSync } from 'node:fs';
 import { copyFile, mkdir, open, unlink } from 'node:fs/promises';
@@ -97,15 +97,6 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
   ipcMain.handle('evidence:list', (_event, caseId: unknown) => {
     requireCase(caseId);
     return list.all(caseId);
-  });
-
-  ipcMain.handle('evidence:open-folder', async (_event, caseId: unknown) => {
-    requireCase(caseId);
-    if (findPendingCase.get(caseId) || !list.get(caseId)) {
-      throw new Error('No saved evidence folder is available.');
-    }
-    const error = await shell.openPath(join(dataDirectory, 'evidence', caseId));
-    if (error) throw new Error('Could not open the evidence folder.');
   });
 
   ipcMain.handle('evidence:import', async (event, caseId: unknown) => {
