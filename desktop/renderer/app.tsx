@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord, type CasesApi } from '../cases';
-import { EvidenceView } from './evidence-view';
+import { CaseTabs } from './case-tabs';
 import { ConfirmationDialog } from './confirmation-dialog';
 import { InvestigationChat } from './investigation-chat';
 import './styles.css';
@@ -188,7 +188,7 @@ function App() {
                   <CaseForm initial={activeCase} onSave={(details) => updateCase(activeCase.id, details)}
                     onCancel={() => setEditing(false)} />
                 ) : activeCase.description && <p className="case-description">{activeCase.description}</p>}
-                <EvidenceView caseId={activeCase.id} />
+                <CaseTabs caseId={activeCase.id} />
                 </div>
               </div>
               <InvestigationChat caseId={activeCase.id} open={chatOpen} onClose={closeChat} />
