@@ -158,9 +158,8 @@ export function EvidenceView({ caseId }: { caseId: string }) {
   }
 
   return (
-    <section className="evidence-panel" aria-labelledby="evidence-title">
-      <div className="heading">
-        <h2 id="evidence-title">Evidence</h2>
+    <div className="evidence-panel">
+      <div className="evidence-toolbar">
         <button className="primary" disabled={!files || importing || removing}
           onClick={() => void importFiles()}>
           {importing ? 'Importing…' : 'Import Evidence'}
@@ -190,6 +189,6 @@ export function EvidenceView({ caseId }: { caseId: string }) {
         action="Remove"
         onCancel={() => setPendingRemoval(undefined)}
         onConfirm={() => void removeFile(pendingRemoval)} />}
-    </section>
+    </div>
   );
 }
