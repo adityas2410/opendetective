@@ -115,13 +115,15 @@ textarea { display: block; resize: vertical; }
 .preview-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .preview-controls label { margin: 0; }
 .preview-controls select { font: inherit; }
-.image-preview { display: block; max-width: 100%; height: auto; margin: auto; }
-.preview-pdf { display: flex; flex-direction: column; height: 100%; }
-.preview-pdf .preview-controls { flex-shrink: 0; margin-bottom: 8px; }
-.pdf-control-group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.pdf-control-group .secondary { padding: 5px 8px; font-size: .875rem; }
-.pdf-control-group [aria-pressed="true"] { border-color: #629887; color: #b6e9d9; }
-.pdf-page-frame { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.image-preview { display: block; height: auto; margin-inline: auto; }
+.image-preview-frame { container-type: size; }
+.preview-media { display: flex; flex-direction: column; height: 100%; }
+.preview-media .preview-controls { flex-shrink: 0; margin-bottom: 8px; }
+.preview-control-group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.preview-media .secondary { padding: 5px 8px; font-size: .875rem; }
+.preview-media [aria-pressed="true"] { border-color: #629887; color: #b6e9d9; }
+.preview-control-group output { min-width: 3.5ch; text-align: center; font-variant-numeric: tabular-nums; }
+.pdf-page-frame, .image-preview-frame { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .pdf-page { display: block; height: auto; margin-inline: auto; }
 .fit-page .pdf-page { width: 100%; height: 100%; object-fit: contain; }
 .text-preview { white-space: pre-wrap; margin: 0; }

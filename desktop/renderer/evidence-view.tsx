@@ -47,6 +47,35 @@ function CsvPreview({ rows }: { rows: string[][] }) {
   );
 }
 
+function ImagePreview({ url, name, onError }: { url: string; name: string; onError: () => void }) {
+  const [zoom, setZoom] = useState(100);
+  const [size, setSize] = useState<{ width: number; height: number }>();
+  const width = size
+    ? `calc(min(100cqw, ${100 * size.width / size.height}cqh, ${size.width}px) * ${zoom / 100})`
+    : undefined;
+
+  return (
+    <>
+      <div className="preview-controls" role="group" aria-label="Image zoom">
+        <button className="secondary" aria-pressed={zoom === 100} disabled={!size}
+          onClick={() => setZoom(100)}>Fit Image</button>
+        <div className="preview-control-group">
+          <button className="secondary" aria-label="Zoom Out" title="Zoom Out" disabled={!size || zoom === 50}
+            onClick={() => setZoom(zoom - 25)}>−</button>
+          <output aria-label="Zoom level">{zoom}%</output>
+          <button className="secondary" aria-label="Zoom In" title="Zoom In" disabled={!size || zoom === 400}
+            onClick={() => setZoom(zoom + 25)}>+</button>
+        </div>
+      </div>
+      <div className="image-preview-frame" role="region" aria-label="Image view" tabIndex={0}>
+        <img className="image-preview" src={url} alt={name} style={{ width }}
+          onLoad={({ currentTarget }) => setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })}
+          onError={onError} />
+      </div>
+    </>
+  );
+}
+
 function FilePreview({ caseId, file, removeDisabled, onRemove }: {
   caseId: string;
   file: EvidenceRecord;
@@ -95,7 +124,8 @@ function FilePreview({ caseId, file, removeDisabled, onRemove }: {
   }, [caseId, file]);
 
   return (
-    <section className={file.format === 'pdf' ? 'preview preview-pdf' : 'preview'} aria-label={`Preview of ${file.name}`}>
+    <section className={file.format === 'pdf' || preview?.kind === 'image' ? 'preview preview-media' : 'preview'}
+      aria-label={`Preview of ${file.name}`}>
       <div className="heading evidence-preview-heading">
         <h3>{file.name}</h3>
         <button className="secondary remove-evidence" aria-label={`Remove ${file.name}`}
@@ -110,7 +140,7 @@ function FilePreview({ caseId, file, removeDisabled, onRemove }: {
       )}
       {preview?.kind === 'csv' && <CsvPreview rows={preview.rows} />}
       {preview?.kind === 'txt' && <pre className="text-preview">{preview.text || 'This text file is empty.'}</pre>}
-      {preview?.kind === 'image' && !error && <img className="image-preview" src={preview.url} alt={file.name}
+      {preview?.kind === 'image' && !error && <ImagePreview url={preview.url} name={file.name}
         onError={() => setError('Could not display this image. The file may be damaged.')} />}
     </section>
   );

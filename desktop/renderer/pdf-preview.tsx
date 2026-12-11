@@ -79,7 +79,7 @@ export default function PdfPreview({ bytes }: { bytes: Uint8Array }) {
       {document && (
         <>
           <div className="preview-controls pdf-controls">
-            <div className="pdf-control-group" role="group" aria-label="PDF pages">
+            <div className="preview-control-group" role="group" aria-label="PDF pages">
               <button className="secondary" disabled={page === 1} onClick={() => openPage(page - 1)}>Previous</button>
               <label>Page <select value={page} onChange={(event) => openPage(Number(event.target.value))}>
                 {Array.from({ length: document.numPages }, (_, index) =>
@@ -88,7 +88,7 @@ export default function PdfPreview({ bytes }: { bytes: Uint8Array }) {
               <button className="secondary" disabled={page === document.numPages}
                 onClick={() => openPage(page + 1)}>Next</button>
             </div>
-            <div className="pdf-control-group" role="group" aria-label="PDF zoom">
+            <div className="preview-control-group" role="group" aria-label="PDF zoom">
               <button className="secondary" aria-pressed={zoom === 100} onClick={() => setZoom(100)}>Fit Width</button>
               <button className="secondary" aria-pressed={zoom === null} onClick={() => setZoom(null)}>Fit Page</button>
               <button className="secondary" aria-label="Zoom Out" title="Zoom Out" disabled={zoom === minZoom}
