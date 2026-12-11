@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('evidence', {
   list: (caseId) => ipcRenderer.invoke('evidence:list', caseId),
   import: (caseId) => ipcRenderer.invoke('evidence:import', caseId),
   read: (caseId, id) => ipcRenderer.invoke('evidence:read', caseId, id),
+  openFolder: (caseId) => ipcRenderer.invoke('evidence:open-folder', caseId),
   remove: (caseId, id) => ipcRenderer.invoke('evidence:remove', caseId, id),
 } satisfies EvidenceApi);
 
