@@ -6,6 +6,7 @@ export interface CaseDetails {
 export interface CaseRecord extends CaseDetails {
   id: string;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface CasesApi {
@@ -13,6 +14,7 @@ export interface CasesApi {
   create(details: CaseDetails): Promise<CaseRecord>;
   update(caseId: string, details: CaseDetails): Promise<CaseRecord>;
   delete(caseId: string): Promise<void>;
+  onActivity(listener: (record: CaseRecord) => void): () => void;
 }
 
 export const MAX_TITLE_LENGTH = 120;

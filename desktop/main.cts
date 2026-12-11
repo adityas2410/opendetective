@@ -49,11 +49,16 @@ void app.whenReady().then(() => {
         id TEXT PRIMARY KEY NOT NULL,
         title TEXT NOT NULL,
         description TEXT NOT NULL DEFAULT '',
-        createdAt TEXT NOT NULL
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL DEFAULT ''
       ) STRICT
     `);
-    if (!database.prepare('PRAGMA table_info(cases)').all().some((column) => column.name === 'description')) {
+    const columns = database.prepare('PRAGMA table_info(cases)').all();
+    if (!columns.some((column) => column.name === 'description')) {
       database.exec("ALTER TABLE cases ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+    }
+    if (!columns.some((column) => column.name === 'updatedAt')) {
+      database.exec("ALTER TABLE cases ADD COLUMN updatedAt TEXT NOT NULL DEFAULT ''");
     }
     database.exec('COMMIT');
   } catch (error) {
@@ -61,7 +66,16 @@ void app.whenReady().then(() => {
     throw error;
   }
   const chatRequests = new Set<string>();
-  registerEvidence(database, dataDirectory, (caseId) => chatRequests.has(caseId));
+  const findCase = database.prepare('SELECT id, title, description, createdAt, updatedAt FROM cases WHERE id = ?');
+  const touchCase = database.prepare('UPDATE cases SET updatedAt = max(updatedAt, ?) WHERE id = ?');
+
+  function notifyActivity(caseId: string) {
+    const record = findCase.get(caseId);
+    if (!record) return;
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send('cases:activity', record);
+  }
+
+  registerEvidence(database, dataDirectory, (caseId) => chatRequests.has(caseId), notifyActivity);
   const availableCase = database.prepare(`
     SELECT id FROM cases WHERE id = ?
     AND id NOT IN (SELECT caseId FROM pending_case_deletions)
@@ -74,7 +88,12 @@ void app.whenReady().then(() => {
     if (chatRequests.has(caseId)) throw new Error('Wait for the current chat request to finish.');
     chatRequests.add(caseId);
     try {
-      return await requestPython(method, { caseId, ...params });
+      const result = await requestPython(method, { caseId, ...params });
+      if (method === 'chat:send') {
+        touchCase.run(new Date().toISOString(), caseId);
+        notifyActivity(caseId);
+      }
+      return result;
     } finally {
       chatRequests.delete(caseId);
     }
@@ -97,22 +116,28 @@ void app.whenReady().then(() => {
     return chat('chat:send', caseId, { provider, model, message: message.trim() });
   });
 
-  const list = database.prepare('SELECT id, title, description, createdAt FROM cases ORDER BY createdAt DESC, id');
-  const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt) VALUES (?, ?, ?, ?)');
-  const update = database.prepare(
-    'UPDATE cases SET title = ?, description = ? WHERE id = ? RETURNING id, title, description, createdAt',
-  );
+  const list = database.prepare('SELECT id, title, description, createdAt, updatedAt FROM cases ORDER BY updatedAt DESC, createdAt DESC, id');
+  const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)');
+  const update = database.prepare(`
+    UPDATE cases
+    SET updatedAt = CASE WHEN title <> :title OR description <> :description
+      THEN max(updatedAt, :now) ELSE updatedAt END,
+      title = :title, description = :description
+    WHERE id = :caseId
+    RETURNING id, title, description, createdAt, updatedAt
+  `);
 
   ipcMain.handle('cases:list', () => list.all());
   ipcMain.handle('cases:create', (_event, value: unknown): CaseRecord => {
-    const record = { id: randomUUID(), ...readCaseDetails(value), createdAt: new Date().toISOString() };
-    insert.run(record.id, record.title, record.description, record.createdAt);
+    const now = new Date().toISOString();
+    const record = { id: randomUUID(), ...readCaseDetails(value), createdAt: now, updatedAt: now };
+    insert.run(record.id, record.title, record.description, record.createdAt, record.updatedAt);
     return record;
   });
   ipcMain.handle('cases:update', (_event, caseId: unknown, value: unknown) => {
     if (typeof caseId !== 'string') throw new Error('Case not found.');
     const { title, description } = readCaseDetails(value);
-    const record = update.get(title, description, caseId);
+    const record = update.get({ title, description, caseId, now: new Date().toISOString() });
     if (!record) throw new Error('Case not found.');
     return record;
   });

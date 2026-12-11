@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { CasesApi } from './cases.js';
+import type { CaseRecord, CasesApi } from './cases.js';
 import type { EvidenceApi } from './evidence.js';
 
 contextBridge.exposeInMainWorld('cases', {
@@ -7,6 +7,11 @@ contextBridge.exposeInMainWorld('cases', {
   create: (details) => ipcRenderer.invoke('cases:create', details),
   update: (caseId, details) => ipcRenderer.invoke('cases:update', caseId, details),
   delete: (caseId) => ipcRenderer.invoke('cases:delete', caseId),
+  onActivity: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, record: CaseRecord) => listener(record);
+    ipcRenderer.on('cases:activity', receive);
+    return () => { ipcRenderer.removeListener('cases:activity', receive); };
+  },
 } satisfies CasesApi);
 
 contextBridge.exposeInMainWorld('evidence', {

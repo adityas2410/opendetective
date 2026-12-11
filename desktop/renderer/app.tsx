@@ -12,6 +12,8 @@ declare global {
   }
 }
 
+const activityDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
 function CaseForm({ initial, onSave, onCancel }: {
   initial?: CaseDetails;
   onSave: (details: CaseDetails) => Promise<void>;
@@ -57,6 +59,7 @@ function CaseForm({ initial, onSave, onCancel }: {
 
 function App() {
   const [cases, setCases] = useState<CaseRecord[]>([]);
+  const [caseQuery, setCaseQuery] = useState('');
   const [activeCase, setActiveCase] = useState<CaseRecord>();
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -95,6 +98,9 @@ function App() {
 
   useEffect(() => {
     void loadCases();
+    return window.cases.onActivity((record) => {
+      setCases((previous) => previous.map((entry) => entry.id === record.id ? record : entry));
+    });
   }, []);
 
   async function createCase(details: CaseDetails) {
@@ -132,6 +138,13 @@ function App() {
       setDeletingCase(false);
     }
   }
+
+  const query = caseQuery.trim().toLocaleLowerCase();
+  const visibleCases = cases
+    .filter(({ title, description }) => title.toLocaleLowerCase().includes(query)
+      || description.toLocaleLowerCase().includes(query))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt)
+      || a.id.localeCompare(b.id));
 
   return (
     <>
@@ -210,15 +223,25 @@ function App() {
             {loading && <p role="status" className="muted">Loading cases…</p>}
             {!loading && !error && cases.length === 0 && !creating && <p className="empty">No cases yet.</p>}
             {cases.length > 0 && (
-              <ul className="cases">
-                {cases.map((record) => (
-                  <li key={record.id}>
-                    <button className="case" disabled={creating} onClick={() => setActiveCase(record)}>
-                      <span>{record.title}</span><span aria-hidden="true">→</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <input className="case-search" type="search" aria-label="Search cases" placeholder="Search cases"
+                  value={caseQuery} onChange={(event) => setCaseQuery(event.target.value)} />
+                {visibleCases.length ? (
+                  <ul className="cases">
+                    {visibleCases.map((record) => (
+                      <li key={record.id}>
+                        <button className="case case-list-row" disabled={creating} onClick={() => setActiveCase(record)}>
+                          <span>{record.title}</span>
+                          <span className="case-list-activity muted">
+                            Last Updated <time dateTime={record.updatedAt}>{activityDate.format(new Date(record.updatedAt))}</time>
+                          </span>
+                          <span aria-hidden="true">→</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="empty" role="status">No matching cases.</p>}
+              </>
             )}
           </section>
         )}

@@ -8,7 +8,8 @@ import { evidenceFormats, type EvidenceFormat, type EvidenceRecord } from './evi
 
 const previewLimit = 32 * 1024 * 1024;
 
-export function registerEvidence(database: DatabaseSync, dataDirectory: string, chatBusy: (caseId: string) => boolean) {
+export function registerEvidence(database: DatabaseSync, dataDirectory: string, chatBusy: (caseId: string) => boolean,
+  notifyActivity: (caseId: string) => void) {
   database.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS evidence (
@@ -25,6 +26,18 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     CREATE TABLE IF NOT EXISTS pending_case_deletions (
       caseId TEXT PRIMARY KEY NOT NULL REFERENCES cases(id) ON DELETE CASCADE
     ) STRICT;
+    UPDATE cases SET updatedAt = max(createdAt, coalesce(
+      (SELECT max(importedAt) FROM evidence WHERE caseId = cases.id), createdAt
+    )) WHERE updatedAt = '';
+    CREATE TRIGGER IF NOT EXISTS case_activity_after_evidence_import AFTER INSERT ON evidence
+    BEGIN
+      UPDATE cases SET updatedAt = max(updatedAt, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) WHERE id = NEW.caseId;
+    END;
+    CREATE TRIGGER IF NOT EXISTS case_activity_after_evidence_removal AFTER DELETE ON evidence
+    WHEN NOT EXISTS (SELECT 1 FROM pending_case_deletions WHERE caseId = OLD.caseId)
+    BEGIN
+      UPDATE cases SET updatedAt = max(updatedAt, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) WHERE id = OLD.caseId;
+    END;
   `);
   const findCase = database.prepare('SELECT id FROM cases WHERE id = ?');
   const list = database.prepare(
@@ -115,7 +128,9 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
       });
       if (selection.canceled) return { files: [], errors: [] };
       requireCase(caseId);
-      return await importFiles(caseId, selection.filePaths);
+      const result = await importFiles(caseId, selection.filePaths);
+      if (result.files.length) notifyActivity(caseId);
+      return result;
     } finally {
       importsInProgress.delete(caseId);
     }
@@ -183,6 +198,7 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     if (find.get(caseId, id)) {
       markForRemoval.run(id);
       finishRemoval(caseId, id);
+      notifyActivity(caseId);
     }
   });
 

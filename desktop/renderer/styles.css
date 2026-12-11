@@ -53,6 +53,11 @@ textarea { display: block; resize: vertical; }
 .cases li:first-child { border-top: 1px solid #2d373d; }
 .case { display: flex; justify-content: space-between; gap: 20px; text-align: left; width: 100%; padding: 16px; color: inherit; background: transparent; border: 0; overflow-wrap: anywhere; }
 .case:hover:enabled { background: #1d252a; }
+.case-search { margin-top: 20px; }
+.case-list-row { align-items: center; gap: 12px; }
+.case-list-row > :first-child { flex: 1; min-width: 0; }
+.case-list-activity { font-size: .875rem; text-align: right; }
+.case-list-activity time { display: block; }
 [role="alert"] { color: #ffbfb3; }
 .case-tabs { display: flex; gap: 16px; margin-top: 12px; border-bottom: 1px solid #2d373d; }
 .case-tabs button { padding: 10px 4px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #acb8c0; font-weight: 600; }
