@@ -6,7 +6,25 @@ export default function PdfPreview({ bytes }: { bytes: Uint8Array }) {
   const [document, setDocument] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(1);
   const [error, setError] = useState('');
+  const [zoom, setZoom] = useState<number | null>(100);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const minZoom = 25;
+  const maxZoom = 250;
+
+  function changeZoom(step: number) {
+    const surface = canvas.current;
+    const viewport = frame.current;
+    if (!surface || !viewport || !viewport.clientWidth) return;
+    const fittedWidth = Math.min(viewport.clientWidth, viewport.clientHeight * surface.width / surface.height);
+    const current = zoom ?? (fittedWidth / viewport.clientWidth * 100);
+    setZoom(Math.round(Math.min(maxZoom, Math.max(minZoom, current + step))));
+  }
+
+  function openPage(nextPage: number) {
+    setPage(nextPage);
+    frame.current?.scrollTo(0, 0);
+  }
 
   useEffect(() => {
     const port = new Worker();
@@ -39,7 +57,7 @@ export default function PdfPreview({ bytes }: { bytes: Uint8Array }) {
     void document.getPage(page).then((source) => {
       if (!active) return;
       const original = source.getViewport({ scale: 1 });
-      const scale = Math.min(2, 1800 / Math.max(original.width, original.height));
+      const scale = Math.min(3, 2400 / Math.max(original.width, original.height));
       const viewport = source.getViewport({ scale });
       surface.width = Math.ceil(viewport.width);
       surface.height = Math.ceil(viewport.height);
@@ -60,16 +78,30 @@ export default function PdfPreview({ bytes }: { bytes: Uint8Array }) {
       {!document && !error && <p role="status">Opening PDF…</p>}
       {document && (
         <>
-          <div className="preview-controls">
-            <button className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
-            <label>Page <select value={page} onChange={(event) => setPage(Number(event.target.value))}>
-              {Array.from({ length: document.numPages }, (_, index) =>
-                <option key={index} value={index + 1}>{index + 1}</option>)}
-            </select> of {document.numPages}</label>
-            <button className="secondary" disabled={page === document.numPages}
-              onClick={() => setPage(page + 1)}>Next</button>
+          <div className="preview-controls pdf-controls">
+            <div className="pdf-control-group" role="group" aria-label="PDF pages">
+              <button className="secondary" disabled={page === 1} onClick={() => openPage(page - 1)}>Previous</button>
+              <label>Page <select value={page} onChange={(event) => openPage(Number(event.target.value))}>
+                {Array.from({ length: document.numPages }, (_, index) =>
+                  <option key={index} value={index + 1}>{index + 1}</option>)}
+              </select> of {document.numPages}</label>
+              <button className="secondary" disabled={page === document.numPages}
+                onClick={() => openPage(page + 1)}>Next</button>
+            </div>
+            <div className="pdf-control-group" role="group" aria-label="PDF zoom">
+              <button className="secondary" aria-pressed={zoom === 100} onClick={() => setZoom(100)}>Fit Width</button>
+              <button className="secondary" aria-pressed={zoom === null} onClick={() => setZoom(null)}>Fit Page</button>
+              <button className="secondary" aria-label="Zoom Out" title="Zoom Out" disabled={zoom === minZoom}
+                onClick={() => changeZoom(-25)}>−</button>
+              <button className="secondary" aria-label="Zoom In" title="Zoom In" disabled={zoom === maxZoom}
+                onClick={() => changeZoom(25)}>+</button>
+            </div>
           </div>
-          <canvas key={page} ref={canvas} className="pdf-page" aria-label={`PDF page ${page}`} />
+          <div className={zoom === null ? 'pdf-page-frame fit-page' : 'pdf-page-frame'} ref={frame}
+            role="region" aria-label="PDF page view" tabIndex={0}>
+            <canvas key={page} ref={canvas} className="pdf-page" aria-label={`PDF page ${page}`}
+              style={zoom === null ? undefined : { width: `${zoom}%` }} />
+          </div>
         </>
       )}
     </>

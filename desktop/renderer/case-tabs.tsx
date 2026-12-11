@@ -40,7 +40,7 @@ export function CaseTabs({ caseId }: { caseId: string }) {
       </div>
       <div role="tabpanel" id="panel-knowledge-graph" aria-labelledby="tab-knowledge-graph"
         tabIndex={0} hidden={activeTab !== 'knowledge-graph'}>
-        <p className="graph-empty">No knowledge graph yet.</p>
+        <div className="workspace-empty"><p>No knowledge graph yet.</p></div>
       </div>
     </>
   );

@@ -47,7 +47,12 @@ function CsvPreview({ rows }: { rows: string[][] }) {
   );
 }
 
-function FilePreview({ caseId, file }: { caseId: string; file: EvidenceRecord }) {
+function FilePreview({ caseId, file, removeDisabled, onRemove }: {
+  caseId: string;
+  file: EvidenceRecord;
+  removeDisabled: boolean;
+  onRemove: () => void;
+}) {
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState('');
 
@@ -90,8 +95,12 @@ function FilePreview({ caseId, file }: { caseId: string; file: EvidenceRecord })
   }, [caseId, file]);
 
   return (
-    <section className="preview" aria-label={`Preview of ${file.name}`}>
-      <h3>{file.name}</h3>
+    <section className={file.format === 'pdf' ? 'preview preview-pdf' : 'preview'} aria-label={`Preview of ${file.name}`}>
+      <div className="heading evidence-preview-heading">
+        <h3>{file.name}</h3>
+        <button className="secondary remove-evidence" aria-label={`Remove ${file.name}`}
+          disabled={removeDisabled} onClick={onRemove}>Remove</button>
+      </div>
       {error && <p role="alert">{error}</p>}
       {!preview && !error && <p role="status">Loading preview…</p>}
       {preview?.kind === 'pdf' && (
@@ -114,6 +123,7 @@ export function EvidenceView({ caseId }: { caseId: string }) {
   const [removing, setRemoving] = useState(false);
   const [pendingRemoval, setPendingRemoval] = useState<EvidenceRecord>();
   const [errors, setErrors] = useState<string[]>([]);
+  const [filenameQuery, setFilenameQuery] = useState('');
 
   useEffect(() => {
     let mounted = true;
@@ -157,33 +167,77 @@ export function EvidenceView({ caseId }: { caseId: string }) {
     }
   }
 
+  const importButton = (
+    <button className="primary" disabled={!files || importing || removing} onClick={() => void importFiles()}>
+      {importing ? 'Importing…' : 'Import Evidence'}
+    </button>
+  );
+  const query = filenameQuery.trim().toLowerCase();
+  const matchingFiles = files?.filter((file) => file.name.toLowerCase().includes(query)) ?? [];
+
+  async function openFolder() {
+    try {
+      await window.evidence.openFolder(caseId);
+    } catch {
+      setErrors((current) => [...new Set([...current, 'Could not open the evidence folder.'])]);
+    }
+  }
+
   return (
     <div className="evidence-panel">
-      <div className="evidence-toolbar">
-        <button className="primary" disabled={!files || importing || removing}
-          onClick={() => void importFiles()}>
-          {importing ? 'Importing…' : 'Import Evidence'}
-        </button>
-      </div>
       {errors.length > 0 && <ul role="alert">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
-      {!files && !errors.length && <p role="status">Loading evidence…</p>}
-      {files?.length === 0 && <p className="muted">No evidence yet.</p>}
-      {!!files?.length && <ul className="cases evidence-files">
-        {files.map((file) => (
-          <li key={file.id} className="evidence-row">
-            <button className="case" aria-pressed={active?.id === file.id} onClick={() => setActive(file)}>
-              <span>{file.name}</span><span className="muted">{file.format.toUpperCase()}</span>
-            </button>
-            {active?.id === file.id && (
-              <button className="secondary remove-evidence" aria-label={`Remove ${file.name}`}
-                disabled={removing || importing} onClick={() => setPendingRemoval(file)}>
-                {removing ? 'Removing…' : 'Remove'}
-              </button>
+      {files?.length === 0 ? (
+        <div className="workspace-empty">
+          <p>No evidence yet.</p>
+          {importButton}
+        </div>
+      ) : (
+        <>
+          <div className="evidence-toolbar">
+            {importButton}
+            {!!files?.length && <button className="secondary" onClick={() => void openFolder()}>Open Evidence Folder</button>}
+          </div>
+          <div className="evidence-split">
+            {!!files?.length && (
+              <div className="evidence-navigation">
+                <input type="search" aria-label="Search evidence by filename" placeholder="Search filenames"
+                  value={filenameQuery} onChange={(event) => setFilenameQuery(event.target.value)} />
+                {matchingFiles.length ? (
+                  <>
+                    <select className="evidence-picker" aria-label="Choose File"
+                      value={matchingFiles.some((file) => file.id === active?.id) ? active?.id : ''}
+                      onChange={(event) => setActive(matchingFiles.find((file) => file.id === event.target.value))}>
+                      <option value="" disabled>Choose File</option>
+                      {matchingFiles.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}
+                    </select>
+                    <ul className="cases evidence-files" aria-label="Evidence files">
+                      {matchingFiles.map((file) => (
+                        <li key={file.id} className="evidence-row">
+                          <button className="case" aria-pressed={active?.id === file.id} onClick={() => setActive(file)}>
+                            <span className="evidence-filename" title={file.name}>{file.name}</span>
+                            <span className="muted evidence-format">{file.format.toUpperCase()}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : <p className="muted" role="status">No matching files.</p>}
+              </div>
             )}
-          </li>
-        ))}
-      </ul>}
-      {active && <FilePreview key={active.id} caseId={caseId} file={active} />}
+            <div className="evidence-preview-pane" key={active?.id} role="region" aria-label="Evidence Preview" tabIndex={0}>
+              {active ? (
+                <FilePreview caseId={caseId} file={active} removeDisabled={removing || importing}
+                  onRemove={() => setPendingRemoval(active)} />
+              ) : (
+                <>
+                  {!files && !errors.length && <p role="status">Loading evidence…</p>}
+                  {!!files?.length && <p className="muted">Choose a file to preview.</p>}
+                </>
+              )}
+            </div>
+          </div>
+        </>
+      )}
       {pendingRemoval && <ConfirmationDialog title={`Remove “${pendingRemoval.name}”?`}
         description="This deletes the copy saved in this case. Your original file stays where it is."
         action="Remove"
