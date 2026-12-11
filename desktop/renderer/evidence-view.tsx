@@ -175,14 +175,6 @@ export function EvidenceView({ caseId }: { caseId: string }) {
   const query = filenameQuery.trim().toLowerCase();
   const matchingFiles = files?.filter((file) => file.name.toLowerCase().includes(query)) ?? [];
 
-  async function openFolder() {
-    try {
-      await window.evidence.openFolder(caseId);
-    } catch {
-      setErrors((current) => [...new Set([...current, 'Could not open the evidence folder.'])]);
-    }
-  }
-
   return (
     <div className="evidence-panel">
       {errors.length > 0 && <ul role="alert">{errors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
@@ -195,7 +187,6 @@ export function EvidenceView({ caseId }: { caseId: string }) {
         <>
           <div className="evidence-toolbar">
             {importButton}
-            {!!files?.length && <button className="secondary" onClick={() => void openFolder()}>Open Evidence Folder</button>}
           </div>
           <div className="evidence-split">
             {!!files?.length && (
