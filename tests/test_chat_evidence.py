@@ -19,10 +19,10 @@ from opendetective import chat
 from opendetective.chat_sources import read_excerpt
 
 
-def decision(action, text="", findings="", files=(), question="", prior_findings=()):
+def decision(action, text="", findings="", files=(), question="", prior_findings=(), search=()):
     return AIMessage(content=json.dumps({
         "action": action, "text": text, "findings": findings, "files": list(files),
-        "question": question, "prior_findings": list(prior_findings),
+        "question": question, "prior_findings": list(prior_findings), "search": list(search),
     }))
 
 
@@ -137,6 +137,69 @@ class ChatEvidenceTest(unittest.TestCase):
         blocks = self.model.invoke.call_args.args[0][-1].content
         self.assertTrue(blocks[-1]["text"].startswith("line 101:"))
 
+    def test_file_named_in_evidence_is_found_without_resending_the_catalog(self):
+        first = self.source("Index.txt", b"Read Shipment Log next.")
+        second = self.source("Shipment Log.csv", b"item,count\nCrates,12")
+        self.source("Unrelated.txt", b"No relevant facts")
+        self.model.invoke.side_effect = [
+            decision("search", findings="The index names the log. [[E1|line 1]]", search=["Shipment Log"]),
+            decision("answer", "The log records 12 crates. [[E2|row 2]]"),
+        ]
+        result = self.turn("chat:send", "Follow the reference in @Index.txt", [first["id"]])
+        self.assertEqual(result["messages"][-1]["evidenceRead"], [first["name"], second["name"]])
+        self.assertEqual(self.model.invoke.call_count, 2)
+        first_prompt = self.model.invoke.call_args_list[0].args[0]
+        second_prompt = self.model.invoke.call_args_list[1].args[0]
+        self.assertNotIn("Shipment Log.csv", first_prompt[0].text)
+        self.assertIn("The index names the log.", second_prompt[0].text)
+        self.assertNotIn("Unrelated.txt", second_prompt[0].text)
+
+    def test_model_can_search_by_clue_without_resending_the_old_chat(self):
+        first = self.source("Index.txt", b"Check the accounting paperwork.")
+        second = self.source("Ledger.txt", b"Tranche 2 paid")
+        self.model.invoke.side_effect = [
+            decision("answer", "Unrelated earlier chat."),
+            decision("search", findings="Index points to accounting records. [[E1|line 1]]",
+                     search=["accounting paperwork"]),
+            decision("read", files=[{"id": second["id"]}]),
+            decision("answer", "Tranche 2 was paid. [[E2|line 1]]"),
+        ]
+        self.turn("chat:send", "Hello")
+        result = self.turn("chat:send", "Follow the reference in @Index.txt", [first["id"]])
+        lookup = self.model.invoke.call_args_list[2].args[0]
+        self.assertIn("Current case file catalog", lookup[0].text)
+        self.assertIn(second["id"], lookup[0].text)
+        self.assertIn("accounting paperwork", lookup[-1].text)
+        self.assertNotIn("Unrelated earlier chat.", "\n".join(message.text for message in lookup))
+        self.assertEqual(result["messages"][-1]["evidenceRead"], [first["name"], second["name"]])
+
+    def test_filename_in_the_model_id_field_works_only_when_unique(self):
+        first = self.source("Index.txt", b"Check the ledger.")
+        second = self.source("Ledger.txt", b"Payment received.")
+        self.model.invoke.side_effect = [
+            decision("read", files=[{"id": "Ledger.txt"}]),
+            decision("answer", "Payment received. [[E2|line 1]]"),
+        ]
+        result = self.turn("chat:send", "Follow the reference in @Index.txt", [first["id"]])
+        self.assertEqual(result["messages"][-1]["evidenceRead"], [first["name"], second["name"]])
+        self.source("Ledger.txt", b"Different imported file.")
+        self.assertIsNone(chat.file_id("Ledger.txt", {item["id"]: item for item in self.catalog}))
+
+    def test_catalog_lookup_counts_toward_the_current_turn_budget(self):
+        first = self.source("Index.txt", b"Look for an accounting record")
+        second = self.source("Ledger.txt", b"Tranche 2 paid")
+        self.model.invoke.side_effect = [
+            decision("search", findings="Index points to accounting records. [[E1|line 1]]",
+                     search=["accounting record"]),
+            decision("read", files=[{"id": second["id"]}]),
+        ]
+        with patch.object(chat, "MAX_CALLS", 2):
+            result = self.turn("chat:send", "Follow the reference in @Index.txt", [first["id"]])
+        self.assertEqual(self.model.invoke.call_count, 2)
+        self.assertEqual(result["messages"][-1]["evidenceRead"], [first["name"]])
+        self.assertIn("reading budget", result["messages"][-1]["text"])
+        self.assertIn("(Index.txt, line 1)", result["messages"][-1]["text"])
+
     def test_work_budget_returns_cited_partial_result(self):
         first = self.source("First.txt", b"first")
         second = self.source("Second.txt", b"second")
@@ -167,6 +230,7 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertTrue(any("application record" in message.text and photo["id"] in message.text for message in router))
         reading = self.model.invoke.call_args_list[3].args[0]
         self.assertEqual(len(reading), 2)
+        self.assertNotIn("Current case file catalog", reading[0].text)
         self.assertEqual(reading[-1].content[0]["text"], "What is to the right of the cabinet in Scene_02.png?")
         self.assertNotIn("I previously described", "\n".join(message.text for message in reading))
         self.assertEqual(inspected["messages"][-2]["text"], "What do you see to the right of it?")
