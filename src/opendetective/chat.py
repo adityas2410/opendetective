@@ -312,8 +312,13 @@ def cited_reply(text: str, checked: list[Checked], prior: list[Citation]) -> AIM
         return render({"id": source["id"], "name": source["name"], "location": locator,
                        "start": source["start"], "end": source["end"]})
 
-    return AIMessage(content=CITATION.sub(show_citation, text).strip(),
-                     additional_kwargs={"citations": citations, "evidence_reads": checked})
+    content = CITATION.sub(show_citation, text).strip()
+    # The model can use a quoted fact without echoing its citation marker. Attribute
+    # those sources separately so they never look like files opened on this turn.
+    earlier_sources = [render(citation) for citation in prior if citation not in citations]
+    if earlier_sources:
+        content += "\n\nSources for earlier findings: " + ", ".join(earlier_sources)
+    return AIMessage(content=content, additional_kwargs={"citations": citations, "evidence_reads": checked})
 
 
 def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:

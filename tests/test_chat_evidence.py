@@ -249,7 +249,7 @@ class ChatEvidenceTest(unittest.TestCase):
                          {"message": 2, "quote": "The complaint was logged at 14:48. (Intake.txt, line 1)"},
                          {"message": 2, "quote": "The complaint was logged at 01:23."},
                      ]),
-            decision("answer", "Keene was on duty [[E1|row 2]] when the complaint was logged [[P1]]."),
+            decision("answer", "Keene was on duty [[E1|row 2]] when the complaint was logged."),
         ]
         self.turn("chat:send", "When was the complaint logged in @Intake.txt?", [inquiry["id"]])
         self.turn("chat:send", "An irrelevant question")
@@ -261,8 +261,15 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertNotIn("01:23", prompt)
         self.assertNotIn("Unrelated conversation detail", prompt)
         self.assertEqual(result["messages"][-1]["evidenceRead"], ["Duty Log.csv"])
-        self.assertIn("(Intake.txt, line 1)", result["messages"][-1]["text"])
+        self.assertIn("Sources for earlier findings: (Intake.txt, line 1)", result["messages"][-1]["text"])
         self.assertIn("(Duty Log.csv, row 2)", result["messages"][-1]["text"])
+
+    def test_inline_earlier_citation_is_not_repeated_in_a_source_list(self):
+        citation = {"id": "prior", "name": "Intake.txt", "location": "line 1", "start": 1, "end": 1}
+        answer = chat.cited_reply("The earlier intake time was 14:48 [[P1]].", [], [citation])
+        self.assertEqual(answer.text, "The earlier intake time was 14:48 (Intake.txt, line 1).")
+        self.assertEqual(answer.additional_kwargs["citations"], [citation])
+        self.assertEqual(answer.additional_kwargs["evidence_reads"], [])
 
     def test_standalone_mention_still_reads_in_one_call_after_prior_chat(self):
         photo = self.source("Scene_02.png", b"photo")
