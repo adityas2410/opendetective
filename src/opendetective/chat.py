@@ -15,7 +15,6 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, MessagesState, StateGraph
-from langgraph.types import Command, interrupt
 from openai import OpenAI
 
 from .chat_sources import MEDIA_TYPES, ChatError, Evidence, Excerpt, ReadRequest, location, read_excerpt
@@ -65,17 +64,13 @@ class ChatState(MessagesState, total=False):
     requested_model: str
     draft: str
     requests: list[ReadRequest]
-    references: list[dict]
-    batch: list[Checked]
     checked: list[Checked]
     findings: list[str]
     problems: list[str]
     calls: int
-    approved: bool
     answer: str
     stop: str
     error: str
-    keep_draft: bool
 
 
 class ChatInput(TypedDict):
@@ -83,7 +78,6 @@ class ChatInput(TypedDict):
     requested_model: str
     draft: str
     requests: list[ReadRequest]
-    references: list[dict]
 
 
 def provider_key(provider: str, env_file: Path) -> str:
@@ -303,9 +297,9 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
 
     def begin(state: ChatState) -> dict:
         return {
-            "checked": [], "findings": [], "problems": [], "batch": [],
-            "calls": 0, "approved": False,
-            "answer": "", "stop": "", "error": "", "keep_draft": False,
+            "checked": [], "findings": [], "problems": [],
+            "calls": 0,
+            "answer": "", "stop": "", "error": "",
         }
 
     def stop_with(state: ChatState, reason: str) -> dict:
@@ -339,68 +333,33 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
         except ChatError as error:
             return {"error": str(error)}
 
-    def prepare(state: ChatState) -> dict:
+    def read(state: ChatState) -> dict:
         if state["calls"] >= MAX_CALLS:
             return stop_with(state, "The reading budget was reached before all requested evidence could be checked.")
-        batch: list[Checked] = []
-        problems = list(state["problems"])
-        for spec in state["requests"]:
-            source = catalog.get(spec["id"])
-            if source is None:
-                problems.append("A requested source is no longer available in this case.")
-                continue
-            distinct = read_requests([spec], catalog, [*state["checked"], *batch])
-            if not distinct:
-                continue
-            spec = distinct[0]
-            try:
-                # Resolve the displayed range locally without constructing an upload payload.
-                excerpt = read_excerpt(path.parent, source, spec, include_content=False)
-            except ChatError as error:
-                problems.append(str(error))
-                continue
-            batch.append({**excerpt.excerpt, "name": source["name"], "format": source["format"]})
-        if not batch:
-            reason = "; ".join(dict.fromkeys(problems)) or "No available evidence could be read."
-            return {"requests": [], "batch": [], **stop_with(state, reason)}
-        return {"batch": batch, "requests": [], "problems": problems}
-
-    def approve(state: ChatState) -> dict:
-        # This node has no side effects before the interrupt, so replay on resume is safe.
-        approved = interrupt({
-            "files": [{"id": item["id"], "name": item["name"],
-                       "location": location(item["format"], item["start"], item["end"])} for item in state["batch"]],
-            "readsCompleted": len(state["checked"]),
-        })
-        if approved is True:
-            return {"approved": True}
-        if state["checked"]:
-            return {"approved": False, "stop": "Stopped before sending the next selection."}
-        return {"approved": False, "keep_draft": True}
-
-    def read(state: ChatState) -> dict:
         try:
             messages = prompt_messages(state, reading=True)
             blocks = [{"type": "text", "text": state["draft"]}]
             uploaded: list[Checked] = []
             problems = list(state["problems"])
-            # Recreate only the ranges shown in the approval. Canonical file IDs and the
-            # fresh case catalog prevent a resumed turn from reading a removed/foreign file.
-            for item in state["batch"]:
-                source = catalog.get(item["id"])
-                if source is None or source["name"] != item["name"] or source["format"] != item["format"]:
-                    problems.append(f'{item["name"]} is no longer available in this case.')
+            # Model-selected IDs must belong to this case. Skip ranges already read
+            # before opening a file or building a provider payload.
+            for spec in state["requests"]:
+                source = catalog.get(spec["id"])
+                if source is None:
+                    problems.append("A requested source is no longer available in this case.")
                     continue
-                label = source_label(len(state["checked"]) + len(uploaded) + 1, item)
-                if item["format"] == "pdf":
-                    label += "\nThe supplied PDF starts at the original page number above. Cite original pages."
+                distinct = read_requests([spec], catalog, [*state["checked"], *uploaded])
+                if not distinct:
+                    continue
                 try:
-                    content = read_excerpt(path.parent, source, item)
-                    if content.block is None or content.excerpt["end"] != item["end"]:
-                        raise ChatError(f'{item["name"]} changed after the read was proposed.')
+                    content = read_excerpt(path.parent, source, distinct[0])
                 except ChatError as error:
                     problems.append(str(error))
                     continue
+                item = {**content.excerpt, "name": source["name"], "format": source["format"]}
+                label = source_label(len(state["checked"]) + len(uploaded) + 1, item)
+                if item["format"] == "pdf":
+                    label += "\nThe supplied PDF starts at the original page number above. Cite original pages."
                 blocks.extend(({"type": "text", "text": label}, content.block))
                 uploaded.append(item)
             if not uploaded:
@@ -410,7 +369,7 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
                           media=any(item["format"] in MEDIA_TYPES for item in uploaded))
             return {
                 "checked": checked, "problems": problems, "calls": state["calls"] + 1,
-                "batch": [],
+                "requests": [],
                 **decision_update(state, parse_decision(text), checked),
             }
         except ChatError as error:
@@ -418,8 +377,8 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
             return stop_with(state, str(error))
 
     def finish(state: ChatState) -> dict:
-        cleared = {"draft": "", "requests": [], "batch": [], "checked": [], "findings": [], "problems": []}
-        if state["error"] or state["keep_draft"]:
+        cleared = {"draft": "", "requests": [], "checked": [], "findings": [], "problems": []}
+        if state["error"]:
             return cleared
         text = state["answer"]
         if not text:
@@ -437,22 +396,17 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
         }
 
     def next_step(state: ChatState) -> str:
-        if state["answer"] or state["error"] or state["stop"] or state["keep_draft"]:
+        if state["answer"] or state["error"] or state["stop"]:
             return "finish"
-        return "prepare" if state["requests"] else "finish"
+        return "read" if state["requests"] else "finish"
 
     builder = StateGraph(ChatState, input_schema=ChatInput)
-    for node in (begin, plan, prepare, approve, read, finish):
+    for node in (begin, plan, read, finish):
         builder.add_node(node.__name__, node)
     builder.add_edge(START, "begin")
-    builder.add_conditional_edges("begin", lambda state: "prepare" if state["requests"] else "plan",
-                                  ["prepare", "plan"])
-    builder.add_conditional_edges("plan", next_step, ["prepare", "finish"])
-    builder.add_conditional_edges("prepare", lambda state: "approve" if state["batch"] else "finish",
-                                  ["approve", "finish"])
-    builder.add_conditional_edges("approve", lambda state: "read" if state["approved"] else "finish",
-                                  ["read", "finish"])
-    builder.add_conditional_edges("read", next_step, ["prepare", "finish"])
+    builder.add_conditional_edges("begin", lambda state: "read" if state["requests"] else "plan", ["read", "plan"])
+    builder.add_conditional_edges("plan", next_step, ["read", "finish"])
+    builder.add_conditional_edges("read", next_step, ["read", "finish"])
     builder.add_edge("finish", END)
 
     config = {"configurable": {"thread_id": case_id}}
@@ -461,8 +415,6 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
         graph = builder.compile(checkpointer=checkpointer)
         snapshot = graph.get_state(config)
         if method == "chat:send":
-            if snapshot.interrupts:
-                raise ChatError("Review or cancel the pending evidence request first.")
             provider = request.get("provider")
             saved_provider = snapshot.values.get("provider") or ("gemini" if snapshot.values.get("messages") else None)
             if saved_provider and provider != saved_provider:
@@ -476,13 +428,7 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
                 "requested_provider": provider, "requested_model": request["model"],
                 "draft": request["message"],
                 "requests": [{"id": evidence_id, "start": 1, "end": None} for evidence_id in mentions],
-                "references": [{"id": evidence_id, "name": catalog[evidence_id]["name"]} for evidence_id in mentions],
             }, config)
-        elif method in ("chat:inspect", "chat:cancel"):
-            token = request.get("token")
-            if not snapshot.interrupts or token != snapshot.interrupts[0].id:
-                raise ChatError("Review the current evidence selection before continuing.")
-            graph.invoke(Command(resume={token: method == "chat:inspect"}), config)
         snapshot = graph.get_state(config)
 
     values = snapshot.values
@@ -495,11 +441,4 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
         "model": saved_model if is_chat_model(saved_provider, saved_model) else "",
         "messages": [{"role": message.type, "text": message.text} for message in values.get("messages", [])],
     }
-    if snapshot.interrupts:
-        pending = snapshot.interrupts[0]
-        return {"kind": "evidence", "conversation": conversation, "token": pending.id,
-                "proposal": pending.value, "draft": values["draft"],
-                "provider": values["requested_provider"], "model": values["requested_model"],
-                "references": values.get("references", [])}
-    return {"kind": "reply", "conversation": conversation,
-            "keepDraft": method == "chat:cancel" and values.get("keep_draft", False)}
+    return conversation

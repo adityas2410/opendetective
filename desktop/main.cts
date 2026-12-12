@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord } from './cases.js';
 import { registerEvidence } from './evidence-store.cjs';
 import { startPythonWorker } from './python-worker.cjs';
-import type { ChatTurn } from './chat.js';
+import type { Conversation } from './chat.js';
 
 function openWindow() {
   const window = new BrowserWindow({
@@ -94,8 +94,10 @@ void app.whenReady().then(() => {
     chatRequests.add(caseId);
     try {
       const catalog = method === 'chat:load' ? undefined : chatEvidence.all(caseId);
-      const result = await requestPython(method, { caseId, ...params, catalog }) as ChatTurn;
-      if (method !== 'chat:load' && result.kind === 'reply' && !result.keepDraft) {
+      // One send can now run the whole evidence loop, including up to 15 model calls.
+      const result = await requestPython(method, { caseId, ...params, catalog },
+        method === 'chat:send' ? 240_000 : undefined) as Conversation;
+      if (method === 'chat:send') {
         touchCase.run(new Date().toISOString(), caseId);
         notifyActivity(caseId);
       }
@@ -126,13 +128,6 @@ void app.whenReady().then(() => {
     }
     return chat('chat:send', caseId, { provider, model, message: message.trim(), mentions });
   });
-  for (const method of ['chat:inspect', 'chat:cancel']) {
-    ipcMain.handle(method, (_event, caseId: unknown, token: unknown) => {
-      if (typeof token !== 'string') throw new Error('Review the current evidence selection before continuing.');
-      return chat(method, caseId, { token });
-    });
-  }
-
   const list = database.prepare('SELECT id, title, description, createdAt, updatedAt FROM cases ORDER BY updatedAt DESC, createdAt DESC, id');
   const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)');
   const update = database.prepare(`

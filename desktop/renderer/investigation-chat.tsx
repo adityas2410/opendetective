@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { ChatTurn, Conversation } from '../chat';
+import type { Conversation } from '../chat';
 import type { EvidenceRecord } from '../evidence';
-import { ConfirmationDialog } from './confirmation-dialog';
 
 interface Mention {
   id: string;
@@ -23,11 +22,9 @@ const modelCatalog = new Map<string, ChatModel[]>();
 declare global {
   interface Window {
     investigationChat: {
-      load(caseId: string): Promise<ChatTurn>;
+      load(caseId: string): Promise<Conversation>;
       models(provider: string): Promise<ChatModel[]>;
-      send(caseId: string, provider: string, model: string, message: string, mentions: string[]): Promise<ChatTurn>;
-      inspect(caseId: string, token: string): Promise<ChatTurn>;
-      cancel(caseId: string, token: string): Promise<ChatTurn>;
+      send(caseId: string, provider: string, model: string, message: string, mentions: string[]): Promise<Conversation>;
     };
   }
 }
@@ -51,7 +48,6 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
   const [mentionQuery, setMentionQuery] = useState<{ start: number; end: number; text: string }>();
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [activeOption, setActiveOption] = useState(0);
-  const [proposal, setProposal] = useState<Extract<ChatTurn, { kind: 'evidence' }>>();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const transcript = useRef<HTMLDivElement>(null);
@@ -93,27 +89,10 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
     let active = true;
     void window.investigationChat.load(caseId).then((saved) => {
       if (!active) return;
-      setConversation(saved.conversation);
-      if (saved.kind === 'evidence') {
-        // The pending selection and draft can be restored after closing the app.
-        setProposal(saved);
-        setMessage(saved.draft);
-        let cursor = 0;
-        setMentions(saved.references.flatMap(({ id, name }) => {
-          const label = `@${name}`;
-          const start = saved.draft.indexOf(label, cursor);
-          if (start < 0) return [];
-          cursor = start + label.length;
-          return [{ id, start, end: cursor }];
-        }));
-        setProvider(saved.provider);
-        setModel(saved.model);
-        setModelSettingsOpen(false);
-      } else {
-        setProvider(saved.conversation.provider ?? '');
-        setModel(saved.conversation.model);
-        setModelSettingsOpen(!saved.conversation.model);
-      }
+      setConversation(saved);
+      setProvider(saved.provider ?? '');
+      setModel(saved.model);
+      setModelSettingsOpen(!saved.model);
     }, (failure) => {
       if (active) setError(chatError(failure));
     });
@@ -210,38 +189,17 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
     }
   }
 
-  function showTurn(turn: ChatTurn) {
-    setConversation(turn.conversation);
-    setProposal(turn.kind === 'evidence' ? turn : undefined);
-    if (turn.kind === 'evidence' || turn.keepDraft) return;
-    setMessage('');
-    setMentions([]);
-    setMentionQuery(undefined);
-  }
-
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!conversation || sending || proposal || !provider || !model || !message.trim()) return;
+    if (!conversation || sending || !provider || !model || !message.trim()) return;
     setSending(true);
     setError('');
     try {
       const ids = [...mentions].sort((a, b) => a.start - b.start).map(({ id }) => id);
-      showTurn(await window.investigationChat.send(caseId, provider, model, message, ids));
-    } catch (failure) {
-      setError(chatError(failure));
-    } finally {
-      setSending(false);
-    }
-  }
-
-  async function review(approved: boolean) {
-    if (!proposal || sending) return;
-    setProposal(undefined);
-    setSending(true);
-    setError('');
-    try {
-      const resume = approved ? window.investigationChat.inspect : window.investigationChat.cancel;
-      showTurn(await resume(caseId, proposal.token));
+      setConversation(await window.investigationChat.send(caseId, provider, model, message, ids));
+      setMessage('');
+      setMentions([]);
+      setMentionQuery(undefined);
     } catch (failure) {
       setError(chatError(failure));
     } finally {
@@ -250,7 +208,6 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
   }
 
   const modelName = models.find((entry) => entry.id === model)?.name ?? model;
-  const providerName = providers.find((entry) => entry.id === provider)?.name;
 
   return (
     <aside id="case-chat" className="investigation-chat" aria-labelledby="chat-title" inert={!open}
@@ -292,7 +249,7 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
           </button>
           <div id="chat-model-settings" className="chat-model-settings" hidden={!modelSettingsOpen}>
             <label htmlFor="chat-provider">Provider</label>
-            <select id="chat-provider" value={provider} required disabled={sending || Boolean(proposal || conversation.provider)}
+            <select id="chat-provider" value={provider} required disabled={sending || Boolean(conversation.provider)}
               onChange={(event) => {
                 setModels([]);
                 setModelError('');
@@ -305,7 +262,7 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
             </select>
             <label htmlFor="chat-model">Model</label>
             <div className="chat-model-picker">
-              <select id="chat-model" value={model} required disabled={sending || Boolean(proposal) || !provider || (!models.length && !model)}
+              <select id="chat-model" value={model} required disabled={sending || !provider || (!models.length && !model)}
                 onChange={(event) => { setModel(event.target.value); setError(''); }}>
                 <option value="" disabled>{loadingModels ? 'Loading models…' : 'Choose a model'}</option>
                 {model && !models.some((entry) => entry.id === model) && <option value={model}>{model}</option>}
@@ -329,9 +286,9 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
           <label htmlFor="chat-message">Message</label>
           <textarea id="chat-message" ref={composer} rows={3} value={message} maxLength={12000}
             placeholder="Ask a question or type @ to reference evidence"
-            aria-describedby="chat-provider-disclosure" aria-controls={mentionQuery ? 'chat-evidence-options' : undefined}
+            aria-controls={mentionQuery ? 'chat-evidence-options' : undefined}
             aria-activedescendant={matches?.length ? `chat-evidence-option-${activeOption}` : undefined}
-            required disabled={sending || Boolean(proposal)}
+            required disabled={sending}
             onKeyDown={navigateMentions}
             onClick={({ currentTarget }) => updateMentionQuery(message, currentTarget.selectionStart, mentions)}
             onChange={({ currentTarget }) => changeDraft(currentTarget.value, currentTarget.selectionStart)} />
@@ -350,24 +307,11 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
               ))}
             </div>
           )}
-          <p id="chat-provider-disclosure" className="muted">
-            {providerName
-              ? `${providerName} receives your message, chat context, and may receive case filenames to find evidence.`
-              : 'Choose a provider to send a message.'}
-          </p>
           {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={sending || Boolean(proposal) || !provider || !model || !message.trim()}>
+          <button className="primary" disabled={sending || !provider || !model || !message.trim()}>
             {sending ? 'Sending…' : 'Send'}
           </button>
         </form>
-      )}
-      {open && proposal && (
-        <ConfirmationDialog title={proposal.proposal.readsCompleted ? 'Send additional evidence?' : 'Send evidence to model?'}
-          description={`${providerName} will receive ${proposal.proposal.files.map(({ name, location }) =>
-            location ? `${name} (${location})` : name).join(', ')}.`}
-          action="Send Evidence" actionClass="primary"
-          onConfirm={() => void review(true)}
-          onCancel={() => void review(false)} />
       )}
     </aside>
   );

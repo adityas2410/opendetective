@@ -72,5 +72,12 @@ export function startPythonWorker(projectDirectory: string, dataDirectory: strin
     if (result === 'pong') console.info('Python worker: pong');
     else fail('Unexpected ping response.');
   }, fail);
-  return request;
+
+  // The worker processes requests serially. Start each timeout when its request is sent.
+  let queue: Promise<unknown> = Promise.resolve();
+  return (method: string, params = {}, timeoutMs?: number) => {
+    const result = queue.then(() => request(method, params, timeoutMs));
+    queue = result.catch(() => undefined);
+    return result;
+  };
 }

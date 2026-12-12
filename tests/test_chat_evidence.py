@@ -9,6 +9,9 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import START, MessagesState, StateGraph
+from langgraph.types import interrupt
 from pypdf import PdfReader, PdfWriter
 
 from opendetective import chat
@@ -37,26 +40,40 @@ class ChatEvidenceTest(unittest.TestCase):
         (self.folder / item["id"]).write_bytes(data)
         return item
 
-    def turn(self, method, message="", ids=(), token=None, model="gemini-test"):
+    def turn(self, method, message="", ids=(), model="gemini-test"):
         return chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
             "method": method, "message": message, "provider": "gemini", "model": model,
-            "mentions": list(ids), "catalog": self.catalog, "token": token,
+            "mentions": list(ids), "catalog": self.catalog,
         }, self.folder / ".env")
 
-    def test_mention_pauses_and_removed_source_is_not_sent(self):
+    def test_missing_mentioned_source_is_not_sent(self):
         source = self.source("Duty Log.csv", b"Name\nKeene")
-        pending = self.turn("chat:send", "Read @Duty Log.csv", [source["id"]])
-        self.assertEqual(pending["proposal"]["files"], [
-            {"id": source["id"], "name": "Duty Log.csv", "location": "rows 1–2"},
-        ])
-        self.assertEqual(self.turn("chat:load"), pending)
+        (self.folder / source["id"]).unlink()
+        with self.assertRaisesRegex(chat.ChatError, "Could not read"):
+            self.turn("chat:send", "Read @Duty Log.csv", [source["id"]])
+        self.assertEqual(self.turn("chat:load")["messages"], [])
         self.model.invoke.assert_not_called()
 
-        self.catalog.clear()
-        with self.assertRaisesRegex(chat.ChatError, "no longer available"):
-            self.turn("chat:inspect", token=pending["token"])
-        self.assertEqual(self.turn("chat:load")["conversation"]["messages"], [])
+    def test_old_approval_checkpoint_does_not_send_its_pending_evidence(self):
+        def approve(_state):
+            interrupt({"files": ["Pending.txt"]})
+            return {}
+
+        config = {"configurable": {"thread_id": self.case_id}}
+        legacy = StateGraph(MessagesState)
+        legacy.add_node("approve", approve)
+        legacy.add_edge(START, "approve")
+        with SqliteSaver.from_conn_string(str(self.folder / "chat.sqlite")) as saver:
+            legacy.compile(checkpointer=saver).invoke(
+                {"messages": [HumanMessage(content="Earlier chat")]}, config,
+            )
+
+        self.assertEqual(self.turn("chat:load")["messages"][0]["text"], "Earlier chat")
         self.model.invoke.assert_not_called()
+        self.model.invoke.return_value = AIMessage(content="Ready.")
+        saved = self.turn("chat:send", "Continue")
+        self.assertEqual(saved["messages"][-1]["text"], "Ready.")
+        self.assertEqual(self.model.invoke.call_count, 1)
 
     def test_clarification_then_selection_and_citation_reload(self):
         source = self.source("Duty Log.csv", b'Name,Notes\r\nKeene,"first\nsecond"\r\n')
@@ -66,19 +83,16 @@ class ChatEvidenceTest(unittest.TestCase):
             decision("answer", f"Keene was on duty. [[{source['id']}|row 2]] [[E8]]"),
         ]
         result = self.turn("chat:send", "Was he working?")
-        self.assertEqual(result["conversation"]["messages"][-1]["text"], "Which record can I check?")
-        pending = self.turn("chat:send", "Use Duty Log.csv", model="gemini-new")
-        self.assertEqual(pending["proposal"]["files"][0]["id"], source["id"])
-        router = self.model.invoke.call_args.args[0]
+        self.assertEqual(result["messages"][-1]["text"], "Which record can I check?")
+        saved = self.turn("chat:send", "Use Duty Log.csv", model="gemini-new")
+        router = self.model.invoke.call_args_list[1].args[0]
         self.assertIn("Was he working?", [message.text for message in router])
-        self.assertNotIn("first\nsecond", "\n".join(message.text for message in router))
-
-        saved = self.turn("chat:inspect", token=pending["token"])["conversation"]
+        self.assertNotIn("first\\nsecond", "\n".join(message.text for message in router))
         self.assertIn('row 2: ["Keene", "first\\nsecond"]', self.model.invoke.call_args.args[0][-1].content[-1]["text"])
         self.assertEqual(saved["model"], "gemini-new")
         self.assertIn("(Duty Log.csv, row 2)", saved["messages"][-1]["text"])
         self.assertNotIn("E8", saved["messages"][-1]["text"])
-        self.assertEqual(self.turn("chat:load")["conversation"], saved)
+        self.assertEqual(self.turn("chat:load"), saved)
         self.assertNotIn("second", json.dumps(saved))
 
     def test_foreign_ids_from_user_and_model_are_rejected(self):
@@ -88,10 +102,10 @@ class ChatEvidenceTest(unittest.TestCase):
             self.turn("chat:send", "Read a different case's file", [foreign])
         self.model.invoke.return_value = decision("read", files=[{"id": foreign}])
         result = self.turn("chat:send", "Read the report.")
-        self.assertEqual(result["conversation"]["messages"][-1]["text"], chat.ASK_FOR_SOURCE)
+        self.assertEqual(result["messages"][-1]["text"], chat.ASK_FOR_SOURCE)
         self.assertEqual(self.model.invoke.call_count, 1)
 
-    def test_discovers_six_sources_in_one_turn_and_approvals_are_single_use(self):
+    def test_discovers_six_sources_in_one_turn(self):
         files = [self.source(f"Clue {i}.txt", f"Source Fact #{i}".encode()) for i in range(1, 8)]
         self.model.invoke.side_effect = [
             decision("read", findings="First clue. [[E1|line 1]]",
@@ -99,60 +113,27 @@ class ChatEvidenceTest(unittest.TestCase):
             decision("answer", "Six observations support the conclusion. " +
                      " ".join(f"[[E{i}|line 1]]" for i in range(1, 7))),
         ]
-        first = self.turn("chat:send", "Follow the clues from @Clue 1.txt", [files[0]["id"]])
-        self.assertEqual(self.model.invoke.call_count, 0)
-        next_read = self.turn("chat:inspect", token=first["token"])
-        self.assertEqual(self.model.invoke.call_count, 1)
-        self.assertEqual(next_read["proposal"]["readsCompleted"], 1)
-        self.assertEqual(len(next_read["proposal"]["files"]), 5)
-        self.assertEqual(self.turn("chat:load"), next_read)
-        with self.assertRaisesRegex(chat.ChatError, "Review"):
-            self.turn("chat:inspect", token=first["token"])
-        saved = self.turn("chat:inspect", token=next_read["token"])["conversation"]
+        saved = self.turn("chat:send", "Follow the clues from @Clue 1.txt", [files[0]["id"]])
+        self.assertEqual(self.model.invoke.call_count, 2)
         self.assertEqual(len(saved["messages"]), 2)
         self.assertTrue(all(item["name"] in saved["messages"][-1]["text"] for item in files[:6]))
-        self.assertEqual(self.turn("chat:load")["conversation"], saved)
+        self.assertEqual(self.turn("chat:load"), saved)
         request = "\n".join(message.text for message in self.model.invoke.call_args.args[0])
         self.assertIn("First clue.", request)
         self.assertNotIn("Source Fact #1", request)
         self.assertNotIn("Source Fact #7", request)
 
-    def test_requested_ranges_continue_at_unread_line_with_fresh_approval(self):
+    def test_requested_ranges_continue_at_unread_line(self):
         source = self.source("Long.txt", ("x" * 100 + "\n").encode() * 300)
         self.model.invoke.side_effect = [
             decision("read", files=[{"id": source["id"], "start": 1, "end": 100}]),
             decision("read", findings="An opening observation [[E1|line 1]].", files=[{"id": source["id"]}]),
             decision("answer", "The next excerpt adds detail. [[E1|line 1]] [[E2|line 1]]"),
         ]
-        first = self.turn("chat:send", "Read the first 100 lines of Long.txt.")
-        first_end = int(first["proposal"]["files"][0]["location"].split("–")[-1])
-        self.assertLess(first_end, 300)
-        second = self.turn("chat:inspect", token=first["token"])
-        self.assertTrue(second["proposal"]["files"][0]["location"].startswith(f"lines {first_end + 1}–"))
-        result = self.turn("chat:inspect", token=second["token"])
-        self.assertIn(f"(Long.txt, lines {first_end + 1}–", result["conversation"]["messages"][-1]["text"])
+        result = self.turn("chat:send", "Read the first 100 lines of Long.txt.")
+        self.assertIn("(Long.txt, lines 101–300)", result["messages"][-1]["text"])
         blocks = self.model.invoke.call_args.args[0][-1].content
-        self.assertTrue(blocks[-1]["text"].startswith(f"line {first_end + 1}:"))
-
-    def test_cancellation_before_or_after_read_preserves_the_right_state(self):
-        first = self.source("Start.txt", b"start")
-        second = self.source("Later.txt", b"later")
-        pending = self.turn("chat:send", "Check @Start.txt", [first["id"]])
-        result = self.turn("chat:cancel", token=pending["token"])
-        self.assertTrue(result["keepDraft"])
-        self.assertEqual(result["conversation"]["messages"], [])
-        self.model.invoke.assert_not_called()
-
-        self.model.invoke.return_value = decision(
-            "read", findings="The start was recorded. [[E1|line 1]]", files=[{"id": second["id"]}],
-        )
-        pending = self.turn("chat:send", "Check @Start.txt", [first["id"]])
-        pending = self.turn("chat:inspect", token=pending["token"])
-        saved = self.turn("chat:cancel", token=pending["token"])["conversation"]
-        self.assertEqual(self.model.invoke.call_count, 1)
-        self.assertIn("(Start.txt, line 1)", saved["messages"][-1]["text"])
-        self.assertIn("Stopped before sending", saved["messages"][-1]["text"])
-        self.assertNotIn("Later.txt", saved["messages"][-1]["text"])
+        self.assertTrue(blocks[-1]["text"].startswith("line 101:"))
 
     def test_work_budget_returns_cited_partial_result(self):
         first = self.source("First.txt", b"first")
@@ -161,25 +142,21 @@ class ChatEvidenceTest(unittest.TestCase):
             "read", findings="Found a fact. [[E1|line 1]]", files=[{"id": second["id"]}],
         )
         with patch.object(chat, "MAX_CALLS", 1):
-            pending = self.turn("chat:send", "Read @First.txt", [first["id"]])
-            result = self.turn("chat:inspect", token=pending["token"])
-        self.assertIn("reading budget", result["conversation"]["messages"][-1]["text"])
-        self.assertIn("(First.txt, line 1)", result["conversation"]["messages"][-1]["text"])
+            result = self.turn("chat:send", "Read @First.txt", [first["id"]])
+        self.assertIn("reading budget", result["messages"][-1]["text"])
+        self.assertIn("(First.txt, line 1)", result["messages"][-1]["text"])
         self.assertEqual(self.model.invoke.call_count, 1)
 
     def test_large_batch_reaches_provider_and_rejection_keeps_draft(self):
         source = self.source("Long.txt", ("sample data " * 100 + "\n").encode() * 400)
         self.model.invoke.side_effect = ValueError("context_length_exceeded")
-        first = self.turn("chat:send", "Read @Long.txt", [source["id"]])
-        self.assertEqual(first["proposal"]["files"][0]["location"], "lines 1–400")
-        self.model.invoke.assert_not_called()
         with self.assertRaisesRegex(chat.ChatError, "too large for the selected model"):
-            self.turn("chat:inspect", token=first["token"])
+            self.turn("chat:send", "Read @Long.txt", [source["id"]])
         payload = self.model.invoke.call_args.args[0][-1].content[-1]["text"]
         self.assertIn("line 400:", payload)
         self.assertGreater(len(payload), 160_000)
         self.assertEqual(self.model.invoke.call_count, 1)
-        self.assertEqual(self.turn("chat:load")["conversation"]["messages"], [])
+        self.assertEqual(self.turn("chat:load")["messages"], [])
 
     def test_provider_size_rejection_keeps_earlier_citations(self):
         first = self.source("Start.txt", b"start")
@@ -188,10 +165,8 @@ class ChatEvidenceTest(unittest.TestCase):
             decision("read", findings="The start was recorded. [[E1|line 1]]", files=[{"id": second["id"]}]),
             ValueError("input token count exceeds the maximum"),
         ]
-        pending = self.turn("chat:send", "Check @Start.txt", [first["id"]])
-        pending = self.turn("chat:inspect", token=pending["token"])
-        result = self.turn("chat:inspect", token=pending["token"])
-        text = result["conversation"]["messages"][-1]["text"]
+        result = self.turn("chat:send", "Check @Start.txt", [first["id"]])
+        text = result["messages"][-1]["text"]
         self.assertIn("(Start.txt, line 1)", text)
         self.assertIn("too large for the selected model", text)
         self.assertNotIn("(Later.txt", text)

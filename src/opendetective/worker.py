@@ -29,7 +29,7 @@ def dispatch(request: object) -> dict:
     method = request.get("method")
     if method == "ping":
         return {"result": "pong"}
-    if method not in ("chat:load", "chat:send", "chat:inspect", "chat:cancel", "chat:models"):
+    if method not in ("chat:load", "chat:send", "chat:models"):
         return {"error": "Unknown method"}
     try:
         from .chat import ChatError, case_chat, list_models

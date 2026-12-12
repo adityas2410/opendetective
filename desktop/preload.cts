@@ -26,6 +26,4 @@ contextBridge.exposeInMainWorld('investigationChat', {
   models: (provider: string) => ipcRenderer.invoke('chat:models', provider),
   send: (caseId: string, provider: string, model: string, message: string, mentions: string[]) =>
     ipcRenderer.invoke('chat:send', caseId, provider, model, message, mentions),
-  inspect: (caseId: string, token: string) => ipcRenderer.invoke('chat:inspect', caseId, token),
-  cancel: (caseId: string, token: string) => ipcRenderer.invoke('chat:cancel', caseId, token),
 });

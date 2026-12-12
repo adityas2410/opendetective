@@ -13,7 +13,7 @@ npm start
 
 Choose **New case**, enter a title, and select **Create case**. The case is stored locally. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it.
 
-To try investigation chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies. Set `GOOGLE_API_KEY` for Google Gemini or `OPENAI_API_KEY` for OpenAI in the local `.env` file. Open a case, select a provider, and choose a model from its catalog. The conversation is saved locally. Sending a message shares the message and conversation history with the selected provider, which stays fixed for that chat after its first reply.
+To try investigation chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies. Set `GOOGLE_API_KEY` for Google Gemini or `OPENAI_API_KEY` for OpenAI in the local `.env` file. Open a case, select a provider, and choose a model from its catalog. The conversation is saved locally, and the provider stays fixed for that chat after its first reply.
 
 The sections below describe the earlier terminal-first design.
 
@@ -131,7 +131,9 @@ An inference does not silently become a fact. Findings identify their supporting
 
 ## Privacy and local operation
 
-OpenDetective is designed for local and self-hosted operation. Case data, evidence, Neo4j data, and model access remain in the environment you control. You can run Neo4j directly or through Docker Compose, and configure a model provider appropriate for your privacy, security, and deployment requirements.
+Case files and chat history are stored locally. When you send a message to a hosted model, the provider can receive the message, recent chat history, case filenames, and the contents of evidence selected for that request. A single reply can involve multiple evidence reads. Review the provider’s data handling terms before using hosted Case Chat with sensitive material.
+
+A locally run model can keep model inputs on your device and is more private for sensitive evidence. The current desktop Case Chat integration supports hosted Gemini and OpenAI.
 
 ## Responsible use
 
