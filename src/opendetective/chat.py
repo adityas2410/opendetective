@@ -285,6 +285,12 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
                 raise ChatError(f"{name} reported a rate limit or exhausted quota.") from error
             if status in (401, 403):
                 raise ChatError(f"{name} denied access. Check the API key and model permissions.") from error
+            if isinstance(status, int) and 500 <= status < 600:
+                model_id = state["requested_model"]
+                raise ChatError(
+                    f"{name} returned a server error (HTTP {status}) for {model_id}. "
+                    "Try again, or switch models if the error continues."
+                ) from error
             if status in (400, 422) and media:
                 raise ChatError(f"{name} rejected the media. Check the selected model's file input support.") from error
             if status == 400:

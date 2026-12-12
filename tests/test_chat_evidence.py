@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_google_genai.chat_models import GoogleAPIError
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import START, MessagesState, StateGraph
@@ -172,6 +173,14 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertNotIn("(Later.txt", text)
         self.assertEqual(self.turn("chat:load"), result)
         self.assertEqual(self.model.invoke.call_count, 2)
+
+    def test_gemini_server_error_reports_status_and_model_without_provider_payload(self):
+        self.model.invoke.side_effect = GoogleAPIError(
+            code=503, response_json={"error": {"message": "Private evidence details", "status": "UNAVAILABLE"}},
+        )
+        with self.assertRaisesRegex(chat.ChatError, r"server error \(HTTP 503\) for gemini-test") as failure:
+            self.turn("chat:send", "Describe the case")
+        self.assertNotIn("Private evidence details", str(failure.exception))
 
     def test_shared_adapters_serialize_the_selected_original_pdf_page(self):
         pdf = PdfWriter()
