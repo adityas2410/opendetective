@@ -81,7 +81,7 @@ class ChatEvidenceTest(unittest.TestCase):
         source = self.source("Duty Log.csv", b'Name,Notes\r\nKeene,"first\nsecond"\r\n')
         self.model.invoke.side_effect = [
             decision("clarify", "Which record can I check?"),
-            decision("read", files=[{"id": source["id"]}]),
+            decision("read", files=[{"id": source["id"]}], question="Does Duty Log.csv show Keene on duty?"),
             decision("answer", f"Keene was on duty. [[{source['id']}|row 2]] [[E8]]"),
         ]
         result = self.turn("chat:send", "Was he working?")
@@ -184,6 +184,8 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(result["messages"][-1]["evidenceRead"], [first["name"], second["name"]])
         self.source("Ledger.txt", b"Different imported file.")
         self.assertIsNone(chat.file_id("Ledger.txt", {item["id"]: item for item in self.catalog}))
+        self.assertEqual(chat.read_requests(["Ledger.txt"], {item["id"]: item for item in self.catalog[:2]}, []),
+                         [{"id": second["id"], "start": 1, "end": None}])
 
     def test_catalog_lookup_counts_toward_the_current_turn_budget(self):
         first = self.source("Index.txt", b"Look for an accounting record")
@@ -246,7 +248,7 @@ class ChatEvidenceTest(unittest.TestCase):
             # An empty model selection must not drop the file the user chose.
             decision("read", question="Was Keene working at 14:48 according to Duty Log.csv?",
                      prior_findings=[
-                         {"message": 2, "quote": "The complaint was logged at 14:48. (Intake.txt, line 1)"},
+                         {"message": 1, "quote": "The complaint was logged at 14:48. (Intake.txt, line 1)"},
                          {"message": 2, "quote": "The complaint was logged at 01:23."},
                      ]),
             decision("answer", "Keene was on duty [[E1|row 2]] when the complaint was logged."),
@@ -283,6 +285,22 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(result["messages"][-1]["evidenceRead"], ["Scene_02.png"])
         self.model.invoke.assert_called_once()
         self.assertNotIn("An unrelated earlier reply.", [message.text for message in self.model.invoke.call_args.args[0]])
+
+    def test_incomplete_follow_up_plan_is_retried_before_reading(self):
+        photo = self.source("Scene.png", b"photo")
+        self.model.invoke.side_effect = [
+            decision("answer", "A cabinet. [[E1]]"),
+            decision("read", files=[{"id": photo["id"]}]),
+            decision("read", question="What is to the right of the cabinet in Scene.png?", files=[{"id": photo["id"]}]),
+            decision("answer", "A case is visible. [[E1]]"),
+        ]
+        self.turn("chat:send", "Describe @Scene.png", [photo["id"]])
+        result = self.turn("chat:send", "What's to its right?")
+        self.assertIn("Return the read plan again", self.model.invoke.call_args_list[2].args[0][-1].text)
+        self.assertEqual(result["messages"][-1]["evidenceRead"], ["Scene.png"])
+        request = self.model.invoke.call_args.args[0]
+        self.assertEqual(len(request), 2)
+        self.assertIn("right of the cabinet in Scene.png", request[-1].content[0]["text"])
 
     def test_large_batch_reaches_provider_and_rejection_keeps_draft(self):
         source = self.source("Long.txt", ("sample data " * 100 + "\n").encode() * 400)
