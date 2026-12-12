@@ -229,6 +229,11 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
               <li className={entry.role === 'human' ? 'chat-message human' : 'chat-message assistant'} key={index}>
                 <strong>{entry.role === 'human' ? 'You' : 'AI'}</strong>
                 <p>{entry.text}</p>
+                {entry.evidenceRead && (
+                  <p className="muted">{entry.evidenceRead.length
+                    ? `Files read: ${entry.evidenceRead.join(', ')}`
+                    : 'No files read for this reply.'}</p>
+                )}
               </li>
             ))}
           </ol>

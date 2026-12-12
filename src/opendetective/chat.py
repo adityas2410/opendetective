@@ -43,6 +43,9 @@ DECISION_PROMPT = """You are OpenDetective Case Chat. Return one JSON object, wi
   Keep files empty for other actions. Never scan the full case by default or repeat a checked range.
 - clarify: ask one specific question in text when the relevant source or question is unclear.
   Suggest an @filename if helpful. The latest message may answer an earlier clarification.
+For follow-ups such as "what clues do you see there?", use earlier reads and chat history to identify
+the specific source. Inspect that source again for new observations. Use other files only if the
+question calls for them. If you can't tell which source the user means, ask.
 When given a new excerpt, preserve compact, question-relevant observations in findings, especially
 when requesting another read. Include source labels inline: [[E1|page 2]], [[E2|row 4]],
 [[E3|line 10]], or [[E4|lower left]]. Use the ORIGINAL numbering shown for every excerpt.
@@ -214,7 +217,8 @@ def cited_reply(text: str, checked: list[Checked]) -> AIMessage:
             citations.append(citation)
         return f"({source['name']}, {locator})" if locator else f"({source['name']})"
 
-    return AIMessage(content=CITATION.sub(show_citation, text).strip(), additional_kwargs={"citations": citations})
+    return AIMessage(content=CITATION.sub(show_citation, text).strip(),
+                     additional_kwargs={"citations": citations, "evidence_reads": checked})
 
 
 def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
@@ -257,7 +261,16 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
         history = []
         for message in state.get("messages", [])[-12:]:
             # Earlier provider metadata and content blocks need not be sent again.
-            history.append(HumanMessage(content=message.text) if message.type == "human" else AIMessage(content=message.text))
+            if message.type == "human":
+                history.append(HumanMessage(content=message.text))
+                continue
+            reads = message.additional_kwargs.get("evidence_reads")
+            text = message.text
+            if reads:
+                references = [{"id": item["id"], "name": item["name"]} for item in reads if item["id"] in catalog]
+                if references:
+                    text += "\nFiles read for this earlier reply (application record): " + json.dumps(references)
+            history.append(AIMessage(content=text))
         return [SystemMessage(content="\n".join(sections)), *history]
 
     def invoke(state: ChatState, messages: list, media: bool = False) -> str:
@@ -445,6 +458,11 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
     conversation = {
         "provider": saved_provider,
         "model": saved_model if is_chat_model(saved_provider, saved_model) else "",
-        "messages": [{"role": message.type, "text": message.text} for message in values.get("messages", [])],
+        "messages": [
+            {"role": message.type, "text": message.text,
+             **({"evidenceRead": list(dict.fromkeys(item["name"] for item in message.additional_kwargs["evidence_reads"]))}
+                if "evidence_reads" in message.additional_kwargs else {})}
+            for message in values.get("messages", [])
+        ],
     }
     return conversation

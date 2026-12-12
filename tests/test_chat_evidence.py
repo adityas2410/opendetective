@@ -148,6 +148,24 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertIn("(First.txt, line 1)", result["messages"][-1]["text"])
         self.assertEqual(self.model.invoke.call_count, 1)
 
+    def test_follow_up_receives_the_previous_read_record(self):
+        photo = self.source("Scene_02.png", b"photo")
+        self.model.invoke.side_effect = [
+            decision("answer", "A cabinet is visible. [[E1]]"),
+            decision("answer", "I previously described a cabinet."),
+            decision("read", files=[{"id": photo["id"]}]),
+            decision("answer", "A case sits to the right. [[E1]]"),
+        ]
+        first = self.turn("chat:send", "What do you see in @Scene_02.png?", [photo["id"]])
+        self.assertEqual(first["messages"][-1]["evidenceRead"], ["Scene_02.png"])
+        recall = self.turn("chat:send", "What did you say you saw there?")
+        self.assertEqual(recall["messages"][-1]["evidenceRead"], [])
+        inspected = self.turn("chat:send", "What do you see to the right of it?")
+        router = self.model.invoke.call_args_list[2].args[0]
+        self.assertTrue(any("application record" in message.text and photo["id"] in message.text for message in router))
+        self.assertEqual(inspected["messages"][-1]["evidenceRead"], ["Scene_02.png"])
+        self.assertEqual(self.turn("chat:load"), inspected)
+
     def test_large_batch_reaches_provider_and_rejection_keeps_draft(self):
         source = self.source("Long.txt", ("sample data " * 100 + "\n").encode() * 400)
         self.model.invoke.side_effect = ValueError("context_length_exceeded")
