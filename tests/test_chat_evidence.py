@@ -19,9 +19,10 @@ from opendetective import chat
 from opendetective.chat_sources import read_excerpt
 
 
-def decision(action, text="", findings="", files=()):
+def decision(action, text="", findings="", files=(), question="", prior_findings=()):
     return AIMessage(content=json.dumps({
         "action": action, "text": text, "findings": findings, "files": list(files),
+        "question": question, "prior_findings": list(prior_findings),
     }))
 
 
@@ -87,7 +88,7 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(result["messages"][-1]["text"], "Which record can I check?")
         saved = self.turn("chat:send", "Use Duty Log.csv", model="gemini-new")
         router = self.model.invoke.call_args_list[1].args[0]
-        self.assertIn("Was he working?", [message.text for message in router])
+        self.assertTrue(any("Was he working?" in message.text for message in router))
         self.assertNotIn("first\\nsecond", "\n".join(message.text for message in router))
         self.assertIn('row 2: ["Keene", "first\\nsecond"]', self.model.invoke.call_args.args[0][-1].content[-1]["text"])
         self.assertEqual(saved["model"], "gemini-new")
@@ -153,7 +154,8 @@ class ChatEvidenceTest(unittest.TestCase):
         self.model.invoke.side_effect = [
             decision("answer", "A cabinet is visible. [[E1]]"),
             decision("answer", "I previously described a cabinet."),
-            decision("read", files=[{"id": photo["id"]}]),
+            decision("read", files=[{"id": photo["id"]}],
+                     question="What is to the right of the cabinet in Scene_02.png?"),
             decision("answer", "A case sits to the right. [[E1]]"),
         ]
         first = self.turn("chat:send", "What do you see in @Scene_02.png?", [photo["id"]])
@@ -163,8 +165,53 @@ class ChatEvidenceTest(unittest.TestCase):
         inspected = self.turn("chat:send", "What do you see to the right of it?")
         router = self.model.invoke.call_args_list[2].args[0]
         self.assertTrue(any("application record" in message.text and photo["id"] in message.text for message in router))
+        reading = self.model.invoke.call_args_list[3].args[0]
+        self.assertEqual(len(reading), 2)
+        self.assertEqual(reading[-1].content[0]["text"], "What is to the right of the cabinet in Scene_02.png?")
+        self.assertNotIn("I previously described", "\n".join(message.text for message in reading))
+        self.assertEqual(inspected["messages"][-2]["text"], "What do you see to the right of it?")
         self.assertEqual(inspected["messages"][-1]["evidenceRead"], ["Scene_02.png"])
         self.assertEqual(self.turn("chat:load"), inspected)
+
+    def test_comparison_preserves_only_quoted_earlier_fact_and_source(self):
+        inquiry = self.source("Intake.txt", b"The complaint was logged at 14:48.")
+        log = self.source("Duty Log.csv", b"name,start,end\nKeene,12:00,16:00")
+        self.model.invoke.side_effect = [
+            decision("answer", "The complaint was logged at 14:48. [[E1|line 1]]"),
+            decision("answer", "Unrelated conversation detail."),
+            # An empty model selection must not drop the file the user chose.
+            decision("read", question="Was Keene working at 14:48 according to Duty Log.csv?",
+                     prior_findings=[
+                         {"message": 2, "quote": "The complaint was logged at 14:48. (Intake.txt, line 1)"},
+                         {"message": 2, "quote": "The complaint was logged at 01:23."},
+                     ]),
+            decision("answer", "Keene was on duty [[E1|row 2]] when the complaint was logged [[P1]]."),
+        ]
+        self.turn("chat:send", "When was the complaint logged in @Intake.txt?", [inquiry["id"]])
+        self.turn("chat:send", "An irrelevant question")
+        result = self.turn("chat:send", "Was Keene working at that time according to @Duty Log.csv?", [log["id"]])
+        reading = self.model.invoke.call_args.args[0]
+        prompt = "\n".join(message.text for message in reading)
+        self.assertIn("14:48", prompt)
+        self.assertIn("P1: (Intake.txt, line 1)", prompt)
+        self.assertNotIn("01:23", prompt)
+        self.assertNotIn("Unrelated conversation detail", prompt)
+        self.assertEqual(result["messages"][-1]["evidenceRead"], ["Duty Log.csv"])
+        self.assertIn("(Intake.txt, line 1)", result["messages"][-1]["text"])
+        self.assertIn("(Duty Log.csv, row 2)", result["messages"][-1]["text"])
+
+    def test_standalone_mention_still_reads_in_one_call_after_prior_chat(self):
+        photo = self.source("Scene_02.png", b"photo")
+        self.model.invoke.side_effect = [
+            decision("answer", "An unrelated earlier reply."),
+            decision("answer", "A cabinet. [[E1]]"),
+        ]
+        self.turn("chat:send", "Hello")
+        self.model.invoke.reset_mock()
+        result = self.turn("chat:send", "Describe @Scene_02.png", [photo["id"]])
+        self.assertEqual(result["messages"][-1]["evidenceRead"], ["Scene_02.png"])
+        self.model.invoke.assert_called_once()
+        self.assertNotIn("An unrelated earlier reply.", [message.text for message in self.model.invoke.call_args.args[0]])
 
     def test_large_batch_reaches_provider_and_rejection_keeps_draft(self):
         source = self.source("Long.txt", ("sample data " * 100 + "\n").encode() * 400)
