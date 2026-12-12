@@ -186,6 +186,9 @@ textarea { display: block; resize: vertical; }
 .chat-composer label:not(:first-child) { margin-top: 8px; }
 .chat-composer select { width: 100%; min-width: 0; font: inherit; font-size: .875rem; padding: 6px 8px; border: 1px solid #52636c; border-radius: 6px; background: #101519; color: inherit; }
 .chat-composer textarea { max-height: 160px; padding: 8px; }
+.chat-evidence-options { display: grid; gap: 4px; max-height: 140px; overflow: auto; margin-top: 4px; }
+.chat-evidence-options button { text-align: left; overflow-wrap: anywhere; padding: 5px 8px; }
+.chat-evidence-options button[data-active="true"] { border-color: #629887; color: #b6e9d9; }
 .chat-composer p { margin: 8px 0; font-size: .875rem; }
 .chat-composer > .primary { display: block; margin: 10px 0 0 auto; padding: 6px 14px; }
 .chat-model-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; font-size: .875rem; text-align: left; }

@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord } from './cases.js';
 import { registerEvidence } from './evidence-store.cjs';
 import { startPythonWorker } from './python-worker.cjs';
+import type { ChatTurn } from './chat.js';
 
 function openWindow() {
   const window = new BrowserWindow({
@@ -81,6 +82,10 @@ void app.whenReady().then(() => {
     AND id NOT IN (SELECT caseId FROM pending_case_deletions)
   `);
   const requestPython = app.isPackaged ? undefined : startPythonWorker(app.getAppPath(), dataDirectory);
+  const chatEvidence = database.prepare(`
+    SELECT id, name, format FROM evidence WHERE caseId = ?
+    AND id NOT IN (SELECT id FROM pending_evidence_removals) ORDER BY name, id
+  `);
 
   async function chat(method: string, caseId: unknown, params = {}) {
     if (typeof caseId !== 'string' || !availableCase.get(caseId)) throw new Error('Case not found.');
@@ -88,8 +93,9 @@ void app.whenReady().then(() => {
     if (chatRequests.has(caseId)) throw new Error('Wait for the current chat request to finish.');
     chatRequests.add(caseId);
     try {
-      const result = await requestPython(method, { caseId, ...params });
-      if (method === 'chat:send') {
+      const catalog = method === 'chat:load' ? undefined : chatEvidence.all(caseId);
+      const result = await requestPython(method, { caseId, ...params, catalog }) as ChatTurn;
+      if (method !== 'chat:load' && result.kind === 'reply' && !result.keepDraft) {
         touchCase.run(new Date().toISOString(), caseId);
         notifyActivity(caseId);
       }
@@ -105,7 +111,8 @@ void app.whenReady().then(() => {
     if (!requestPython) throw new Error('Chat is available in the development build.');
     return requestPython('chat:models', { provider });
   });
-  ipcMain.handle('chat:send', (_event, caseId: unknown, provider: unknown, model: unknown, message: unknown) => {
+  ipcMain.handle('chat:send', async (_event, caseId: unknown, provider: unknown, model: unknown,
+    message: unknown, mentions: unknown) => {
     if (provider !== 'gemini' && provider !== 'openai') throw new Error('Choose a supported provider.');
     if (typeof model !== 'string' || !/^(?:models\/)?[a-z0-9._-]{1,120}$/i.test(model)) {
       throw new Error('Choose a valid model.');
@@ -113,8 +120,18 @@ void app.whenReady().then(() => {
     if (typeof message !== 'string' || !message.trim() || message.length > 12000) {
       throw new Error('Enter a message of 1 to 12,000 characters.');
     }
-    return chat('chat:send', caseId, { provider, model, message: message.trim() });
+    if (typeof caseId !== 'string') throw new Error('Case not found.');
+    if (!Array.isArray(mentions) || !mentions.every((id) => typeof id === 'string' && id.length === 36)) {
+      throw new Error('Choose valid evidence references.');
+    }
+    return chat('chat:send', caseId, { provider, model, message: message.trim(), mentions });
   });
+  for (const method of ['chat:inspect', 'chat:cancel']) {
+    ipcMain.handle(method, (_event, caseId: unknown, token: unknown) => {
+      if (typeof token !== 'string') throw new Error('Review the current evidence selection before continuing.');
+      return chat(method, caseId, { token });
+    });
+  }
 
   const list = database.prepare('SELECT id, title, description, createdAt, updatedAt FROM cases ORDER BY updatedAt DESC, createdAt DESC, id');
   const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)');

@@ -8,8 +8,8 @@ export function startPythonWorker(projectDirectory: string, dataDirectory: strin
   const windows = process.platform === 'win32';
   const venvPython = join(projectDirectory, '.venv', ...(windows ? ['Scripts', 'python.exe'] : ['bin', 'python']));
   const python = existsSync(venvPython) ? venvPython : windows ? 'python' : 'python3';
-  const script = join(projectDirectory, 'src', 'opendetective', 'worker.py');
-  const worker = spawn(python, ['-X', 'utf8', '-B', script, dataDirectory, projectDirectory], {
+  const worker = spawn(python, ['-X', 'utf8', '-B', '-m', 'opendetective.worker', dataDirectory, projectDirectory], {
+    cwd: join(projectDirectory, 'src'),
     windowsHide: true,
     env: { ...process.env, LANGSMITH_TRACING: 'false', LANGCHAIN_TRACING_V2: 'false' },
   });

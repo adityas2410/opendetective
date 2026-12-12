@@ -1,14 +1,17 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 
-export function ConfirmationDialog({ title, description, action, onCancel, onConfirm }: {
+export function ConfirmationDialog({ title, description, action, actionClass = 'danger', onCancel, onConfirm }: {
   title: ReactNode;
   description: string;
   action: string;
+  actionClass?: 'danger' | 'primary';
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -19,16 +22,16 @@ export function ConfirmationDialog({ title, description, action, onCancel, onCon
   }, []);
 
   return (
-    <dialog ref={dialog} className="remove-dialog" aria-labelledby="confirmation-title"
-      aria-describedby="confirmation-description" onCancel={(event) => {
+    <dialog ref={dialog} className="remove-dialog" aria-labelledby={titleId}
+      aria-describedby={descriptionId} onCancel={(event) => {
         event.preventDefault();
         onCancel();
       }}>
-      <h2 id="confirmation-title">{title}</h2>
-      <p id="confirmation-description">{description}</p>
+      <h2 id={titleId}>{title}</h2>
+      <p id={descriptionId}>{description}</p>
       <div className="actions">
         <button ref={cancelButton} className="secondary" onClick={onCancel}>Cancel</button>
-        <button className="danger" onClick={onConfirm}>{action}</button>
+        <button className={actionClass} onClick={onConfirm}>{action}</button>
       </div>
     </dialog>
   );
