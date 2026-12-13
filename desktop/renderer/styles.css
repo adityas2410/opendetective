@@ -222,8 +222,17 @@ textarea { display: block; resize: vertical; }
 .chat-message { width: fit-content; max-width: 92%; padding: 9px 12px; border: 1px solid; border-radius: 12px; line-height: 1.45; }
 .chat-message.human { align-self: flex-end; background: #203c34; border-color: #365b4e; border-bottom-right-radius: 3px; }
 .chat-message.assistant { align-self: flex-start; background: #252e3d; border-color: #3a4961; border-bottom-left-radius: 3px; }
-.chat-message strong { font-size: .8rem; }
+.chat-message-role { font-size: .8rem; }
 .chat-message p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-markdown { margin-top: 4px; overflow-wrap: anywhere; }
+.chat-markdown > * { margin: 0 0 8px; }
+.chat-markdown > :last-child { margin-bottom: 0; }
+.chat-markdown h1, .chat-markdown h2, .chat-markdown h3,
+.chat-markdown h4, .chat-markdown h5, .chat-markdown h6 { font-size: 1em; letter-spacing: normal; }
+.chat-markdown p { white-space: normal; }
+.chat-markdown ul, .chat-markdown ol { padding-inline-start: 1.4em; }
+.chat-markdown pre { white-space: pre-wrap; }
+.chat-markdown a { color: #9ce8d2; }
 
 @media (max-width: 880px) {
   .case-workspace-body, .case-workspace-body.with-chat { display: block; }

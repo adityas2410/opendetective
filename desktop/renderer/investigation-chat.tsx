@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import Markdown from 'react-markdown';
 import type { ChatApi, ChatModel, Conversation } from '../chat';
 import type { EvidenceRecord } from '../evidence';
 
@@ -212,8 +213,12 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange }: {
           <ol className="chat-messages" aria-label="Chat history">
             {conversation?.messages.map((entry, index) => (
               <li className={entry.role === 'human' ? 'chat-message human' : 'chat-message assistant'} key={index}>
-                <strong>{entry.role === 'human' ? 'You' : 'AI'}</strong>
-                <p>{entry.text}</p>
+                <strong className="chat-message-role">{entry.role === 'human' ? 'You' : 'AI'}</strong>
+                {entry.role === 'human' ? <p>{entry.text}</p> : (
+                  <div className="chat-markdown">
+                    <Markdown skipHtml disallowedElements={['img']}>{entry.text}</Markdown>
+                  </div>
+                )}
                 {entry.evidenceRead && (
                   <p className="muted">{entry.evidenceRead.length
                     ? `Files read: ${entry.evidenceRead.join(', ')}`
