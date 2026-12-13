@@ -4,8 +4,9 @@ import json
 import os
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import TypedDict
+from typing import Literal, NotRequired, TypedDict
 from uuid import uuid4
 
 from dotenv import dotenv_values
@@ -111,6 +112,11 @@ class PriorFinding(TypedDict):
     role: str
     quote: str
     citations: list[Citation]
+
+
+class ChatProgress(TypedDict):
+    stage: Literal["planning", "searching", "checking"]
+    files: NotRequired[list[str]]
 
 
 class ChatState(MessagesState, total=False):
@@ -368,10 +374,15 @@ def cited_reply(text: str, checked: list[Checked], prior: list[Citation]) -> AIM
     return AIMessage(content=content, additional_kwargs={"citations": citations, "evidence_reads": checked})
 
 
-def case_chat(path: Path, chat_id: str, request: dict, env_file: Path) -> dict:
+def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
+              on_progress: Callable[[ChatProgress], None] | None = None) -> dict:
     method = request["method"]
     catalog = {file["id"]: file for file in request.get("catalog") or []}
     adapters = {}
+
+    def report(progress: ChatProgress) -> None:
+        if on_progress is not None:
+            on_progress(progress)
 
     def adapter(state: ChatState, media: bool = False):
         provider = state["requested_provider"]
@@ -519,6 +530,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path) -> dict:
 
     def plan(state: ChatState) -> dict:
         try:
+            report({"stage": "planning"})
             recent = state.get("messages", [])[-12:]
             messages = planning_messages(state, recent)
             user = HumanMessage(content=state["draft"])
@@ -588,6 +600,8 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path) -> dict:
             if not uploaded:
                 return stop_with(state, "; ".join(dict.fromkeys(problems)))
             checked = [*state["checked"], *uploaded]
+            # Report only the case filenames whose contents are going into this model call.
+            report({"stage": "checking", "files": list(dict.fromkeys(item["name"] for item in uploaded))})
             text = invoke(state, [*messages, HumanMessage(content=blocks)],
                           media=any(item["format"] in MEDIA_TYPES for item in uploaded))
             return {
@@ -612,6 +626,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path) -> dict:
                 "source_search": [], "stop": "No further unchecked evidence was identified.",
             }
         try:
+            report({"stage": "searching"})
             sections = [FIND_PROMPT, DECISION_PROMPT, *read_context(state), catalog_section(" ".join(clues))]
             query = state["read_question"] + "\nFile search clues: " + json.dumps(clues, ensure_ascii=False)
             text = invoke(state, [SystemMessage(content="\n\n".join(sections)), HumanMessage(content=query)])

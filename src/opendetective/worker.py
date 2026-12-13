@@ -1,9 +1,16 @@
 """Read JSON requests from Electron and write one JSON response per line."""
 
+from __future__ import annotations
+
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from .chat import ChatProgress
 
 
 def main() -> None:
@@ -15,15 +22,19 @@ def main() -> None:
             continue
 
         request_id = request.get("id") if isinstance(request, dict) else None
+
+        def report(progress: ChatProgress) -> None:
+            print(json.dumps({"id": request_id, "progress": progress}), flush=True)
+
         try:
-            response = {"id": request_id, **dispatch(request)}
+            response = {"id": request_id, **dispatch(request, report)}
         except Exception:
             # Provider exceptions can contain request details. Keep them off the wire and logs.
             response = {"id": request_id, "error": "The local chat worker could not complete the request."}
         print(json.dumps(response), flush=True)
 
 
-def dispatch(request: object) -> dict:
+def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None = None) -> dict:
     if not isinstance(request, dict):
         return {"error": "Unknown method"}
     method = request.get("method")
@@ -45,7 +56,7 @@ def dispatch(request: object) -> dict:
         # checkpoint database in the same folder so they share the case's imported evidence.
         history = "chat.sqlite" if chat_id == case_id else f"chat-{chat_id}.sqlite"
         path = Path(sys.argv[1]) / "evidence" / case_id / history
-        return {"result": case_chat(path, chat_id, request, env_file)}
+        return {"result": case_chat(path, chat_id, request, env_file, on_progress)}
     except ChatError as error:
         return {"error": str(error)}
 

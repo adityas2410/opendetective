@@ -19,6 +19,17 @@ export interface ChatModel {
   name: string;
 }
 
+export type ChatProgress =
+  | { stage: 'planning' | 'searching' }
+  | { stage: 'checking'; files: string[] };
+
+export interface ChatProgressEvent {
+  caseId: string;
+  chatId: string;
+  turnId: string;
+  progress: ChatProgress;
+}
+
 export interface ChatApi {
   list(caseId: string): Promise<ChatSession[]>;
   create(caseId: string): Promise<ChatSession>;
@@ -28,4 +39,5 @@ export interface ChatApi {
   models(provider: string): Promise<ChatModel[]>;
   send(caseId: string, chatId: string, provider: string, model: string, message: string,
     mentions: string[], turnId: string): Promise<Conversation>;
+  onProgress(listener: (event: ChatProgressEvent) => void): () => void;
 }

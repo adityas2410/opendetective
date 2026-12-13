@@ -7,7 +7,7 @@ import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRe
 import { registerEvidence } from './evidence-store.cjs';
 import { createChatStore } from './chat-store.cjs';
 import { startPythonWorker } from './python-worker.cjs';
-import type { Conversation } from './chat.js';
+import type { ChatProgress, ChatProgressEvent, Conversation } from './chat.js';
 
 function openWindow() {
   const window = new BrowserWindow({
@@ -93,7 +93,8 @@ void app.whenReady().then(() => {
     if (typeof caseId !== 'string' || !availableCase.get(caseId)) throw new Error('Case not found.');
   }
 
-  async function chat(method: string, caseId: unknown, chatId: unknown, params = {}) {
+  async function chat(method: string, caseId: unknown, chatId: unknown, params = {},
+    onProgress?: (progress: ChatProgress) => void) {
     requireCase(caseId);
     if (typeof chatId !== 'string' || !chatStore.has(caseId, chatId)) throw new Error('Chat not found in this case.');
     if (!requestPython) throw new Error('Chat is available in the development build.');
@@ -103,7 +104,7 @@ void app.whenReady().then(() => {
       const catalog = method === 'chat:load' ? undefined : chatEvidence.all(caseId);
       // One send can now run the whole evidence loop, including up to 15 model calls.
       const result = await requestPython(method, { caseId, chatId, ...params, catalog },
-        method === 'chat:send' ? 240_000 : undefined) as Conversation;
+        method === 'chat:send' ? 240_000 : undefined, onProgress) as Conversation;
       if (method === 'chat:send') {
         touchCase.run(new Date().toISOString(), caseId);
         notifyActivity(caseId);
@@ -141,7 +142,7 @@ void app.whenReady().then(() => {
     if (!requestPython) throw new Error('Chat is available in the development build.');
     return requestPython('chat:models', { provider });
   });
-  ipcMain.handle('chat:send', async (_event, caseId: unknown, chatId: unknown, provider: unknown, model: unknown,
+  ipcMain.handle('chat:send', async (event, caseId: unknown, chatId: unknown, provider: unknown, model: unknown,
     message: unknown, mentions: unknown, turnId: unknown) => {
     if (provider !== 'gemini' && provider !== 'openai') throw new Error('Choose a supported provider.');
     if (typeof model !== 'string' || !/^(?:models\/)?[a-z0-9._-]{1,120}$/i.test(model)) {
@@ -151,13 +152,22 @@ void app.whenReady().then(() => {
       throw new Error('Enter a message of 1 to 12,000 characters.');
     }
     if (typeof caseId !== 'string') throw new Error('Case not found.');
+    if (typeof chatId !== 'string') throw new Error('Chat not found in this case.');
     if (!Array.isArray(mentions) || !mentions.every((id) => typeof id === 'string' && id.length === 36)) {
       throw new Error('Choose valid evidence references.');
     }
     if (typeof turnId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(turnId)) {
       throw new Error('Invalid chat message ID.');
     }
-    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId });
+    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId }, (progress) => {
+      try {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('chat:progress', { caseId, chatId, turnId, progress } satisfies ChatProgressEvent);
+        }
+      } catch {
+        // Progress delivery must not interrupt a turn when its window has closed.
+      }
+    });
   });
   const list = database.prepare('SELECT id, title, description, createdAt, updatedAt FROM cases ORDER BY updatedAt DESC, createdAt DESC, id');
   const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)');

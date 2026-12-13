@@ -3,6 +3,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { app } from 'electron';
+import type { ChatProgress } from './chat.js';
+
+type ProgressListener = (progress: ChatProgress) => void;
 
 export function startPythonWorker(projectDirectory: string, dataDirectory: string) {
   const windows = process.platform === 'win32';
@@ -14,7 +17,11 @@ export function startPythonWorker(projectDirectory: string, dataDirectory: strin
     env: { ...process.env, LANGSMITH_TRACING: 'false', LANGCHAIN_TRACING_V2: 'false' },
   });
   const responses = createInterface({ input: worker.stdout });
-  const pending = new Map<number, { resolve: (result: unknown) => void; reject: (error: Error) => void }>();
+  const pending = new Map<number, {
+    resolve: (result: unknown) => void;
+    reject: (error: Error) => void;
+    onProgress?: ProgressListener;
+  }>();
   let nextId = 0;
   let stopping = false;
 
@@ -46,6 +53,11 @@ export function startPythonWorker(projectDirectory: string, dataDirectory: strin
       const response = JSON.parse(line);
       const request = pending.get(response?.id);
       if (!request) return;
+      // Progress is an extra line on the same request. Only the final reply settles it.
+      if (response.progress) {
+        request.onProgress?.(response.progress);
+        return;
+      }
       pending.delete(response.id);
       if (typeof response.error === 'string') request.reject(new Error(response.error));
       else request.resolve(response.result);
@@ -53,7 +65,7 @@ export function startPythonWorker(projectDirectory: string, dataDirectory: strin
       fail(error);
     }
   });
-  function request(method: string, params = {}, timeoutMs = 60000): Promise<unknown> {
+  function request(method: string, params = {}, timeoutMs = 60000, onProgress?: ProgressListener): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (stopping) {
         reject(new Error('The Python worker is unavailable. Restart OpenDetective to try again.'));
@@ -64,6 +76,7 @@ export function startPythonWorker(projectDirectory: string, dataDirectory: strin
       pending.set(id, {
         resolve: (result) => { clearTimeout(timeout); resolve(result); },
         reject: (error) => { clearTimeout(timeout); reject(error); },
+        onProgress,
       });
       worker.stdin.write(`${JSON.stringify({ id, method, ...params })}\n`);
     });
@@ -75,8 +88,8 @@ export function startPythonWorker(projectDirectory: string, dataDirectory: strin
 
   // The worker processes requests serially. Start each timeout when its request is sent.
   let queue: Promise<unknown> = Promise.resolve();
-  return (method: string, params = {}, timeoutMs?: number) => {
-    const result = queue.then(() => request(method, params, timeoutMs));
+  return (method: string, params = {}, timeoutMs?: number, onProgress?: ProgressListener) => {
+    const result = queue.then(() => request(method, params, timeoutMs, onProgress));
     queue = result.catch(() => undefined);
     return result;
   };

@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { CaseRecord, CasesApi } from './cases.js';
 import type { EvidenceApi } from './evidence.js';
-import type { ChatApi } from './chat.js';
+import type { ChatApi, ChatProgressEvent } from './chat.js';
 
 contextBridge.exposeInMainWorld('cases', {
   list: () => ipcRenderer.invoke('cases:list'),
@@ -31,4 +31,9 @@ contextBridge.exposeInMainWorld('investigationChat', {
   models: (provider) => ipcRenderer.invoke('chat:models', provider),
   send: (caseId, chatId, provider, model, message, mentions, turnId) =>
     ipcRenderer.invoke('chat:send', caseId, chatId, provider, model, message, mentions, turnId),
+  onProgress: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, progress: ChatProgressEvent) => listener(progress);
+    ipcRenderer.on('chat:progress', receive);
+    return () => { ipcRenderer.removeListener('chat:progress', receive); };
+  },
 } satisfies ChatApi);

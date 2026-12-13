@@ -1,6 +1,6 @@
 import json
 import unittest
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -118,6 +118,44 @@ class ChatEvidenceTest(unittest.TestCase):
         case_folder = self.folder / "evidence" / self.case_id
         self.assertTrue((case_folder / "chat.sqlite").is_file())
         self.assertTrue((case_folder / f"chat-{new_id}.sqlite").is_file())
+
+    def test_worker_emits_each_actual_file_batch_before_the_final_reply(self):
+        case_folder = self.folder / "evidence" / self.case_id
+        case_folder.mkdir(parents=True)
+        first = self.source("First.txt", b"Evidence for the first read.")
+        second = self.source("Second.txt", b"Evidence for the second read.")
+        self.source("Unrelated.txt", b"Not selected.")
+        for item in self.catalog:
+            (case_folder / item["id"]).write_bytes((self.folder / item["id"]).read_bytes())
+
+        output = StringIO()
+
+        def respond(messages):
+            lines = [json.loads(line) for line in output.getvalue().splitlines()]
+            progress = lines[-1]["progress"]
+            if progress == {"stage": "planning"}:
+                return decision("read", files=[{"id": first["id"]}])
+            if progress == {"stage": "checking", "files": ["First.txt"]}:
+                return decision("read", files=[{"id": second["id"]}])
+            self.assertEqual(progress, {"stage": "checking", "files": ["Second.txt"]})
+            return decision("answer", "Two files checked. [[E1|line 1]] [[E2|line 1]]")
+
+        self.model.invoke.side_effect = respond
+        request = {"id": 17, "method": "chat:send", "caseId": self.case_id, "provider": "gemini",
+                   "model": "gemini-test", "message": "Check the evidence", "catalog": self.catalog}
+        with patch.object(worker.sys, "argv", ["worker", str(self.folder), str(self.folder)]), \
+                patch.object(worker.sys, "stdin", StringIO(json.dumps(request) + "\n")), \
+                patch.object(worker.sys, "stdout", output):
+            worker.main()
+
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(events[:-1], [
+            {"id": 17, "progress": {"stage": "planning"}},
+            {"id": 17, "progress": {"stage": "checking", "files": ["First.txt"]}},
+            {"id": 17, "progress": {"stage": "checking", "files": ["Second.txt"]}},
+        ])
+        self.assertEqual(events[-1]["id"], 17)
+        self.assertEqual(events[-1]["result"]["messages"][-1]["evidenceRead"], ["First.txt", "Second.txt"])
 
     def test_clarification_then_selection_and_citation_reload(self):
         source = self.source("Duty Log.csv", b'Name,Notes\r\nKeene,"first\nsecond"\r\n')
