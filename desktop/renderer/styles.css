@@ -220,6 +220,7 @@ textarea { display: block; resize: vertical; }
 .chat-model-picker { display: flex; gap: 8px; }
 .chat-refresh-models { flex: none; display: grid; place-items: center; min-width: 32px; padding: 5px 7px; }
 .chat-messages { display: flex; flex-direction: column; gap: 12px; list-style: none; padding: 0; margin: 0; }
+.chat-turn-status { font-size: .875rem; overflow-wrap: anywhere; }
 .chat-message { width: fit-content; max-width: 92%; padding: 9px 12px; border: 1px solid; border-radius: 12px; line-height: 1.45; }
 .chat-message.human { align-self: flex-end; background: #203c34; border-color: #365b4e; border-bottom-right-radius: 3px; }
 .chat-message.assistant { align-self: flex-start; background: #252e3d; border-color: #3a4961; border-bottom-left-radius: 3px; }

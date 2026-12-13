@@ -47,10 +47,12 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   const [mentionQuery, setMentionQuery] = useState<{ start: number; end: number; text: string }>();
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [activeOption, setActiveOption] = useState(0);
-  const [sending, setSending] = useState(false);
+  const [sentMessage, setSentMessage] = useState<string>();
   const [error, setError] = useState('');
   const transcript = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const stickToLatest = useRef(true);
+  const sending = sentMessage !== undefined;
   const fieldId = `chat-${chatId}`;
   const mentionStart = mentionQuery?.start;
   const matches = mentionQuery && files?.filter((file) =>
@@ -71,8 +73,10 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   }, [caseId, mentionStart]);
 
   useEffect(() => {
-    if (active && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
-  }, [conversation?.messages.length, active]);
+    if (active && stickToLatest.current && transcript.current) {
+      transcript.current.scrollTop = transcript.current.scrollHeight;
+    }
+  }, [conversation?.messages.length, sentMessage, active]);
 
   useEffect(() => {
     if (active && mentionStart !== undefined) {
@@ -187,19 +191,23 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!conversation || sending || !provider || !model || !message.trim()) return;
-    setSending(true);
+    const submitted = message.trim();
+    stickToLatest.current = true;
+    setSentMessage(submitted);
+    setMessage('');
+    setMentions([]);
+    setMentionQuery(undefined);
     onSendingChange(chatId, true);
     setError('');
     try {
       const ids = [...mentions].sort((a, b) => a.start - b.start).map(({ id }) => id);
-      setConversation(await window.investigationChat.send(caseId, chatId, provider, model, message, ids));
-      setMessage('');
-      setMentions([]);
-      setMentionQuery(undefined);
+      setConversation(await window.investigationChat.send(caseId, chatId, provider, model, submitted, ids));
     } catch (failure) {
+      setMessage(message);
+      setMentions(mentions);
       setError(chatError(failure));
     } finally {
-      setSending(false);
+      setSentMessage(undefined);
       onSendingChange(chatId, false);
     }
   }
@@ -208,10 +216,12 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
 
   return (
     <div className="chat-thread" hidden={!active}>
-      <div className="chat-transcript" ref={transcript} aria-live="polite">
+      <div className="chat-transcript" ref={transcript} aria-live="polite" onScroll={({ currentTarget }) => {
+        stickToLatest.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 32;
+      }}>
         {!conversation && !error && <p role="status">Loading chat…</p>}
-        {conversation?.messages.length === 0 && <p className="muted">No messages yet.</p>}
-        {Boolean(conversation?.messages.length) && (
+        {conversation?.messages.length === 0 && !sentMessage && <p className="muted">No messages yet.</p>}
+        {(Boolean(conversation?.messages.length) || sentMessage) && (
           <ol className="chat-messages" aria-label="Chat history">
             {conversation?.messages.map((entry, index) => (
               <li className={entry.role === 'human' ? 'chat-message human' : 'chat-message assistant'} key={index}>
@@ -241,6 +251,15 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                 )}
               </li>
             ))}
+            {sentMessage && (
+              <>
+                <li className="chat-message human">
+                  <strong className="chat-message-role">You</strong>
+                  <p>{sentMessage}</p>
+                </li>
+                <li className="chat-turn-status muted" role="status">Waiting for a reply…</li>
+              </>
+            )}
           </ol>
         )}
         {!conversation && error && <p role="alert">{error}</p>}
@@ -318,9 +337,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
             </div>
           )}
           {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={sending || !provider || !model || !message.trim()}>
-            {sending ? 'Sending…' : 'Send'}
-          </button>
+          <button className="primary" disabled={sending || !provider || !model || !message.trim()}>Send</button>
         </form>
       )}
     </div>
