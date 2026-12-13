@@ -5,6 +5,7 @@ import { chatError, InvestigationChat } from './investigation-chat';
 
 export function CaseChatSidebar({ caseId, open, onClose }: { caseId: string; open: boolean; onClose: () => void }) {
   const [sessions, setSessions] = useState<ChatSession[]>();
+  const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState<string>();
   const [visited, setVisited] = useState<string[]>([]);
   const [sending, setSending] = useState<string[]>([]);
@@ -15,6 +16,8 @@ export function CaseChatSidebar({ caseId, open, onClose }: { caseId: string; ope
   const [reload, setReload] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const activeChat = sessions?.find((session) => session.id === activeId);
+  const searchTerm = query.trim().toLowerCase();
+  const visibleSessions = sessions?.filter(({ title }) => title.toLowerCase().includes(searchTerm));
 
   useEffect(() => {
     if (!open) {
@@ -118,8 +121,13 @@ export function CaseChatSidebar({ caseId, open, onClose }: { caseId: string; ope
           <> <button type="button" className="secondary" onClick={() => setReload((count) => count + 1)}>Retry</button></>}</p>}
         {sessions?.length === 0 && <p className="muted">No chats yet.</p>}
         {Boolean(sessions?.length) && (
+          <input type="search" className="chat-session-search" aria-label="Search chats" placeholder="Search chats"
+            value={query} onChange={(event) => setQuery(event.target.value)} />
+        )}
+        {Boolean(sessions?.length) && visibleSessions?.length === 0 && <p className="muted" role="status">No matching chats.</p>}
+        {Boolean(visibleSessions?.length) && (
           <ul className="chat-sessions" aria-label="Chats in this case">
-            {sessions?.map((session) => (
+            {visibleSessions?.map((session) => (
               <li key={session.id}>
                 {editing?.id === session.id ? (
                   <form className="chat-session-rename" onSubmit={renameChat}>
