@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import Markdown from 'react-markdown';
 import { remarkChatCitations } from './chat-markdown';
-import type { ChatApi, ChatModel, Conversation } from '../chat';
+import type { ChatApi, ChatModel, ChatProgress, Conversation } from '../chat';
 import type { EvidenceCitation, EvidenceRecord } from '../evidence';
 
 interface Mention {
@@ -33,6 +33,15 @@ export function chatError(error: unknown) {
     : 'Could not complete the chat request.';
 }
 
+function progressText(progress?: ChatProgress) {
+  switch (progress?.stage) {
+    case 'checking': return 'Checking ' + progress.files.join(', ') + '…';
+    case 'searching': return 'Finding more files…';
+    case 'planning': return 'Understanding your question…';
+    default: return 'Preparing your request…';
+  }
+}
+
 export function InvestigationChat({ caseId, chatId, active, onSendingChange, onOpenCitation }: {
   caseId: string;
   chatId: string;
@@ -53,7 +62,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   const [mentionQuery, setMentionQuery] = useState<{ start: number; end: number; text: string }>();
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [activeOption, setActiveOption] = useState(0);
-  const [outgoing, setOutgoing] = useState<{ message: SubmittedMessage; error?: string }>();
+  const [outgoing, setOutgoing] = useState<{ message: SubmittedMessage; error?: string; progress?: ChatProgress }>();
   const [error, setError] = useState('');
   const transcript = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -64,6 +73,14 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   const mentionStart = mentionQuery?.start;
   const matches = mentionQuery && files?.filter((file) =>
     file.name.toLowerCase().includes(mentionQuery.text.toLowerCase())).slice(0, 10);
+
+  useEffect(() => window.investigationChat.onProgress((event) => {
+    if (event.caseId !== caseId || event.chatId !== chatId) return;
+    setOutgoing((current) => {
+      if (!current || current.message.id !== event.turnId || current.error !== undefined) return current;
+      return { ...current, progress: event.progress };
+    });
+  }), [caseId, chatId]);
 
   useEffect(() => {
     if (mentionStart === undefined) return;
@@ -276,7 +293,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                   <p>{outgoing.message.text.trim()}</p>
                 </li>
                 {outgoing.error === undefined ? (
-                  <li className="chat-turn-status muted" role="status">Waiting for a reply…</li>
+                  <li className="chat-turn-status muted"><p role="status">{progressText(outgoing.progress)}</p></li>
                 ) : (
                   <li className="chat-turn-status">
                     <p role="alert">{outgoing.error}</p>
