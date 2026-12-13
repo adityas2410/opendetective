@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord, type CasesApi } from '../cases';
+import type { EvidenceCitation } from '../evidence';
 import { CaseTabs } from './case-tabs';
 import { ConfirmationDialog } from './confirmation-dialog';
 import { CaseChatSidebar } from './case-chat-sidebar';
@@ -69,6 +70,7 @@ function App() {
   const [deletingCase, setDeletingCase] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
+  const [openCitation, setOpenCitation] = useState<EvidenceCitation>();
   const chatToggle = useRef<HTMLButtonElement>(null);
   const caseActionsButton = useRef<HTMLButtonElement>(null);
   const caseActions = useRef<HTMLDivElement>(null);
@@ -126,6 +128,7 @@ function App() {
       await window.cases.delete(record.id);
       setCases((previous) => previous.filter((entry) => entry.id !== record.id));
       setChatOpen(false);
+      setOpenCitation(undefined);
       setActiveCase(undefined);
     } catch (failure) {
       const retryMessage = failure instanceof Error
@@ -175,6 +178,7 @@ function App() {
                   <button className="secondary" disabled={deletingCase || editing} onClick={() => {
                     setDeleteError('');
                     setChatOpen(false);
+                    setOpenCitation(undefined);
                     setActiveCase(undefined);
                   }}>← All Cases</button>
                   <button ref={caseActionsButton} className="secondary case-actions-toggle" type="button"
@@ -201,10 +205,11 @@ function App() {
                   <CaseForm initial={activeCase} onSave={(details) => updateCase(activeCase.id, details)}
                     onCancel={() => setEditing(false)} />
                 ) : activeCase.description && <p className="case-description">{activeCase.description}</p>}
-                <CaseTabs caseId={activeCase.id} />
+                <CaseTabs caseId={activeCase.id} citation={openCitation} />
                 </div>
               </div>
-              <CaseChatSidebar caseId={activeCase.id} open={chatOpen} onClose={closeChat} />
+              <CaseChatSidebar caseId={activeCase.id} open={chatOpen} onClose={closeChat}
+                onOpenCitation={(citation) => setOpenCitation({ ...citation })} />
             {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
               description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."
               action="Delete Case" onCancel={() => setConfirmingDeletion(false)}

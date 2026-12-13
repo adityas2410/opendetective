@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import Markdown from 'react-markdown';
 import { remarkChatCitations } from './chat-markdown';
 import type { ChatApi, ChatModel, Conversation } from '../chat';
-import type { EvidenceRecord } from '../evidence';
+import type { EvidenceCitation, EvidenceRecord } from '../evidence';
 
 interface Mention {
   id: string;
@@ -27,11 +27,12 @@ export function chatError(error: unknown) {
     : 'Could not complete the chat request.';
 }
 
-export function InvestigationChat({ caseId, chatId, active, onSendingChange }: {
+export function InvestigationChat({ caseId, chatId, active, onSendingChange, onOpenCitation }: {
   caseId: string;
   chatId: string;
   active: boolean;
   onSendingChange: (chatId: string, sending: boolean) => void;
+  onOpenCitation: (citation: EvidenceCitation) => void;
 }) {
   const [conversation, setConversation] = useState<Conversation>();
   const [provider, setProvider] = useState('');
@@ -217,7 +218,18 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange }: {
                 <strong className="chat-message-role">{entry.role === 'human' ? 'You' : 'AI'}</strong>
                 {entry.role === 'human' ? <p>{entry.text}</p> : (
                   <div className="chat-markdown">
-                    <Markdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkChatCitations]}>
+                    <Markdown skipHtml disallowedElements={['img']}
+                      remarkPlugins={[[remarkChatCitations, entry.citations]]}
+                      components={{
+                        a: ({ node, children, ...attributes }) => {
+                          const index = node?.properties['data-chat-citation'];
+                          const citation = typeof index === 'string' ? entry.citations?.[Number(index)] : undefined;
+                          if (!citation) return <a {...attributes}>{children}</a>;
+                          const target = citation.location ? citation.name + ', ' + citation.location : citation.name;
+                          return <button type="button" className="chat-citation" aria-label={'Open evidence: ' + target}
+                            title={target} onClick={() => onOpenCitation(citation)}>{children}</button>;
+                        },
+                      }}>
                       {entry.text}
                     </Markdown>
                   </div>

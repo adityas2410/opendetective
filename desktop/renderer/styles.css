@@ -234,6 +234,18 @@ textarea { display: block; resize: vertical; }
 .chat-markdown ul, .chat-markdown ol { padding-inline-start: 1.4em; }
 .chat-markdown pre { white-space: pre-wrap; }
 .chat-markdown a { color: #9ce8d2; }
+.chat-citation {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #9ce8d2;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
 
 @media (max-width: 880px) {
   .case-workspace-body, .case-workspace-body.with-chat { display: block; }
