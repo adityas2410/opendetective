@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import Markdown from 'react-markdown';
+import { remarkChatCitations } from './chat-markdown';
 import type { ChatApi, ChatModel, Conversation } from '../chat';
 import type { EvidenceRecord } from '../evidence';
 
@@ -216,7 +217,9 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange }: {
                 <strong className="chat-message-role">{entry.role === 'human' ? 'You' : 'AI'}</strong>
                 {entry.role === 'human' ? <p>{entry.text}</p> : (
                   <div className="chat-markdown">
-                    <Markdown skipHtml disallowedElements={['img']}>{entry.text}</Markdown>
+                    <Markdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkChatCitations]}>
+                      {entry.text}
+                    </Markdown>
                   </div>
                 )}
                 {entry.evidenceRead && (
