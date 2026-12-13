@@ -297,6 +297,29 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(answer.additional_kwargs["citations"], [citation])
         self.assertEqual(answer.additional_kwargs["evidence_reads"], [])
 
+    def test_evidence_list_uses_filenames_once_and_keeps_citation_metadata(self):
+        files = [
+            {"id": "image", "name": "Scene_01.png", "format": "png", "start": 1, "end": 1},
+            {"id": "report", "name": "Incident.pdf", "format": "pdf", "start": 1, "end": 2},
+        ]
+        answer = chat.cited_reply(
+            "- **Scene_01.png** [[E1]]: Dockside photo.\n"
+            "- Incident.pdf [[E2|pages 1–2]]: Incident report.\n"
+            "- [[E2|page 2]]: Property register.\n"
+            "The photograph shows the office [[E1]].",
+            files, [],
+        )
+        self.assertEqual(answer.text, "- **Scene_01.png**: Dockside photo.\n"
+                                      "- Incident.pdf (pages 1–2): Incident report.\n"
+                                      "- Incident.pdf (page 2): Property register.\n"
+                                      "The photograph shows the office (Scene_01.png).")
+        selected = chat.select_prior_findings(
+            [{"message": 1, "quote": "- Incident.pdf (pages 1–2): Incident report."}],
+            [answer], {file["id"]: file for file in files},
+        )
+        self.assertEqual(selected[0]["citations"][0]["id"], "report")
+        self.assertEqual(answer.additional_kwargs["evidence_reads"], files)
+
     def test_standalone_mention_still_reads_in_one_call_after_prior_chat(self):
         photo = self.source("Scene_02.png", b"photo")
         self.model.invoke.side_effect = [
