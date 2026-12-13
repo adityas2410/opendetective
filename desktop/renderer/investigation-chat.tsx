@@ -1,16 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { Conversation } from '../chat';
+import type { ChatApi, ChatModel, Conversation } from '../chat';
 import type { EvidenceRecord } from '../evidence';
 
 interface Mention {
   id: string;
   start: number;
   end: number;
-}
-
-interface ChatModel {
-  id: string;
-  name: string;
 }
 
 const providers = [
@@ -21,20 +16,21 @@ const modelCatalog = new Map<string, ChatModel[]>();
 
 declare global {
   interface Window {
-    investigationChat: {
-      load(caseId: string): Promise<Conversation>;
-      models(provider: string): Promise<ChatModel[]>;
-      send(caseId: string, provider: string, model: string, message: string, mentions: string[]): Promise<Conversation>;
-    };
+    investigationChat: ChatApi;
   }
 }
 
-function chatError(error: unknown) {
+export function chatError(error: unknown) {
   return error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
     : 'Could not complete the chat request.';
 }
 
-export function InvestigationChat({ caseId, open, onClose }: { caseId: string; open: boolean; onClose: () => void }) {
+export function InvestigationChat({ caseId, chatId, active, onSendingChange }: {
+  caseId: string;
+  chatId: string;
+  active: boolean;
+  onSendingChange: (chatId: string, sending: boolean) => void;
+}) {
   const [conversation, setConversation] = useState<Conversation>();
   const [provider, setProvider] = useState('');
   const [model, setModel] = useState('');
@@ -51,8 +47,8 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const transcript = useRef<HTMLDivElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const fieldId = `chat-${chatId}`;
   const mentionStart = mentionQuery?.start;
   const matches = mentionQuery && files?.filter((file) =>
     file.name.toLowerCase().includes(mentionQuery.text.toLowerCase())).slice(0, 10);
@@ -72,22 +68,18 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
   }, [caseId, mentionStart]);
 
   useEffect(() => {
-    if (open) title.current?.focus();
-  }, [open]);
+    if (active && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [conversation?.messages.length, active]);
 
   useEffect(() => {
-    if (open && transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
-  }, [conversation?.messages.length, open]);
-
-  useEffect(() => {
-    if (mentionStart !== undefined) {
-      document.getElementById(`chat-evidence-option-${activeOption}`)?.scrollIntoView({ block: 'nearest' });
+    if (active && mentionStart !== undefined) {
+      document.getElementById(`${fieldId}-option-${activeOption}`)?.scrollIntoView({ block: 'nearest' });
     }
-  }, [activeOption, files, mentionStart]);
+  }, [active, activeOption, fieldId, files, mentionStart]);
 
   useEffect(() => {
     let active = true;
-    void window.investigationChat.load(caseId).then((saved) => {
+    void window.investigationChat.load(caseId, chatId).then((saved) => {
       if (!active) return;
       setConversation(saved);
       setProvider(saved.provider ?? '');
@@ -97,7 +89,7 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
       if (active) setError(chatError(failure));
     });
     return () => { active = false; };
-  }, [caseId]);
+  }, [caseId, chatId]);
 
   useEffect(() => {
     if (!provider) return;
@@ -193,10 +185,11 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
     event.preventDefault();
     if (!conversation || sending || !provider || !model || !message.trim()) return;
     setSending(true);
+    onSendingChange(chatId, true);
     setError('');
     try {
       const ids = [...mentions].sort((a, b) => a.start - b.start).map(({ id }) => id);
-      setConversation(await window.investigationChat.send(caseId, provider, model, message, ids));
+      setConversation(await window.investigationChat.send(caseId, chatId, provider, model, message, ids));
       setMessage('');
       setMentions([]);
       setMentionQuery(undefined);
@@ -204,22 +197,14 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
       setError(chatError(failure));
     } finally {
       setSending(false);
+      onSendingChange(chatId, false);
     }
   }
 
   const modelName = models.find((entry) => entry.id === model)?.name ?? model;
 
   return (
-    <aside id="case-chat" className="investigation-chat" aria-labelledby="chat-title" inert={!open}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape' && !event.defaultPrevented) {
-          event.stopPropagation();
-          onClose();
-        }
-      }}>
-      <div className="chat-header">
-        <h2 id="chat-title" ref={title} tabIndex={-1}>Case Chat</h2>
-      </div>
+    <div className="chat-thread" hidden={!active}>
       <div className="chat-transcript" ref={transcript} aria-live="polite">
         {!conversation && !error && <p role="status">Loading chat…</p>}
         {conversation?.messages.length === 0 && <p className="muted">No messages yet.</p>}
@@ -243,7 +228,7 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
       {conversation && (
         <form className="chat-composer" onSubmit={send}>
           <button className="secondary chat-model-toggle" type="button"
-            aria-expanded={modelSettingsOpen} aria-controls="chat-model-settings"
+            aria-expanded={modelSettingsOpen} aria-controls={`${fieldId}-settings`}
             onClick={() => setModelSettingsOpen((expanded) => !expanded)}>
             <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none"
               stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -252,9 +237,9 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
             <span>Model Settings</span>
             {modelName && <span className="chat-selected-model" title={modelName}>{modelName}</span>}
           </button>
-          <div id="chat-model-settings" className="chat-model-settings" hidden={!modelSettingsOpen}>
-            <label htmlFor="chat-provider">Provider</label>
-            <select id="chat-provider" value={provider} required disabled={sending || Boolean(conversation.provider)}
+          <div id={`${fieldId}-settings`} className="chat-model-settings" hidden={!modelSettingsOpen}>
+            <label htmlFor={`${fieldId}-provider`}>Provider</label>
+            <select id={`${fieldId}-provider`} value={provider} required disabled={sending || Boolean(conversation.provider)}
               onChange={(event) => {
                 setModels([]);
                 setModelError('');
@@ -265,9 +250,9 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
               <option value="" disabled>Choose a provider</option>
               {providers.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
             </select>
-            <label htmlFor="chat-model">Model</label>
+            <label htmlFor={`${fieldId}-model`}>Model</label>
             <div className="chat-model-picker">
-              <select id="chat-model" value={model} required disabled={sending || !provider || (!models.length && !model)}
+              <select id={`${fieldId}-model`} value={model} required disabled={sending || !provider || (!models.length && !model)}
                 onChange={(event) => { setModel(event.target.value); setError(''); }}>
                 <option value="" disabled>{loadingModels ? 'Loading models…' : 'Choose a model'}</option>
                 {model && !models.some((entry) => entry.id === model) && <option value={model}>{model}</option>}
@@ -288,20 +273,20 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
             </div>
             {modelError && <p role="alert">{modelError}</p>}
           </div>
-          <label htmlFor="chat-message">Message</label>
-          <textarea id="chat-message" ref={composer} rows={3} value={message} maxLength={12000}
+          <label htmlFor={`${fieldId}-message`}>Message</label>
+          <textarea id={`${fieldId}-message`} ref={composer} rows={3} value={message} maxLength={12000}
             placeholder="Ask a question or type @ to reference evidence"
-            aria-controls={mentionQuery ? 'chat-evidence-options' : undefined}
-            aria-activedescendant={matches?.length ? `chat-evidence-option-${activeOption}` : undefined}
+            aria-controls={mentionQuery ? `${fieldId}-options` : undefined}
+            aria-activedescendant={matches?.length ? `${fieldId}-option-${activeOption}` : undefined}
             required disabled={sending}
             onKeyDown={navigateMentions}
             onClick={({ currentTarget }) => updateMentionQuery(message, currentTarget.selectionStart, mentions)}
             onChange={({ currentTarget }) => changeDraft(currentTarget.value, currentTarget.selectionStart)} />
           {mentionQuery && (
-            <div className="chat-evidence-options" id="chat-evidence-options" role="group" aria-label="Evidence matches">
+            <div className="chat-evidence-options" id={`${fieldId}-options`} role="group" aria-label="Evidence matches">
               {!matches?.length && <p role="status">{files ? 'No matching evidence.' : 'Looking up evidence…'}</p>}
               {matches?.map((file, index) => (
-                <button className="secondary" key={file.id} type="button" id={`chat-evidence-option-${index}`}
+                <button className="secondary" key={file.id} type="button" id={`${fieldId}-option-${index}`}
                   data-active={index === activeOption} title={file.name}
                   onMouseDown={(event) => event.preventDefault()} onClick={() => chooseMention(file)}>
                   {file.name}
@@ -318,6 +303,6 @@ export function InvestigationChat({ caseId, open, onClose }: { caseId: string; o
           </button>
         </form>
       )}
-    </aside>
+    </div>
   );
 }

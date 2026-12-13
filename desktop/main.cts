@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord } from './cases.js';
 import { registerEvidence } from './evidence-store.cjs';
+import { createChatStore } from './chat-store.cjs';
 import { startPythonWorker } from './python-worker.cjs';
 import type { Conversation } from './chat.js';
 
@@ -66,7 +67,7 @@ void app.whenReady().then(() => {
     database.exec('ROLLBACK');
     throw error;
   }
-  const chatRequests = new Set<string>();
+  const chatRequests = new Map<string, string>();
   const findCase = database.prepare('SELECT id, title, description, createdAt, updatedAt FROM cases WHERE id = ?');
   const touchCase = database.prepare('UPDATE cases SET updatedAt = max(updatedAt, ?) WHERE id = ?');
 
@@ -76,7 +77,8 @@ void app.whenReady().then(() => {
     for (const window of BrowserWindow.getAllWindows()) window.webContents.send('cases:activity', record);
   }
 
-  registerEvidence(database, dataDirectory, (caseId) => chatRequests.has(caseId), notifyActivity);
+  registerEvidence(database, dataDirectory, (caseId) => [...chatRequests.values()].includes(caseId), notifyActivity);
+  const chatStore = createChatStore(database, dataDirectory);
   const availableCase = database.prepare(`
     SELECT id FROM cases WHERE id = ?
     AND id NOT IN (SELECT caseId FROM pending_case_deletions)
@@ -87,15 +89,20 @@ void app.whenReady().then(() => {
     AND id NOT IN (SELECT id FROM pending_evidence_removals) ORDER BY name, id
   `);
 
-  async function chat(method: string, caseId: unknown, params = {}) {
+  function requireCase(caseId: unknown): asserts caseId is string {
     if (typeof caseId !== 'string' || !availableCase.get(caseId)) throw new Error('Case not found.');
+  }
+
+  async function chat(method: string, caseId: unknown, chatId: unknown, params = {}) {
+    requireCase(caseId);
+    if (typeof chatId !== 'string' || !chatStore.has(caseId, chatId)) throw new Error('Chat not found in this case.');
     if (!requestPython) throw new Error('Chat is available in the development build.');
-    if (chatRequests.has(caseId)) throw new Error('Wait for the current chat request to finish.');
-    chatRequests.add(caseId);
+    if (chatRequests.has(chatId)) throw new Error('Wait for the current request in this chat to finish.');
+    chatRequests.set(chatId, caseId);
     try {
       const catalog = method === 'chat:load' ? undefined : chatEvidence.all(caseId);
       // One send can now run the whole evidence loop, including up to 15 model calls.
-      const result = await requestPython(method, { caseId, ...params, catalog },
+      const result = await requestPython(method, { caseId, chatId, ...params, catalog },
         method === 'chat:send' ? 240_000 : undefined) as Conversation;
       if (method === 'chat:send') {
         touchCase.run(new Date().toISOString(), caseId);
@@ -103,17 +110,38 @@ void app.whenReady().then(() => {
       }
       return result;
     } finally {
-      chatRequests.delete(caseId);
+      chatRequests.delete(chatId);
     }
   }
 
-  ipcMain.handle('chat:load', (_event, caseId: unknown) => chat('chat:load', caseId));
+  ipcMain.handle('chat:list', (_event, caseId: unknown) => {
+    requireCase(caseId);
+    return chatStore.list(caseId);
+  });
+  ipcMain.handle('chat:create', (_event, caseId: unknown) => {
+    requireCase(caseId);
+    return chatStore.create(caseId);
+  });
+  ipcMain.handle('chat:rename', (_event, caseId: unknown, chatId: unknown, title: unknown) => {
+    requireCase(caseId);
+    if (typeof chatId !== 'string') throw new Error('Chat not found in this case.');
+    return chatStore.rename(caseId, chatId, title);
+  });
+  ipcMain.handle('chat:delete', (_event, caseId: unknown, chatId: unknown) => {
+    requireCase(caseId);
+    if (typeof chatId !== 'string') throw new Error('Chat not found in this case.');
+    if (chatRequests.get(chatId) === caseId) {
+      throw new Error('Wait for the current request in this chat to finish before deleting it.');
+    }
+    chatStore.delete(caseId, chatId);
+  });
+  ipcMain.handle('chat:load', (_event, caseId: unknown, chatId: unknown) => chat('chat:load', caseId, chatId));
   ipcMain.handle('chat:models', (_event, provider: unknown) => {
     if (provider !== 'gemini' && provider !== 'openai') throw new Error('Choose a supported provider.');
     if (!requestPython) throw new Error('Chat is available in the development build.');
     return requestPython('chat:models', { provider });
   });
-  ipcMain.handle('chat:send', async (_event, caseId: unknown, provider: unknown, model: unknown,
+  ipcMain.handle('chat:send', async (_event, caseId: unknown, chatId: unknown, provider: unknown, model: unknown,
     message: unknown, mentions: unknown) => {
     if (provider !== 'gemini' && provider !== 'openai') throw new Error('Choose a supported provider.');
     if (typeof model !== 'string' || !/^(?:models\/)?[a-z0-9._-]{1,120}$/i.test(model)) {
@@ -126,7 +154,7 @@ void app.whenReady().then(() => {
     if (!Array.isArray(mentions) || !mentions.every((id) => typeof id === 'string' && id.length === 36)) {
       throw new Error('Choose valid evidence references.');
     }
-    return chat('chat:send', caseId, { provider, model, message: message.trim(), mentions });
+    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions });
   });
   const list = database.prepare('SELECT id, title, description, createdAt, updatedAt FROM cases ORDER BY updatedAt DESC, createdAt DESC, id');
   const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)');

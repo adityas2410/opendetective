@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord, type CasesApi } from '../cases';
 import { CaseTabs } from './case-tabs';
 import { ConfirmationDialog } from './confirmation-dialog';
-import { InvestigationChat } from './investigation-chat';
+import { CaseChatSidebar } from './case-chat-sidebar';
 import './styles.css';
 
 declare global {
@@ -204,7 +204,7 @@ function App() {
                 <CaseTabs caseId={activeCase.id} />
                 </div>
               </div>
-              <InvestigationChat caseId={activeCase.id} open={chatOpen} onClose={closeChat} />
+              <CaseChatSidebar caseId={activeCase.id} open={chatOpen} onClose={closeChat} />
             {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
               description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."
               action="Delete Case" onCancel={() => setConfirmingDeletion(false)}

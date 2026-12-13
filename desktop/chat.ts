@@ -11,3 +11,19 @@ export interface Conversation {
   model: string;
   messages: { role: 'human' | 'ai'; text: string; evidenceRead?: string[] }[];
 }
+
+export interface ChatModel {
+  id: string;
+  name: string;
+}
+
+export interface ChatApi {
+  list(caseId: string): Promise<ChatSession[]>;
+  create(caseId: string): Promise<ChatSession>;
+  rename(caseId: string, chatId: string, title: string): Promise<ChatSession>;
+  delete(caseId: string, chatId: string): Promise<void>;
+  load(caseId: string, chatId: string): Promise<Conversation>;
+  models(provider: string): Promise<ChatModel[]>;
+  send(caseId: string, chatId: string, provider: string, model: string, message: string,
+    mentions: string[]): Promise<Conversation>;
+}

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { CaseRecord, CasesApi } from './cases.js';
 import type { EvidenceApi } from './evidence.js';
+import type { ChatApi } from './chat.js';
 
 contextBridge.exposeInMainWorld('cases', {
   list: () => ipcRenderer.invoke('cases:list'),
@@ -22,8 +23,12 @@ contextBridge.exposeInMainWorld('evidence', {
 } satisfies EvidenceApi);
 
 contextBridge.exposeInMainWorld('investigationChat', {
-  load: (caseId: string) => ipcRenderer.invoke('chat:load', caseId),
-  models: (provider: string) => ipcRenderer.invoke('chat:models', provider),
-  send: (caseId: string, provider: string, model: string, message: string, mentions: string[]) =>
-    ipcRenderer.invoke('chat:send', caseId, provider, model, message, mentions),
-});
+  list: (caseId) => ipcRenderer.invoke('chat:list', caseId),
+  create: (caseId) => ipcRenderer.invoke('chat:create', caseId),
+  rename: (caseId, chatId, title) => ipcRenderer.invoke('chat:rename', caseId, chatId, title),
+  delete: (caseId, chatId) => ipcRenderer.invoke('chat:delete', caseId, chatId),
+  load: (caseId, chatId) => ipcRenderer.invoke('chat:load', caseId, chatId),
+  models: (provider) => ipcRenderer.invoke('chat:models', provider),
+  send: (caseId, chatId, provider, model, message, mentions) =>
+    ipcRenderer.invoke('chat:send', caseId, chatId, provider, model, message, mentions),
+} satisfies ChatApi);
