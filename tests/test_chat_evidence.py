@@ -42,10 +42,10 @@ class ChatEvidenceTest(unittest.TestCase):
         (self.folder / item["id"]).write_bytes(data)
         return item
 
-    def turn(self, method, message="", ids=(), model="gemini-test"):
+    def turn(self, method, message="", ids=(), model="gemini-test", turn_id=None):
         return chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
             "method": method, "message": message, "provider": "gemini", "model": model,
-            "mentions": list(ids), "catalog": self.catalog,
+            "mentions": list(ids), "catalog": self.catalog, "turnId": turn_id,
         }, self.folder / ".env")
 
     def test_missing_mentioned_source_is_not_sent(self):
@@ -76,6 +76,24 @@ class ChatEvidenceTest(unittest.TestCase):
         saved = self.turn("chat:send", "Continue")
         self.assertEqual(saved["messages"][-1]["text"], "Ready.")
         self.assertEqual(self.model.invoke.call_count, 1)
+
+    def test_retry_uses_the_same_turn_without_duplicating_a_saved_reply(self):
+        turn_id = str(uuid4())
+        source = self.source("Notes.txt", b"Original evidence")
+        self.model.invoke.side_effect = [
+            GoogleAPIError(code=503, response_json={"error": {"status": "UNAVAILABLE"}}),
+            decision("answer", "The notes show original evidence. [[E1|line 1]]"),
+        ]
+        with self.assertRaisesRegex(chat.ChatError, "HTTP 503"):
+            self.turn("chat:send", "Read @Notes.txt", [source["id"]], turn_id=turn_id)
+        self.assertEqual(self.turn("chat:load")["messages"], [])
+        result = self.turn("chat:send", "Read @Notes.txt", [source["id"]], turn_id=turn_id)
+        self.assertEqual(len(result["messages"]), 2)
+        self.assertEqual(result["messages"][-1]["evidenceRead"], ["Notes.txt"])
+        self.assertEqual(self.turn("chat:send", "Read @Notes.txt", [source["id"]], turn_id=turn_id), result)
+        self.assertEqual(self.model.invoke.call_count, 2)
+        with self.assertRaisesRegex(chat.ChatError, "message ID already belongs"):
+            self.turn("chat:send", "Different question", turn_id=turn_id)
 
     def test_worker_isolates_new_sessions_and_keeps_the_legacy_history(self):
         self.enterContext(patch.object(worker.sys, "argv", ["worker", str(self.folder), str(self.folder)]))

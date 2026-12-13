@@ -142,7 +142,7 @@ void app.whenReady().then(() => {
     return requestPython('chat:models', { provider });
   });
   ipcMain.handle('chat:send', async (_event, caseId: unknown, chatId: unknown, provider: unknown, model: unknown,
-    message: unknown, mentions: unknown) => {
+    message: unknown, mentions: unknown, turnId: unknown) => {
     if (provider !== 'gemini' && provider !== 'openai') throw new Error('Choose a supported provider.');
     if (typeof model !== 'string' || !/^(?:models\/)?[a-z0-9._-]{1,120}$/i.test(model)) {
       throw new Error('Choose a valid model.');
@@ -154,7 +154,10 @@ void app.whenReady().then(() => {
     if (!Array.isArray(mentions) || !mentions.every((id) => typeof id === 'string' && id.length === 36)) {
       throw new Error('Choose valid evidence references.');
     }
-    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions });
+    if (typeof turnId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(turnId)) {
+      throw new Error('Invalid chat message ID.');
+    }
+    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId });
   });
   const list = database.prepare('SELECT id, title, description, createdAt, updatedAt FROM cases ORDER BY updatedAt DESC, createdAt DESC, id');
   const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)');

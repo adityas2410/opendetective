@@ -29,6 +29,6 @@ contextBridge.exposeInMainWorld('investigationChat', {
   delete: (caseId, chatId) => ipcRenderer.invoke('chat:delete', caseId, chatId),
   load: (caseId, chatId) => ipcRenderer.invoke('chat:load', caseId, chatId),
   models: (provider) => ipcRenderer.invoke('chat:models', provider),
-  send: (caseId, chatId, provider, model, message, mentions) =>
-    ipcRenderer.invoke('chat:send', caseId, chatId, provider, model, message, mentions),
+  send: (caseId, chatId, provider, model, message, mentions, turnId) =>
+    ipcRenderer.invoke('chat:send', caseId, chatId, provider, model, message, mentions, turnId),
 } satisfies ChatApi);

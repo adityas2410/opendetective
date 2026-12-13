@@ -6,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 from typing import TypedDict
+from uuid import uuid4
 
 from dotenv import dotenv_values
 from google import genai
@@ -118,6 +119,7 @@ class ChatState(MessagesState, total=False):
     requested_provider: str
     requested_model: str
     draft: str
+    turn_id: str
     read_question: str
     prior_findings: list[PriorFinding]
     requests: list[ReadRequest]
@@ -135,6 +137,7 @@ class ChatInput(TypedDict):
     requested_provider: str
     requested_model: str
     draft: str
+    turn_id: str
     requests: list[ReadRequest]
 
 
@@ -635,7 +638,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path) -> dict:
         return {
             **cleared, "provider": state["requested_provider"], "model": state["requested_model"],
             "messages": [
-                HumanMessage(content=state["draft"]),
+                HumanMessage(content=state["draft"], id=state["turn_id"]),
                 cited_reply(text, state["checked"], [citation for item in state["prior_findings"]
                                                      for citation in item["citations"]]),
             ],
@@ -671,28 +674,39 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path) -> dict:
     # A local name lookup can sit between any two model calls.
     config = {"configurable": {"thread_id": chat_id}, "recursion_limit": 2 * MAX_CALLS + 5}
     path.parent.mkdir(parents=True, exist_ok=True)
+    replayed = False
     with SqliteSaver.from_conn_string(str(path)) as checkpointer:
         graph = builder.compile(checkpointer=checkpointer)
         snapshot = graph.get_state(config)
         if method == "chat:send":
-            provider = request.get("provider")
-            saved_provider = snapshot.values.get("provider") or ("gemini" if snapshot.values.get("messages") else None)
-            if saved_provider and provider != saved_provider:
-                raise ChatError("This chat session is locked to its original provider.")
-            if provider not in PROVIDERS or not is_chat_model(provider, request["model"]):
-                raise ChatError("Choose a supported chat provider and model.")
-            mentions = list(dict.fromkeys(request.get("mentions", [])))
-            if any(evidence_id not in catalog for evidence_id in mentions):
-                raise ChatError("An evidence file is no longer available in this case.")
-            graph.invoke({
-                "requested_provider": provider, "requested_model": request["model"],
-                "draft": request["message"],
-                "requests": [{"id": evidence_id, "start": 1, "end": None} for evidence_id in mentions],
-            }, config)
+            turn_id = request.get("turnId") or str(uuid4())
+            history = snapshot.values.get("messages", [])
+            saved = next((message for message in history if message.id == turn_id), None)
+            if saved is not None:
+                # A response can be saved even when its IPC reply is lost. Retry returns
+                # the existing conversation without sending evidence or adding another turn.
+                if saved.type != "human" or saved.text != request["message"]:
+                    raise ChatError("This message ID already belongs to another turn.")
+                replayed = True
+            else:
+                provider = request.get("provider")
+                saved_provider = snapshot.values.get("provider") or ("gemini" if history else None)
+                if saved_provider and provider != saved_provider:
+                    raise ChatError("This chat session is locked to its original provider.")
+                if provider not in PROVIDERS or not is_chat_model(provider, request["model"]):
+                    raise ChatError("Choose a supported chat provider and model.")
+                mentions = list(dict.fromkeys(request.get("mentions", [])))
+                if any(evidence_id not in catalog for evidence_id in mentions):
+                    raise ChatError("An evidence file is no longer available in this case.")
+                graph.invoke({
+                    "requested_provider": provider, "requested_model": request["model"],
+                    "draft": request["message"], "turn_id": turn_id,
+                    "requests": [{"id": evidence_id, "start": 1, "end": None} for evidence_id in mentions],
+                }, config)
         snapshot = graph.get_state(config)
 
     values = snapshot.values
-    if method != "chat:load" and values.get("error"):
+    if method != "chat:load" and not replayed and values.get("error"):
         raise ChatError(values["error"])
     saved_provider = values.get("provider") or ("gemini" if values.get("messages") else None)
     saved_model = values.get("model", "")

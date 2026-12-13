@@ -10,6 +10,12 @@ interface Mention {
   end: number;
 }
 
+interface SubmittedMessage {
+  id: string;
+  text: string;
+  mentions: Mention[];
+}
+
 const providers = [
   { id: 'gemini', name: 'Google Gemini' },
   { id: 'openai', name: 'OpenAI' },
@@ -47,12 +53,13 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   const [mentionQuery, setMentionQuery] = useState<{ start: number; end: number; text: string }>();
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [activeOption, setActiveOption] = useState(0);
-  const [sentMessage, setSentMessage] = useState<string>();
+  const [outgoing, setOutgoing] = useState<{ message: SubmittedMessage; error?: string }>();
   const [error, setError] = useState('');
   const transcript = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const sendingRequest = useRef(false);
   const stickToLatest = useRef(true);
-  const sending = sentMessage !== undefined;
+  const sending = outgoing !== undefined && outgoing.error === undefined;
   const fieldId = `chat-${chatId}`;
   const mentionStart = mentionQuery?.start;
   const matches = mentionQuery && files?.filter((file) =>
@@ -76,7 +83,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     if (active && stickToLatest.current && transcript.current) {
       transcript.current.scrollTop = transcript.current.scrollHeight;
     }
-  }, [conversation?.messages.length, sentMessage, active]);
+  }, [conversation?.messages.length, outgoing, active]);
 
   useEffect(() => {
     if (active && mentionStart !== undefined) {
@@ -188,28 +195,39 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     }
   }
 
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!conversation || sending || !provider || !model || !message.trim()) return;
-    const submitted = message.trim();
+  async function sendMessage(submitted: SubmittedMessage) {
+    if (sendingRequest.current || !provider || !model) return;
+    sendingRequest.current = true;
     stickToLatest.current = true;
-    setSentMessage(submitted);
-    setMessage('');
-    setMentions([]);
-    setMentionQuery(undefined);
+    setOutgoing({ message: submitted });
     onSendingChange(chatId, true);
     setError('');
     try {
-      const ids = [...mentions].sort((a, b) => a.start - b.start).map(({ id }) => id);
-      setConversation(await window.investigationChat.send(caseId, chatId, provider, model, submitted, ids));
+      const ids = [...submitted.mentions].sort((a, b) => a.start - b.start).map(({ id }) => id);
+      setConversation(await window.investigationChat.send(caseId, chatId, provider, model, submitted.text, ids, submitted.id));
+      setOutgoing(undefined);
     } catch (failure) {
-      setMessage(message);
-      setMentions(mentions);
-      setError(chatError(failure));
+      setOutgoing({ message: submitted, error: chatError(failure) || 'Could not send the message.' });
     } finally {
-      setSentMessage(undefined);
+      sendingRequest.current = false;
       onSendingChange(chatId, false);
     }
+  }
+
+  function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!conversation || outgoing || sendingRequest.current || !provider || !model || !message.trim()) return;
+    void sendMessage({ id: crypto.randomUUID(), text: message, mentions });
+    setMessage('');
+    setMentions([]);
+    setMentionQuery(undefined);
+  }
+
+  function editMessage(submitted: SubmittedMessage) {
+    setMessage(submitted.text);
+    setMentions(submitted.mentions);
+    setOutgoing(undefined);
+    requestAnimationFrame(() => composer.current?.focus());
   }
 
   const modelName = models.find((entry) => entry.id === model)?.name ?? model;
@@ -220,8 +238,8 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
         stickToLatest.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 32;
       }}>
         {!conversation && !error && <p role="status">Loading chat…</p>}
-        {conversation?.messages.length === 0 && !sentMessage && <p className="muted">No messages yet.</p>}
-        {(Boolean(conversation?.messages.length) || sentMessage) && (
+        {conversation?.messages.length === 0 && !outgoing && <p className="muted">No messages yet.</p>}
+        {(Boolean(conversation?.messages.length) || outgoing) && (
           <ol className="chat-messages" aria-label="Chat history">
             {conversation?.messages.map((entry, index) => (
               <li className={entry.role === 'human' ? 'chat-message human' : 'chat-message assistant'} key={index}>
@@ -251,13 +269,24 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                 )}
               </li>
             ))}
-            {sentMessage && (
+            {outgoing && (
               <>
                 <li className="chat-message human">
                   <strong className="chat-message-role">You</strong>
-                  <p>{sentMessage}</p>
+                  <p>{outgoing.message.text.trim()}</p>
                 </li>
-                <li className="chat-turn-status muted" role="status">Waiting for a reply…</li>
+                {outgoing.error === undefined ? (
+                  <li className="chat-turn-status muted" role="status">Waiting for a reply…</li>
+                ) : (
+                  <li className="chat-turn-status">
+                    <p role="alert">{outgoing.error}</p>
+                    <div className="chat-turn-actions">
+                      <button type="button" className="secondary" disabled={!provider || !model}
+                        onClick={() => void sendMessage(outgoing.message)}>Retry</button>
+                      <button type="button" className="secondary" onClick={() => editMessage(outgoing.message)}>Edit message</button>
+                    </div>
+                  </li>
+                )}
               </>
             )}
           </ol>
@@ -317,7 +346,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
             placeholder="Ask a question or type @ to reference evidence"
             aria-controls={mentionQuery ? `${fieldId}-options` : undefined}
             aria-activedescendant={matches?.length ? `${fieldId}-option-${activeOption}` : undefined}
-            required disabled={sending}
+            required disabled={Boolean(outgoing)}
             onKeyDown={navigateMentions}
             onClick={({ currentTarget }) => updateMentionQuery(message, currentTarget.selectionStart, mentions)}
             onChange={({ currentTarget }) => changeDraft(currentTarget.value, currentTarget.selectionStart)} />
@@ -337,7 +366,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
             </div>
           )}
           {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={sending || !provider || !model || !message.trim()}>Send</button>
+          <button className="primary" disabled={!!outgoing || !provider || !model || !message.trim()}>Send</button>
         </form>
       )}
     </div>
