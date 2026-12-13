@@ -1,3 +1,5 @@
+import type { EvidenceCitation } from './evidence.js';
+
 export const MAX_CHAT_TITLE_LENGTH = 120;
 
 export interface ChatSession {
@@ -9,7 +11,7 @@ export interface ChatSession {
 export interface Conversation {
   provider: string | null;
   model: string;
-  messages: { role: 'human' | 'ai'; text: string; evidenceRead?: string[] }[];
+  messages: { role: 'human' | 'ai'; text: string; evidenceRead?: string[]; citations?: EvidenceCitation[] }[];
 }
 
 export interface ChatModel {

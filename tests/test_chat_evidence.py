@@ -118,6 +118,9 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(saved["model"], "gemini-new")
         self.assertIn("(Duty Log.csv, row 2)", saved["messages"][-1]["text"])
         self.assertNotIn("E8", saved["messages"][-1]["text"])
+        self.assertEqual(saved["messages"][-1]["citations"], [{
+            "id": source["id"], "name": "Duty Log.csv", "location": "row 2", "start": 1, "end": 2,
+        }])
         self.assertEqual(self.turn("chat:load"), saved)
         self.assertNotIn("second", json.dumps(saved))
 

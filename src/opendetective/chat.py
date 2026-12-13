@@ -701,6 +701,8 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path) -> dict:
         "model": saved_model if is_chat_model(saved_provider, saved_model) else "",
         "messages": [
             {"role": message.type, "text": message.text,
+             **({"citations": message.additional_kwargs["citations"]}
+                if message.additional_kwargs.get("citations") else {}),
              **({"evidenceRead": list(dict.fromkeys(item["name"] for item in message.additional_kwargs["evidence_reads"]))}
                 if "evidence_reads" in message.additional_kwargs else {})}
             for message in values.get("messages", [])

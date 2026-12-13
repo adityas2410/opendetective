@@ -17,6 +17,14 @@ export interface EvidenceRecord {
   importedAt: string;
 }
 
+export interface EvidenceCitation {
+  id: string;
+  name: string;
+  location: string | null;
+  start: number;
+  end: number;
+}
+
 export interface EvidenceApi {
   list(caseId: string): Promise<EvidenceRecord[]>;
   import(caseId: string): Promise<{ files: EvidenceRecord[]; errors: string[] }>;
