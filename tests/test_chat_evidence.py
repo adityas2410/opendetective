@@ -295,7 +295,23 @@ class ChatEvidenceTest(unittest.TestCase):
             result = self.turn("chat:send", "Read @First.txt", [first["id"]])
         self.assertIn("reading budget", result["messages"][-1]["text"])
         self.assertIn("(First.txt, line 1)", result["messages"][-1]["text"])
+        self.assertNotIn("Checked:", result["messages"][-1]["text"])
+        self.assertEqual(result["messages"][-1]["readSources"], [
+            {"id": first["id"], "name": "First.txt", "location": "line 1", "start": 1, "end": 1},
+        ])
         self.assertEqual(self.model.invoke.call_count, 1)
+
+    def test_old_checked_footer_moves_to_the_files_read_links(self):
+        files = [
+            {"id": "image", "name": "Photo.png", "format": "png", "start": 1, "end": 1},
+            {"id": "notes", "name": "Notes.txt", "format": "txt", "start": 1, "end": 5},
+        ]
+        saved = chat.cited_reply("A cabinet [[E1]].\n\nChecked: [[E1]], [[E2]]", files, [])
+        entry = chat.transcript_message(saved)
+        self.assertEqual(entry["text"], "A cabinet (Photo.png).")
+        self.assertEqual([source["id"] for source in entry["readSources"]], ["image", "notes"])
+        self.assertEqual([citation["id"] for citation in entry["citations"]], ["image"])
+        self.assertIn("Checked:", saved.text)
 
     def test_follow_up_receives_the_previous_read_record(self):
         photo = self.source("Scene_02.png", b"photo")

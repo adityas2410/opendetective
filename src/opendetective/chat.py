@@ -12,7 +12,7 @@ from uuid import uuid4
 from dotenv import dotenv_values
 from google import genai
 from google.genai.types import HttpOptions
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -374,6 +374,37 @@ def cited_reply(text: str, checked: list[Checked], prior: list[Citation]) -> AIM
     return AIMessage(content=content, additional_kwargs={"citations": citations, "evidence_reads": checked})
 
 
+def transcript_message(message: BaseMessage) -> dict:
+    text = message.text
+    citations = message.additional_kwargs.get("citations", [])
+    reads = message.additional_kwargs.get("evidence_reads")
+    entry: dict = {"role": message.type, "text": text}
+    if reads is not None:
+        read_sources: dict[str, Citation] = {}
+        checked = []
+        for item in reads:
+            source: Citation = {
+                "id": item["id"], "name": item["name"], "start": item["start"], "end": item["end"],
+                "location": location(item["format"], item["start"], item["end"]),
+            }
+            checked.append(source)
+            read_sources.setdefault(source["id"], source)
+        if checked:
+            # Old turns stored the generated "Checked" footer in the reply. Match it
+            # exactly so user text and model-authored summaries stay intact on reload.
+            footer = "\n\nChecked: " + ", ".join(citation_text(source) for source in checked)
+            text, removed = re.subn(re.escape(footer) + r"(?=\n\n|\Z)", "", text, count=1)
+            if removed:
+                citations = [citation for citation in citations
+                             if citation not in checked or quote_contains_citation(text, citation)]
+                entry["text"] = text
+        entry["readSources"] = list(read_sources.values())
+        entry["evidenceRead"] = list(dict.fromkeys(item["name"] for item in reads))
+    if citations:
+        entry["citations"] = citations
+    return entry
+
+
 def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
               on_progress: Callable[[ChatProgress], None] | None = None) -> dict:
     method = request["method"]
@@ -647,8 +678,6 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
             text += f"\n\n{state['stop']}"
         if state["problems"]:
             text += "\n\nCould not check: " + " ".join(dict.fromkeys(state["problems"]))
-        if state["checked"] and (state["stop"] or state["problems"]):
-            text += "\n\nChecked: " + ", ".join(f"[[E{i}]]" for i in range(1, len(state["checked"]) + 1))
         # Only the user's text and the cited reply are added to chat history.
         return {
             **cleared, "provider": state["requested_provider"], "model": state["requested_model"],
@@ -728,13 +757,6 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
     conversation = {
         "provider": saved_provider,
         "model": saved_model if is_chat_model(saved_provider, saved_model) else "",
-        "messages": [
-            {"role": message.type, "text": message.text,
-             **({"citations": message.additional_kwargs["citations"]}
-                if message.additional_kwargs.get("citations") else {}),
-             **({"evidenceRead": list(dict.fromkeys(item["name"] for item in message.additional_kwargs["evidence_reads"]))}
-                if "evidence_reads" in message.additional_kwargs else {})}
-            for message in values.get("messages", [])
-        ],
+        "messages": [transcript_message(message) for message in values.get("messages", [])],
     }
     return conversation

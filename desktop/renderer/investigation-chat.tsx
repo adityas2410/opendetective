@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { remarkChatCitations } from './chat-markdown';
 import type { ChatApi, ChatModel, ChatProgress, Conversation } from '../chat';
@@ -40,6 +40,16 @@ function progressText(progress?: ChatProgress) {
     case 'planning': return 'Understanding your question…';
     default: return 'Preparing your request…';
   }
+}
+
+function CitationButton({ source, onOpen, children }: {
+  source: EvidenceCitation;
+  onOpen: (citation: EvidenceCitation) => void;
+  children: ReactNode;
+}) {
+  const label = source.location ? source.name + ', ' + source.location : source.name;
+  return <button type="button" className="chat-citation" aria-label={'Open evidence: ' + label}
+    title={label} onClick={() => onOpen(source)}>{children}</button>;
 }
 
 export function InvestigationChat({ caseId, chatId, active, onSendingChange, onOpenCitation }: {
@@ -270,16 +280,21 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                           const index = node?.properties['data-chat-citation'];
                           const citation = typeof index === 'string' ? entry.citations?.[Number(index)] : undefined;
                           if (!citation) return <a {...attributes}>{children}</a>;
-                          const target = citation.location ? citation.name + ', ' + citation.location : citation.name;
-                          return <button type="button" className="chat-citation" aria-label={'Open evidence: ' + target}
-                            title={target} onClick={() => onOpenCitation(citation)}>{children}</button>;
+                          return <CitationButton source={citation} onOpen={onOpenCitation}>{children}</CitationButton>;
                         },
                       }}>
                       {entry.text}
                     </Markdown>
                   </div>
                 )}
-                {entry.evidenceRead && (
+                {entry.readSources?.length ? (
+                  <p className="muted">Files read: {entry.readSources.map((source, index) => (
+                    <Fragment key={source.id}>
+                      {index > 0 && ', '}
+                      <CitationButton source={source} onOpen={onOpenCitation}>{source.name}</CitationButton>
+                    </Fragment>
+                  ))}</p>
+                ) : entry.evidenceRead && (
                   <p className="muted">{entry.evidenceRead.length
                     ? `Files read: ${entry.evidenceRead.join(', ')}`
                     : 'No files read for this reply.'}</p>
