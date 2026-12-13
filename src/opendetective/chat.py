@@ -337,7 +337,7 @@ def cited_reply(text: str, checked: list[Checked], prior: list[Citation]) -> AIM
     return AIMessage(content=content, additional_kwargs={"citations": citations, "evidence_reads": checked})
 
 
-def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
+def case_chat(path: Path, chat_id: str, request: dict, env_file: Path) -> dict:
     method = request["method"]
     catalog = {file["id"]: file for file in request.get("catalog") or []}
     adapters = {}
@@ -641,7 +641,7 @@ def case_chat(path: Path, case_id: str, request: dict, env_file: Path) -> dict:
     builder.add_edge("finish", END)
 
     # A local name lookup can sit between any two model calls.
-    config = {"configurable": {"thread_id": case_id}, "recursion_limit": 2 * MAX_CALLS + 5}
+    config = {"configurable": {"thread_id": chat_id}, "recursion_limit": 2 * MAX_CALLS + 5}
     path.parent.mkdir(parents=True, exist_ok=True)
     with SqliteSaver.from_conn_string(str(path)) as checkpointer:
         graph = builder.compile(checkpointer=checkpointer)

@@ -40,8 +40,12 @@ def dispatch(request: object) -> dict:
         if method == "chat:models":
             return {"result": list_models(request["provider"], env_file)}
         case_id = str(UUID(request["caseId"]))
-        path = Path(sys.argv[1]) / "evidence" / case_id / "chat.sqlite"
-        return {"result": case_chat(path, case_id, request, env_file)}
+        chat_id = str(UUID(request.get("chatId", case_id)))
+        # The migrated chat keeps its old file and thread ID. New chats get their own
+        # checkpoint database in the same folder so they share the case's imported evidence.
+        history = "chat.sqlite" if chat_id == case_id else f"chat-{chat_id}.sqlite"
+        path = Path(sys.argv[1]) / "evidence" / case_id / history
+        return {"result": case_chat(path, chat_id, request, env_file)}
     except ChatError as error:
         return {"error": str(error)}
 

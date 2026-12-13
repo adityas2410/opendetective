@@ -15,7 +15,7 @@ from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.types import interrupt
 from pypdf import PdfReader, PdfWriter
 
-from opendetective import chat
+from opendetective import chat, worker
 from opendetective.chat_sources import read_excerpt
 
 
@@ -76,6 +76,30 @@ class ChatEvidenceTest(unittest.TestCase):
         saved = self.turn("chat:send", "Continue")
         self.assertEqual(saved["messages"][-1]["text"], "Ready.")
         self.assertEqual(self.model.invoke.call_count, 1)
+
+    def test_worker_isolates_new_sessions_and_keeps_the_legacy_history(self):
+        self.enterContext(patch.object(worker.sys, "argv", ["worker", str(self.folder), str(self.folder)]))
+        self.enterContext(patch.object(chat, "ChatOpenAI", return_value=self.model))
+        self.model.invoke.side_effect = [AIMessage(content="Original reply."), AIMessage(content="New reply.")]
+
+        def dispatch(method, chat_id=None, **params):
+            selection = {} if chat_id is None else {"chatId": chat_id}
+            return worker.dispatch({"method": method, "caseId": self.case_id, **selection, **params})
+
+        legacy = dispatch("chat:send", provider="gemini", model="gemini-test", message="Original question")["result"]
+        new_id = str(uuid4())
+        self.assertEqual(dispatch("chat:load", new_id)["result"]["messages"], [])
+        fresh = dispatch("chat:send", new_id, provider="openai", model="gpt-5", message="New question")["result"]
+
+        self.assertEqual(dispatch("chat:load", self.case_id)["result"], legacy)
+        self.assertEqual(dispatch("chat:load", new_id)["result"], fresh)
+        self.assertEqual(legacy["provider"], "gemini")
+        self.assertEqual(fresh["provider"], "openai")
+        self.assertEqual(fresh["messages"][0]["text"], "New question")
+        self.assertNotIn("Original question", [message.text for message in self.model.invoke.call_args.args[0]])
+        case_folder = self.folder / "evidence" / self.case_id
+        self.assertTrue((case_folder / "chat.sqlite").is_file())
+        self.assertTrue((case_folder / f"chat-{new_id}.sqlite").is_file())
 
     def test_clarification_then_selection_and_citation_reload(self):
         source = self.source("Duty Log.csv", b'Name,Notes\r\nKeene,"first\nsecond"\r\n')
