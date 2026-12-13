@@ -127,6 +127,7 @@ textarea { display: block; resize: vertical; }
 .pdf-page { display: block; height: auto; margin-inline: auto; }
 .fit-page .pdf-page { width: 100%; height: 100%; object-fit: contain; }
 .text-preview { white-space: pre-wrap; margin: 0; }
+.cited-line, .cited-row { background: #29483f; color: inherit; }
 .table-scroll { overflow-x: auto; }
 .table-scroll table { border-collapse: collapse; width: 100%; }
 .table-scroll td, .table-scroll th { border: 1px solid #39464d; padding: 6px 10px; white-space: pre-wrap; }

@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { parse } from 'csv-parse/browser/esm/sync';
-import { evidenceFormats, type EvidenceApi, type EvidenceRecord } from '../evidence';
+import { citationPosition, evidenceFormats, type EvidenceApi, type EvidenceCitation, type EvidenceRecord } from '../evidence';
 import { ConfirmationDialog } from './confirmation-dialog';
 
 const PdfPreview = lazy(() => import('./pdf-preview'));
@@ -17,15 +17,27 @@ type Preview =
   | { kind: 'txt'; text: string }
   | { kind: 'image'; url: string };
 
-function CsvPreview({ rows }: { rows: string[][] }) {
+function CsvPreview({ rows, citation, visible }: { rows: string[][]; citation?: EvidenceCitation; visible: boolean }) {
   const [page, setPage] = useState(0);
+  const citedRow = useRef<HTMLTableRowElement>(null);
   const size = 100;
   const start = page * size;
   const end = Math.min(start + size, rows.length);
+  const target = citation ? citationPosition('csv', citation) : undefined;
+
+  useEffect(() => {
+    if (target !== undefined && target <= rows.length) setPage(Math.floor((target - 1) / size));
+  }, [citation, rows.length, target]);
+
+  useEffect(() => {
+    if (visible) citedRow.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }, [citation, page, visible]);
+
   if (!rows.length) return <p className="muted">This CSV is empty.</p>;
 
   return (
     <>
+      {target !== undefined && target > rows.length && <p role="status">The cited row is outside this file.</p>}
       <div className="preview-controls">
         <button className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous Rows</button>
         <span>Rows {start + 1}–{end} of {rows.length}</span>
@@ -35,7 +47,8 @@ function CsvPreview({ rows }: { rows: string[][] }) {
         <table aria-label="CSV contents">
           <tbody>
             {rows.slice(start, end).map((row, index) => (
-              <tr key={start + index}>
+              <tr key={start + index} ref={start + index + 1 === target ? citedRow : undefined}
+                className={start + index + 1 === target ? 'cited-row' : undefined}>
                 <th scope="row">{start + index + 1}</th>
                 {row.map((cell, column) => <td key={column}>{cell}</td>)}
               </tr>
@@ -43,6 +56,42 @@ function CsvPreview({ rows }: { rows: string[][] }) {
           </tbody>
         </table>
       </div>
+    </>
+  );
+}
+
+function lineBounds(text: string, line: number) {
+  const breaks = /\r\n|\n|\r/g;
+  let start = 0;
+  for (let number = 1; number < line; number++) {
+    if (!breaks.exec(text)) return;
+    start = breaks.lastIndex;
+  }
+  if (start === text.length) return;
+  return { start, end: breaks.exec(text)?.index ?? text.length };
+}
+
+function TextPreview({ text, citation, visible }: { text: string; citation?: EvidenceCitation; visible: boolean }) {
+  const line = useRef<HTMLElement>(null);
+  const target = citation ? citationPosition('txt', citation) : undefined;
+  const bounds = target === undefined ? undefined : lineBounds(text, target);
+
+  useEffect(() => {
+    if (visible) line.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }, [citation, text, visible]);
+
+  if (!bounds) return (
+    <>
+      {target !== undefined && <p role="status">The cited line is outside this file.</p>}
+      <pre className="text-preview">{text || 'This text file is empty.'}</pre>
+    </>
+  );
+  return (
+    <>
+      <p className="muted">Cited line {target}</p>
+      <pre className="text-preview">{text.slice(0, bounds.start)}<mark ref={line} className="cited-line">
+        {text.slice(bounds.start, bounds.end) || ' '}
+      </mark>{text.slice(bounds.end)}</pre>
     </>
   );
 }
@@ -76,9 +125,11 @@ function ImagePreview({ url, name, onError }: { url: string; name: string; onErr
   );
 }
 
-function FilePreview({ caseId, file, removeDisabled, onRemove }: {
+function FilePreview({ caseId, file, citation, visible, removeDisabled, onRemove }: {
   caseId: string;
   file: EvidenceRecord;
+  citation?: EvidenceCitation;
+  visible: boolean;
   removeDisabled: boolean;
   onRemove: () => void;
 }) {
@@ -109,7 +160,9 @@ function FilePreview({ caseId, file, removeDisabled, onRemove }: {
       }
     }).catch((failure: unknown) => {
       if (!active) return;
-      if (failure instanceof Error && failure.message.includes('32 MiB preview limit')) {
+      if (failure instanceof Error && /Evidence not found|ENOENT/.test(failure.message)) {
+        setError('This evidence file is no longer available in this case.');
+      } else if (failure instanceof Error && failure.message.includes('32 MiB preview limit')) {
         setError('The original is saved, but this file exceeds the 32 MiB preview limit.');
       } else if (file.format === 'csv' || file.format === 'txt') {
         setError('Could not preview this file. Check that it is valid UTF-8.');
@@ -135,18 +188,18 @@ function FilePreview({ caseId, file, removeDisabled, onRemove }: {
       {!preview && !error && <p role="status">Loading preview…</p>}
       {preview?.kind === 'pdf' && (
         <Suspense fallback={<p role="status">Loading PDF viewer…</p>}>
-          <PdfPreview bytes={preview.bytes} />
+          <PdfPreview bytes={preview.bytes} citation={citation} />
         </Suspense>
       )}
-      {preview?.kind === 'csv' && <CsvPreview rows={preview.rows} />}
-      {preview?.kind === 'txt' && <pre className="text-preview">{preview.text || 'This text file is empty.'}</pre>}
+      {preview?.kind === 'csv' && <CsvPreview rows={preview.rows} citation={citation} visible={visible} />}
+      {preview?.kind === 'txt' && <TextPreview text={preview.text} citation={citation} visible={visible} />}
       {preview?.kind === 'image' && !error && <ImagePreview url={preview.url} name={file.name}
         onError={() => setError('Could not display this image. The file may be damaged.')} />}
     </section>
   );
 }
 
-export function EvidenceView({ caseId }: { caseId: string }) {
+export function EvidenceView({ caseId, citation, visible }: { caseId: string; citation?: EvidenceCitation; visible: boolean }) {
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [active, setActive] = useState<EvidenceRecord>();
   const [importing, setImporting] = useState(false);
@@ -154,6 +207,8 @@ export function EvidenceView({ caseId }: { caseId: string }) {
   const [pendingRemoval, setPendingRemoval] = useState<EvidenceRecord>();
   const [errors, setErrors] = useState<string[]>([]);
   const [filenameQuery, setFilenameQuery] = useState('');
+  const [previewCitation, setPreviewCitation] = useState<EvidenceCitation>();
+  const handledCitation = useRef<EvidenceCitation>(undefined);
 
   useEffect(() => {
     let mounted = true;
@@ -165,6 +220,21 @@ export function EvidenceView({ caseId }: { caseId: string }) {
     return () => { mounted = false; };
   }, [caseId]);
 
+  useEffect(() => {
+    if (!citation || citation === handledCitation.current || !files) return;
+    handledCitation.current = citation;
+    const selected = files.find(({ id }) => id === citation.id);
+    setActive(selected);
+    setPreviewCitation(selected ? citation : undefined);
+    setFilenameQuery('');
+    setErrors(selected ? [] : [citation.name + ' is no longer available in this case.']);
+  }, [citation, files]);
+
+  function selectFile(file: EvidenceRecord | undefined) {
+    setPreviewCitation(undefined);
+    setActive(file);
+  }
+
   async function importFiles() {
     if (!files || importing || removing) return;
     setImporting(true);
@@ -172,7 +242,7 @@ export function EvidenceView({ caseId }: { caseId: string }) {
     try {
       const result = await window.evidence.import(caseId);
       setFiles((current) => [...result.files].reverse().concat(current ?? []));
-      setActive((current) => result.files[0] ?? current);
+      if (result.files[0]) selectFile(result.files[0]);
       setErrors(result.errors);
     } catch {
       setErrors(['Could not import evidence. Try again.']);
@@ -227,14 +297,14 @@ export function EvidenceView({ caseId }: { caseId: string }) {
                   <>
                     <select className="evidence-picker" aria-label="Choose File"
                       value={matchingFiles.some((file) => file.id === active?.id) ? active?.id : ''}
-                      onChange={(event) => setActive(matchingFiles.find((file) => file.id === event.target.value))}>
+                      onChange={(event) => selectFile(matchingFiles.find((file) => file.id === event.target.value))}>
                       <option value="" disabled>Choose File</option>
                       {matchingFiles.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}
                     </select>
                     <ul className="cases evidence-files" aria-label="Evidence files">
                       {matchingFiles.map((file) => (
                         <li key={file.id} className="evidence-row">
-                          <button className="case" aria-pressed={active?.id === file.id} onClick={() => setActive(file)}>
+                          <button className="case" aria-pressed={active?.id === file.id} onClick={() => selectFile(file)}>
                             <span className="evidence-filename" title={file.name}>{file.name}</span>
                             <span className="muted evidence-format">{file.format.toUpperCase()}</span>
                           </button>
@@ -247,7 +317,8 @@ export function EvidenceView({ caseId }: { caseId: string }) {
             )}
             <div className="evidence-preview-pane" key={active?.id} role="region" aria-label="Evidence Preview" tabIndex={0}>
               {active ? (
-                <FilePreview caseId={caseId} file={active} removeDisabled={removing || importing}
+                <FilePreview caseId={caseId} file={active} citation={previewCitation} visible={visible}
+                  removeDisabled={removing || importing}
                   onRemove={() => setPendingRemoval(active)} />
               ) : (
                 <>

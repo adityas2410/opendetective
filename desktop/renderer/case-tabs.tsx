@@ -1,4 +1,5 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
+import type { EvidenceCitation } from '../evidence';
 import { EvidenceView } from './evidence-view';
 
 const tabs = [
@@ -6,8 +7,12 @@ const tabs = [
   { id: 'knowledge-graph', label: 'Knowledge Graph' },
 ] as const;
 
-export function CaseTabs({ caseId }: { caseId: string }) {
+export function CaseTabs({ caseId, citation }: { caseId: string; citation?: EvidenceCitation }) {
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number]['id']>('evidence');
+
+  useEffect(() => {
+    if (citation) setActiveTab('evidence');
+  }, [citation]);
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     const current = tabs.findIndex(({ id }) => id === activeTab);
@@ -36,7 +41,7 @@ export function CaseTabs({ caseId }: { caseId: string }) {
         ))}
       </div>
       <div role="tabpanel" id="panel-evidence" aria-labelledby="tab-evidence" hidden={activeTab !== 'evidence'}>
-        <EvidenceView caseId={caseId} />
+        <EvidenceView caseId={caseId} citation={citation} visible={activeTab === 'evidence'} />
       </div>
       <div role="tabpanel" id="panel-knowledge-graph" aria-labelledby="tab-knowledge-graph"
         tabIndex={0} hidden={activeTab !== 'knowledge-graph'}>

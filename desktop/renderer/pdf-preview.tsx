@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { getDocument, PDFWorker, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
 import Worker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&inline';
+import { citationPosition, type EvidenceCitation } from '../evidence';
 
-export default function PdfPreview({ bytes }: { bytes: Uint8Array }) {
+export default function PdfPreview({ bytes, citation }: { bytes: Uint8Array; citation?: EvidenceCitation }) {
   const [document, setDocument] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(1);
   const [error, setError] = useState('');
@@ -11,6 +12,7 @@ export default function PdfPreview({ bytes }: { bytes: Uint8Array }) {
   const frame = useRef<HTMLDivElement>(null);
   const minZoom = 25;
   const maxZoom = 250;
+  const target = citation ? citationPosition('pdf', citation) : undefined;
 
   function changeZoom(step: number) {
     const surface = canvas.current;
@@ -49,6 +51,13 @@ export default function PdfPreview({ bytes }: { bytes: Uint8Array }) {
   }, [bytes]);
 
   useEffect(() => {
+    if (document && target !== undefined && target <= document.numPages) {
+      setPage(target);
+      frame.current?.scrollTo(0, 0);
+    }
+  }, [citation, document, target]);
+
+  useEffect(() => {
     const surface = canvas.current;
     if (!document || !surface) return;
     let active = true;
@@ -78,6 +87,7 @@ export default function PdfPreview({ bytes }: { bytes: Uint8Array }) {
       {!document && !error && <p role="status">Opening PDF…</p>}
       {document && (
         <>
+          {target !== undefined && target > document.numPages && <p role="status">The cited page is outside this file.</p>}
           <div className="preview-controls pdf-controls">
             <div className="preview-control-group" role="group" aria-label="PDF pages">
               <button className="secondary" disabled={page === 1} onClick={() => openPage(page - 1)}>Previous</button>

@@ -25,6 +25,20 @@ export interface EvidenceCitation {
   end: number;
 }
 
+const citationLabels = {
+  pdf: /\b(?:pages?|pp?\.?)\s+(\d+)/i,
+  csv: /\brows?\s+(\d+)/i,
+  txt: /\blines?\s+(\d+)/i,
+};
+
+export function citationPosition(format: 'pdf' | 'csv' | 'txt', citation: EvidenceCitation): number | undefined {
+  const { start, end, location } = citation;
+  const position = Number(location?.match(citationLabels[format])?.[1]);
+  if (Number.isSafeInteger(position) && position > 0 && position >= start && position <= end) return position;
+  // Location wording can vary. Fall back to the first page, row, or line actually read.
+  return Number.isSafeInteger(start) && start > 0 ? start : undefined;
+}
+
 export interface EvidenceApi {
   list(caseId: string): Promise<EvidenceRecord[]>;
   import(caseId: string): Promise<{ files: EvidenceRecord[]; errors: string[] }>;
