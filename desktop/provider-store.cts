@@ -7,6 +7,7 @@ export function createProviderStore(database: DatabaseSync) {
     provider TEXT PRIMARY KEY NOT NULL,
     encrypted BLOB NOT NULL
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS disabled_provider_keys (provider TEXT PRIMARY KEY NOT NULL) STRICT;
   CREATE TABLE IF NOT EXISTS custom_endpoint (
     id INTEGER PRIMARY KEY CHECK (id = 1), url TEXT NOT NULL, model TEXT NOT NULL
   ) STRICT`);
@@ -17,6 +18,9 @@ export function createProviderStore(database: DatabaseSync) {
   const save = database.prepare(`INSERT INTO provider_keys (provider, encrypted) VALUES (?, ?)
     ON CONFLICT(provider) DO UPDATE SET encrypted = excluded.encrypted`);
   const remove = database.prepare('DELETE FROM provider_keys WHERE provider = ?');
+  const disabled = database.prepare('SELECT provider FROM disabled_provider_keys WHERE provider = ?');
+  const disable = database.prepare('INSERT OR IGNORE INTO disabled_provider_keys VALUES (?)');
+  const enable = database.prepare('DELETE FROM disabled_provider_keys WHERE provider = ?');
 
   async function secureStorage() {
     // Linux can report a usable encryptor even with a plaintext fallback.
@@ -27,6 +31,7 @@ export function createProviderStore(database: DatabaseSync) {
 
   return {
     secureStorage,
+    disabled(provider: Provider) { return Boolean(disabled.get(provider)); },
     custom() { return readEndpoint.get() as CustomEndpoint | undefined; },
     source(provider: Provider): KeySource {
       return find.get(provider) ? 'saved' : 'none';
@@ -58,15 +63,28 @@ export function createProviderStore(database: DatabaseSync) {
         // Never carry a key over to a different endpoint URL.
         if (changedEndpoint) remove.run(provider);
         if (custom) writeEndpoint.run(custom.url, custom.model);
-        if (encrypted) save.run(provider, encrypted);
+        if (encrypted) {
+          save.run(provider, encrypted);
+          enable.run(provider);
+        }
         database.exec('COMMIT');
       } catch (error) {
         database.exec('ROLLBACK');
         throw error;
       }
     },
-    remove(provider: Provider) {
-      remove.run(provider);
+    remove(provider: Provider, custom?: CustomEndpoint) {
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        // An explicit removal must also stop the development fallback for this profile.
+        if (provider !== 'custom') disable.run(provider);
+        remove.run(provider);
+        if (custom) writeEndpoint.run(custom.url, custom.model);
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
     },
   };
 }

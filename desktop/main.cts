@@ -117,6 +117,9 @@ void app.whenReady().then(() => {
   const providerStore = createProviderStore(database);
   async function providerConnection(provider: Provider, candidate?: unknown, endpoint?: unknown) {
     if (provider !== 'custom') {
+      if (candidate === undefined && providerStore.disabled(provider)) {
+        throw new Error('Add an API key in Settings → Model providers.');
+      }
       return { apiKey: candidate === undefined ? await providerStore.key(provider) : readApiKey(candidate) };
     }
     const saved = providerStore.custom();
@@ -133,7 +136,7 @@ void app.whenReady().then(() => {
     if (requestPython && Object.values(sources).includes('none')) {
       const environment = await requestPython('providers:environment').catch(() => undefined) as Provider[] | undefined;
       for (const provider of environment ?? []) {
-        if (sources[provider] === 'none') sources[provider] = 'environment';
+        if (sources[provider] === 'none' && !providerStore.disabled(provider)) sources[provider] = 'environment';
       }
     }
     return { sources, secureStorage, workerAvailable: Boolean(requestPython), custom: providerStore.custom() };
@@ -144,9 +147,9 @@ void app.whenReady().then(() => {
     const custom = provider === 'custom' ? readCustomEndpoint(endpoint) : undefined;
     return providerStore.save(provider, custom && key === '' ? '' : readApiKey(key), custom);
   });
-  ipcMain.handle('providers:remove', (_event, provider: unknown) => {
+  ipcMain.handle('providers:remove', (_event, provider: unknown, endpoint: unknown) => {
     requireProvider(provider);
-    providerStore.remove(provider);
+    providerStore.remove(provider, provider === 'custom' && endpoint ? readCustomEndpoint(endpoint) : undefined);
   });
   ipcMain.handle('providers:test', async (_event, provider: unknown, candidate: unknown, endpoint: unknown) => {
     requireProvider(provider);
