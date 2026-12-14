@@ -7,6 +7,7 @@ requires-python = ">=3.11"
 license = { file = "LICENSE" }
 authors = [{ name = "OpenDetective contributors" }]
 dependencies = [
+    "langchain-anthropic>=1.9.1",
     "langchain-google-genai>=4.5.4",
     "langchain-openai>=1.8.6",
     "langgraph>=1.2.25",

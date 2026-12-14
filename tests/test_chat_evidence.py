@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from httpx2 import MockTransport, Response
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import GoogleAPIError
@@ -63,6 +64,64 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(adapter.call_args.kwargs["api_key"], "synthetic-app-key")
         self.assertEqual(result["messages"][-1]["text"], "Hello.")
         self.assertNotIn(b"synthetic-app-key", path.read_bytes())
+
+    def test_added_providers_can_discover_models_and_send_through_case_chat(self):
+        for provider, model, base in (
+            ("anthropic", "claude-example", None),
+            ("xai", "grok-example", "https://api.x.ai/v1"),
+            ("openrouter", "vendor/model:free", "https://openrouter.ai/api/v1"),
+            ("ollama", "qwen:latest", "http://127.0.0.1:11434/v1"),
+            ("custom", "org/custom-model", "https://example.test/v1"),
+        ):
+            with self.subTest(provider=provider):
+                sdk = "Anthropic" if provider == "anthropic" else "OpenAI"
+                adapter_class = "ChatAnthropic" if provider == "anthropic" else "ChatOpenAI"
+                custom = {"url": base, "model": model} if provider == "custom" else None
+                env_file = self.folder / ".env"
+                with patch.object(chat, sdk) as catalog, patch.object(chat, adapter_class) as adapter:
+                    catalog.return_value.__enter__.return_value.models.list.return_value = [
+                        Mock(id=model, name=model, display_name=model),
+                    ]
+                    adapter.return_value.invoke.return_value = AIMessage(content="OK")
+                    self.assertEqual(chat.list_models(provider, env_file, "synthetic-key", custom)[0]["id"], model)
+                    if provider in chat.COMPATIBLE_URLS:
+                        self.assertEqual(catalog.call_args.kwargs["base_url"], base)
+                    self.assertEqual(chat.test_connection(provider, env_file, "synthetic-key", custom)["model"], model)
+                    self.assertEqual(adapter.return_value.invoke.call_args.args[0], [HumanMessage(content="Reply with OK.")])
+                    result = chat.case_chat(self.folder / f"{provider}.sqlite", self.case_id, {
+                        "method": "chat:send", "message": "Hello", "provider": provider, "model": model,
+                        "apiKey": "synthetic-key", "custom": custom,
+                    }, env_file)
+                    self.assertEqual(result["provider"], provider)
+                    self.assertEqual(result["model"], model)
+                    self.assertEqual(adapter.call_args.kwargs["api_key"], "synthetic-key")
+                    if base:
+                        self.assertEqual(adapter.call_args.kwargs["base_url"], base)
+                        self.assertFalse(adapter.call_args.kwargs["use_responses_api"])
+                    if custom:
+                        with self.assertRaisesRegex(chat.ChatError, "different custom endpoint"):
+                            chat.case_chat(self.folder / f"{provider}.sqlite", self.case_id, {
+                                "method": "chat:send", "message": "Private follow-up", "provider": provider, "model": model,
+                                "custom": {**custom, "url": "https://another.example/v1"},
+                            }, env_file)
+                        self.assertEqual(adapter.return_value.invoke.call_count, 2)
+
+    def test_custom_endpoint_without_a_token_uses_chat_completions(self):
+        def send(request):
+            self.assertEqual(str(request.url), "https://example.test/v1/chat/completions")
+            self.assertNotIn("Authorization", request.headers)
+            self.assertEqual(json.loads(request.content)["model"], "my-model")
+            return Response(200, json={"id": "test", "choices": [
+                {"index": 0, "message": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"},
+            ]})
+
+        transport = MockTransport(send)
+        make_client = chat.DefaultHttpxClient
+        with (patch.object(chat, "provider_key", return_value=chat.NO_API_KEY),
+              patch.object(chat, "DefaultHttpxClient", side_effect=lambda **kwargs: make_client(transport=transport, **kwargs))):
+            result = chat.test_connection("custom", self.folder / ".env",
+                                          custom={"url": "https://example.test/v1", "model": "my-model"})
+        self.assertEqual(result, {"model": "my-model"})
 
     def turn(self, method, message="", ids=(), model="gemini-test", turn_id=None):
         return chat.case_chat(self.folder / "chat.sqlite", self.case_id, {

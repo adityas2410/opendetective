@@ -51,9 +51,9 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
         if method == "providers:environment":
             return {"result": [provider for provider in PROVIDERS if environment_key(provider, env_file)]}
         if method == "providers:test":
-            return {"result": test_connection(request["provider"], env_file, request.get("apiKey"))}
+            return {"result": test_connection(request["provider"], env_file, request.get("apiKey"), request.get("custom"))}
         if method == "chat:models":
-            return {"result": list_models(request["provider"], env_file, request.get("apiKey"))}
+            return {"result": list_models(request["provider"], env_file, request.get("apiKey"), request.get("custom"))}
         case_id = str(UUID(request["caseId"]))
         chat_id = str(UUID(request.get("chatId", case_id)))
         # The migrated chat keeps its old file and thread ID. New chats get their own

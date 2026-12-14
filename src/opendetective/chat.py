@@ -10,14 +10,16 @@ from typing import Literal, NotRequired, TypedDict
 from uuid import uuid4
 
 from dotenv import dotenv_values
+from anthropic import Anthropic
 from google import genai
 from google.genai.types import HttpOptions
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_anthropic import ChatAnthropic
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, MessagesState, StateGraph
-from openai import OpenAI
+from openai import DefaultHttpxClient, OpenAI
 
 from .chat_sources import MEDIA_TYPES, ChatError, Evidence, Excerpt, ReadRequest, location, read_excerpt
 
@@ -25,7 +27,18 @@ from .chat_sources import MEDIA_TYPES, ChatError, Evidence, Excerpt, ReadRequest
 PROVIDERS = {
     "gemini": ("Gemini", "GOOGLE_API_KEY"),
     "openai": ("OpenAI", "OPENAI_API_KEY"),
+    "anthropic": ("Anthropic", "ANTHROPIC_API_KEY"),
+    "xai": ("xAI", "XAI_API_KEY"),
+    "openrouter": ("OpenRouter", "OPENROUTER_API_KEY"),
+    "ollama": ("Ollama", None),
+    "custom": ("Custom endpoint", None),
 }
+COMPATIBLE_URLS = {
+    "xai": "https://api.x.ai/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
+    "ollama": "http://127.0.0.1:11434/v1",
+}
+NO_API_KEY = "opendetective-no-api-key"
 
 MAX_CALLS = 15
 CITATION = re.compile(
@@ -120,6 +133,7 @@ class ChatProgress(TypedDict):
 
 
 class ChatState(MessagesState, total=False):
+    endpoint_url: str
     provider: str
     model: str
     requested_provider: str
@@ -149,33 +163,64 @@ class ChatInput(TypedDict):
 
 def environment_key(provider: str, env_file: Path) -> str | None:
     _, variable = PROVIDERS[provider]
+    if variable is None:
+        return None
     return os.environ.get(variable) or dotenv_values(env_file).get(variable)
 
 
 def provider_key(provider: str, env_file: Path) -> str:
     name, variable = PROVIDERS[provider]
+    if variable is None:
+        return NO_API_KEY
     key = environment_key(provider, env_file)
     if not key:
         raise ChatError(f"Add a {name} key in Settings → Model providers. For development, you can also set {variable}.")
     return key
 
 
-def chat_model(provider: str, model: str, key: str, media: bool = False, **options):
+def endpoint_url(custom: dict | None) -> str:
+    if not custom or not custom.get("url") or not custom.get("model"):
+        raise ChatError("Set the custom endpoint URL and model ID in Settings → Model providers.")
+    return custom["url"]
+
+
+def endpoint_client(key: str):
+    def remove_placeholder(request):
+        if key == NO_API_KEY:
+            request.headers.pop("Authorization", None)
+
+    # A redirect must never forward case data to an unconfigured destination.
+    return DefaultHttpxClient(trust_env=False, follow_redirects=False, event_hooks={"request": [remove_placeholder]})
+
+
+def chat_model(provider: str, model: str, key: str, media: bool = False, custom: dict | None = None, **options):
     args = {"model": model, "api_key": key, "timeout": 12, "max_retries": 0, **options}
     if provider == "openai":
         return ChatOpenAI(**args, store=False, use_responses_api=True if media else None)
-    return ChatGoogleGenerativeAI(**args, vertexai=False)
+    if provider == "gemini":
+        return ChatGoogleGenerativeAI(**args, vertexai=False)
+    if provider == "anthropic":
+        return ChatAnthropic(**args)
+    base_url = endpoint_url(custom) if provider == "custom" else COMPATIBLE_URLS[provider]
+    transport = {"http_client": endpoint_client(key)} if provider in ("custom", "ollama") else {}
+    return ChatOpenAI(**args, **transport, base_url=base_url, use_responses_api=False)
 
 
-def test_connection(provider: str, env_file: Path, api_key: str | None = None) -> dict:
+def test_connection(provider: str, env_file: Path, api_key: str | None = None, custom: dict | None = None) -> dict:
     test_models = {"gemini": "gemini-3.1-flash-lite", "openai": "gpt-4.1-mini"}
-    if provider not in test_models:
+    if provider not in PROVIDERS:
         raise ChatError("Choose a supported provider.")
-    model = test_models[provider]
     name, _ = PROVIDERS[provider]
     key = api_key or provider_key(provider, env_file)
+    model = test_models.get(provider)
+    if model is None:
+        models = list_models(provider, env_file, key, custom)
+        if not models:
+            hint = " Install a local chat model first." if provider == "ollama" else ""
+            raise ChatError(f"{name} has no available chat models.{hint}")
+        model = models[0]["id"]
     try:
-        client = chat_model(provider, model, key, max_tokens=32)
+        client = chat_model(provider, model, key, custom=custom, max_tokens=32)
         response = client.invoke([HumanMessage(content="Reply with OK.")])
         if response.text.strip():
             return {"model": model}
@@ -218,21 +263,40 @@ def is_openai_chat_model(model_id: str) -> bool:
 def is_chat_model(provider: str | None, model_id: str) -> bool:
     if provider == "openai":
         return is_openai_chat_model(model_id)
-    return provider == "gemini" and is_gemini_chat_model(model_id)
+    if provider == "gemini":
+        return is_gemini_chat_model(model_id)
+    if provider == "xai" and any(part in model_id.lower() for part in ("imagine", "embedding", "image", "video", "speech")):
+        return False
+    if provider == "ollama" and re.search(r"(?:-|:)cloud$", model_id, re.I):
+        return False
+    return provider in PROVIDERS and bool(re.fullmatch(r"[a-z0-9][a-z0-9._:/@+~\-]{0,239}", model_id, re.I))
 
 
-def list_models(provider: str, env_file: Path, api_key: str | None = None) -> list[dict[str, str]]:
+def list_models(provider: str, env_file: Path, api_key: str | None = None,
+                custom: dict | None = None) -> list[dict[str, str]]:
     if provider not in PROVIDERS:
         raise ChatError("Choose a supported provider.")
     name, _ = PROVIDERS[provider]
     key = api_key or provider_key(provider, env_file)
+    if provider == "custom":
+        endpoint_url(custom)
+        return [{"id": custom["model"], "name": custom["model"]}]
     try:
-        if provider == "openai":
-            with OpenAI(api_key=key, timeout=10, max_retries=0) as client:
-                models = [
-                    {"id": model.id, "name": model.id}
-                    for model in client.models.list() if is_openai_chat_model(model.id)
-                ]
+        if provider == "anthropic":
+            with Anthropic(api_key=key, timeout=10, max_retries=0) as client:
+                models = [{"id": model.id, "name": model.display_name} for model in client.models.list()]
+        elif provider != "gemini":
+            options = {"http_client": endpoint_client(key)} if provider == "ollama" else {}
+            with OpenAI(api_key=key, timeout=10, max_retries=0, base_url=COMPATIBLE_URLS.get(provider),
+                        **options) as client:
+                models = []
+                for model in client.models.list():
+                    architecture = getattr(model, "architecture", None)
+                    if not is_chat_model(provider, model.id):
+                        continue
+                    if isinstance(architecture, dict) and "text" not in (architecture.get("output_modalities") or ["text"]):
+                        continue
+                    models.append({"id": model.id, "name": getattr(model, "name", None) or model.id})
         else:
             with genai.Client(api_key=key, http_options=HttpOptions(timeout=10000)) as client:
                 models = []
@@ -457,7 +521,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
         if media not in adapters:
             # Credentials stay in the worker request and never enter the checkpointed graph state.
             key = request.get("apiKey") or provider_key(provider, env_file)
-            adapters[media] = chat_model(provider, state["requested_model"], key, media)
+            adapters[media] = chat_model(provider, state["requested_model"], key, media, request.get("custom"))
         return adapters[media]
 
     def catalog_section(search_text: str) -> str:
@@ -715,6 +779,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
         # Only the user's text and the cited reply are added to chat history.
         return {
             **cleared, "provider": state["requested_provider"], "model": state["requested_model"],
+            "endpoint_url": (request.get("custom") or {}).get("url", ""),
             "messages": [
                 HumanMessage(content=state["draft"], id=state["turn_id"]),
                 cited_reply(text, state["checked"], [citation for item in state["prior_findings"]
@@ -773,6 +838,13 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
                     raise ChatError("This chat session is locked to its original provider.")
                 if provider not in PROVIDERS or not is_chat_model(provider, request["model"]):
                     raise ChatError("Choose a supported chat provider and model.")
+                if provider == "custom":
+                    custom = request.get("custom")
+                    url = endpoint_url(custom)
+                    if history and snapshot.values.get("endpoint_url") != url:
+                        raise ChatError("This chat uses a different custom endpoint. Start a new chat for the current endpoint.")
+                    if request["model"] != custom["model"]:
+                        raise ChatError("Choose the model currently configured for the custom endpoint.")
                 mentions = list(dict.fromkeys(request.get("mentions", [])))
                 if any(evidence_id not in catalog for evidence_id in mentions):
                     raise ChatError("An evidence file is no longer available in this case.")
