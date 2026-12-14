@@ -111,9 +111,15 @@ textarea { display: block; resize: vertical; }
 .remove-dialog h2 { margin: 0; font-size: 1.25rem; overflow-wrap: anywhere; }
 .remove-dialog p { color: #acb8c0; line-height: 1.5; margin: 10px 0 20px; }
 .provider-dialog { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); }
+.provider-close { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; font-size: 1.5rem; line-height: 1; }
 .provider-dialog .provider-key-form { margin: 16px 0 0; padding: 16px 0 0; border: 0; border-top: 1px solid #39464d; border-radius: 0; }
 .provider-field-heading { margin-bottom: 8px; }
 .provider-field-heading label { margin: 0; }
+.provider-key-input { display: flex; gap: 8px; }
+.provider-key-input input { min-width: 0; }
+.provider-planned { border-top: 1px solid #39464d; margin-top: 16px; padding-top: 12px; }
+.provider-planned h3 { margin: 0; font-size: .95rem; }
+.provider-planned p { margin: 4px 0 0; }
 .provider-session { display: flex; gap: 8px; align-items: center; margin: 14px 0 0; font-weight: 400; }
 .provider-session input { width: auto; }
 .provider-dialog .provider-error { color: #ffbfb3; }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { providers, type KeySource, type Provider, type ProvidersApi, type ProviderSettings } from '../providers';
+import { ConfirmationDialog } from './confirmation-dialog';
 
 declare global {
   interface Window { modelProviders: ProvidersApi }
@@ -20,6 +21,7 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
   const [settings, setSettings] = useState<ProviderSettings>();
   const [pending, setPending] = useState<KeyAction>();
   const [error, setError] = useState('');
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const modifyingKey = pending === 'save' || pending === 'remove';
 
   useLayoutEffect(() => {
@@ -43,22 +45,46 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
     setSettings(await window.modelProviders.status());
   }
 
+  function requestClose() {
+    if (modifyingKey) return;
+    const fields = dialog.current?.querySelectorAll<HTMLInputElement>('input[name="apiKey"]');
+    if (fields && Array.from(fields).some((field) => field.value.length > 0)) {
+      setConfirmingDiscard(true);
+      return;
+    }
+    onClose();
+  }
+
   return (
-    <dialog ref={dialog} className="remove-dialog provider-dialog" aria-labelledby="provider-title"
-      onCancel={(event) => { event.preventDefault(); if (!modifyingKey) onClose(); }}>
-      <div className="heading">
-        <h2 id="provider-title">Model providers</h2>
-        <button className="secondary" type="button" onClick={onClose} disabled={modifyingKey}>Done</button>
-      </div>
-      {settings?.workerAvailable && <p className="muted">Connection tests use a short message without case data.</p>}
-      {settings?.workerAvailable === false && <p className="muted">Connection testing is available in the development build.</p>}
-      {settings?.secureStorage === false && <p className="muted">Protected storage is unavailable. Keys are kept for this session only.</p>}
-      {error && <p role="alert" className="provider-error">{error}</p>}
-      {providers.map(({ id, name }) => (
-        <ProviderKeyForm key={id} provider={id} name={name} settings={settings} autoFocus={id === initialProvider}
-          busy={Boolean(pending)} onPending={setPending} onChange={refresh} />
-      ))}
-    </dialog>
+    <>
+      <dialog ref={dialog} className="remove-dialog provider-dialog" aria-labelledby="provider-title"
+        onCancel={(event) => {
+          if (event.target !== event.currentTarget) return;
+          event.preventDefault();
+          requestClose();
+        }}>
+        <div className="heading">
+          <h2 id="provider-title">Model providers</h2>
+          <button className="secondary provider-close" type="button" aria-label="Close settings" title="Close settings"
+            onClick={requestClose} disabled={modifyingKey}>×</button>
+        </div>
+        {settings?.workerAvailable && <p className="muted">Connection tests use a short message without case data.</p>}
+        {settings?.workerAvailable === false && <p className="muted">Connection testing is available in the development build.</p>}
+        {settings?.secureStorage === false && <p className="muted">Protected storage is unavailable. Keys are kept for this session only.</p>}
+        {error && <p role="alert" className="provider-error">{error}</p>}
+        {providers.map(({ id, name }) => (
+          <ProviderKeyForm key={id} provider={id} name={name} settings={settings} autoFocus={id === initialProvider}
+            busy={Boolean(pending)} onPending={setPending} onChange={refresh} />
+        ))}
+        <div className="provider-planned">
+          <h3>Planned providers</h3>
+          <p>Anthropic (Claude), xAI (Grok), OpenRouter, Ollama (local), and custom endpoints including compatible Hugging Face deployments.</p>
+        </div>
+      </dialog>
+      {confirmingDiscard && <ConfirmationDialog title="Discard unsaved keys?"
+        description="Closing Settings will discard the API keys you entered without saving."
+        action="Discard and close" onCancel={() => setConfirmingDiscard(false)} onConfirm={onClose} />}
+    </>
   );
 }
 
@@ -72,6 +98,7 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
   onChange: () => Promise<void>;
 }) {
   const [key, setKey] = useState('');
+  const [visible, setVisible] = useState(false);
   const [sessionOnly, setSessionOnly] = useState(false);
   const [pending, setPending] = useState<KeyAction>();
   const [notice, setNotice] = useState('');
@@ -99,6 +126,7 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
         setNotice('Key removed.');
       }
       setKey('');
+      setVisible(false);
       await onChange();
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : 'The operation failed. Try again.';
@@ -120,10 +148,15 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
         <label htmlFor={`provider-key-${provider}`}>{name} API key</label>
         <small className="muted">{source ? sourceLabels[source] : 'Checking key…'}</small>
       </div>
-      <input id={`provider-key-${provider}`} type="password" value={key} autoComplete="new-password" spellCheck={false}
-        maxLength={4096} placeholder={source && source !== 'none' ? 'Paste a replacement key' : 'Paste API key'}
-        disabled={busy} readOnly={!settings} autoFocus={autoFocus}
-        onChange={(event) => { setKey(event.target.value); setNotice(''); setError(''); }} />
+      <div className="provider-key-input">
+        <input id={`provider-key-${provider}`} name="apiKey" type={visible ? 'text' : 'password'} value={key}
+          autoComplete="new-password" autoCapitalize="off" spellCheck={false}
+          maxLength={4096} placeholder={source && source !== 'none' ? 'Paste a replacement key' : 'Paste API key'}
+          disabled={busy} readOnly={!settings} autoFocus={autoFocus}
+          onChange={(event) => { setKey(event.target.value); setNotice(''); setError(''); }} />
+        <button className="secondary" type="button" aria-label={`${visible ? 'Hide' : 'Show'} ${name} API key`}
+          onClick={() => setVisible(!visible)} disabled={!key || busy}>{visible ? 'Hide' : 'Show'}</button>
+      </div>
       <label className="provider-session">
         <input type="checkbox" checked={sessionOnly || settings?.secureStorage === false}
           disabled={!settings?.secureStorage || busy || !key.trim()} onChange={(event) => setSessionOnly(event.target.checked)} />
