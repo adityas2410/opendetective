@@ -13,7 +13,7 @@ npm start
 
 Choose **New case**, enter a title, and select **Create case**. The case is stored locally. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it.
 
-To try investigation chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies. From the case list, open **Settings → Model providers** to enter a Gemini, OpenAI, Anthropic, xAI, or OpenRouter key. **Test connection** sends a fixed test message with no case data. Use **Save key** to store it using OS-protected encryption in the app’s local data directory, or select **Use for this session only** to keep it in memory until the app quits.
+To try investigation chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies. From the case list, open **Settings → Model providers** to enter a Gemini, OpenAI, Anthropic, xAI, or OpenRouter key. **Test connection** sends a fixed test message with no case data. **Save key** stores the key using OS-protected encryption in the app’s local data directory. Use **Remove key** when you no longer need it.
 
 For **Ollama**, run Ollama locally and install a chat model. OpenDetective uses the local server on port `11434` and loads its installed chat models. For a **Custom endpoint**, enter its OpenAI-compatible base URL (including `/v1` if required), model ID, and an optional key or token. Use HTTPS for hosted URLs or HTTP for a loopback endpoint. Compatible Hugging Face Inference Endpoints can use this connection. A chat started with a custom URL stays tied to that URL.
 
