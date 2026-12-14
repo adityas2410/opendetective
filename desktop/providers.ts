@@ -21,6 +21,7 @@ export interface ProviderSettings {
 
 export interface ProvidersApi {
   status(): Promise<ProviderSettings>;
+  reveal(provider: Provider): Promise<string>;
   save(provider: Provider, key: string, custom?: CustomEndpoint): Promise<void>;
   remove(provider: Provider, custom?: CustomEndpoint): Promise<void>;
   test(provider: Provider, key?: string, custom?: CustomEndpoint): Promise<{ model: string }>;

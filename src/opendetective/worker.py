@@ -40,7 +40,7 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
     method = request.get("method")
     if method == "ping":
         return {"result": "pong"}
-    if method not in ("chat:load", "chat:send", "chat:models", "providers:environment", "providers:test"):
+    if method not in ("chat:load", "chat:send", "chat:models", "providers:environment", "providers:environment-key", "providers:test"):
         return {"error": "Unknown method"}
     try:
         from .chat import PROVIDERS, ChatError, case_chat, environment_key, list_models, test_connection
@@ -50,6 +50,8 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
     try:
         if method == "providers:environment":
             return {"result": [provider for provider in PROVIDERS if environment_key(provider, env_file)]}
+        if method == "providers:environment-key":
+            return {"result": environment_key(request["provider"], env_file)}
         if method == "providers:test":
             return {"result": test_connection(request["provider"], env_file, request.get("apiKey"), request.get("custom"))}
         if method == "chat:models":

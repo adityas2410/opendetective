@@ -147,6 +147,16 @@ void app.whenReady().then(() => {
     const custom = provider === 'custom' ? readCustomEndpoint(endpoint) : undefined;
     return providerStore.save(provider, custom && key === '' ? '' : readApiKey(key), custom);
   });
+  ipcMain.handle('providers:reveal', async (_event, provider: unknown) => {
+    requireProvider(provider);
+    const saved = await providerStore.key(provider);
+    if (saved && !providerStore.disabled(provider)) return saved;
+    if (!providerStore.disabled(provider) && requestPython && provider !== 'custom' && provider !== 'ollama') {
+      const key = await requestPython('providers:environment-key', { provider });
+      if (typeof key === 'string' && key && !providerStore.disabled(provider)) return key;
+    }
+    throw new Error('No API key is configured.');
+  });
   ipcMain.handle('providers:remove', (_event, provider: unknown, endpoint: unknown) => {
     requireProvider(provider);
     providerStore.remove(provider, provider === 'custom' && endpoint ? readCustomEndpoint(endpoint) : undefined);
