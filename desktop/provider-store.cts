@@ -17,7 +17,6 @@ export function createProviderStore(database: DatabaseSync) {
   const save = database.prepare(`INSERT INTO provider_keys (provider, encrypted) VALUES (?, ?)
     ON CONFLICT(provider) DO UPDATE SET encrypted = excluded.encrypted`);
   const remove = database.prepare('DELETE FROM provider_keys WHERE provider = ?');
-  const session = new Map<Provider, string>();
 
   async function secureStorage() {
     // Linux can report a usable encryptor even with a plaintext fallback.
@@ -30,12 +29,9 @@ export function createProviderStore(database: DatabaseSync) {
     secureStorage,
     custom() { return readEndpoint.get() as CustomEndpoint | undefined; },
     source(provider: Provider): KeySource {
-      if (session.has(provider)) return 'session';
       return find.get(provider) ? 'saved' : 'none';
     },
     async key(provider: Provider) {
-      const temporary = session.get(provider);
-      if (temporary) return temporary;
       const row = find.get(provider);
       if (!row) return undefined;
       try {
@@ -46,19 +42,20 @@ export function createProviderStore(database: DatabaseSync) {
         throw new Error('Could not unlock the saved key. Replace it in Settings → Model providers.');
       }
     },
-    async save(provider: Provider, key: string, sessionOnly: boolean, custom?: CustomEndpoint) {
+    async save(provider: Provider, key: string, custom?: CustomEndpoint) {
       let encrypted: Buffer | undefined;
-      if (key && !sessionOnly) {
-        if (!await secureStorage()) throw new Error('Protected storage is unavailable. Use the key for this session only.');
+      if (key) {
+        if (!await secureStorage()) throw new Error('Protected storage is unavailable.');
         try {
           encrypted = await safeStorage.encryptStringAsync(key);
         } catch {
-          throw new Error('Could not protect this key. Try again or use it for this session only.');
+          throw new Error('Could not protect this key. Try again.');
         }
       }
       const changedEndpoint = custom && readEndpoint.get()?.url !== custom.url;
       database.exec('BEGIN IMMEDIATE');
       try {
+        // Never carry a key over to a different endpoint URL.
         if (changedEndpoint) remove.run(provider);
         if (custom) writeEndpoint.run(custom.url, custom.model);
         if (encrypted) save.run(provider, encrypted);
@@ -67,15 +64,9 @@ export function createProviderStore(database: DatabaseSync) {
         database.exec('ROLLBACK');
         throw error;
       }
-      // Never carry a key over to a different endpoint URL.
-      if (encrypted || changedEndpoint) session.delete(provider);
-      if (sessionOnly) {
-        if (key) session.set(provider, key);
-      }
     },
     remove(provider: Provider) {
       remove.run(provider);
-      session.delete(provider);
     },
   };
 }

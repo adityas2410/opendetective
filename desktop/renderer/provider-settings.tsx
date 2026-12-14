@@ -7,7 +7,7 @@ declare global {
 }
 
 const sourceLabels: Record<KeySource, string> = {
-  saved: 'Key configured', session: 'Key for this session', environment: 'Key configured', none: 'No key configured',
+  saved: 'Key configured', environment: 'Key configured', none: 'No key configured',
 };
 
 type KeyAction = 'test' | 'save' | 'remove';
@@ -69,7 +69,7 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
         </div>
         {settings?.workerAvailable && <p className="muted">Connection tests use a short message without case data.</p>}
         {settings?.workerAvailable === false && <p className="muted">Connection testing is available in the development build.</p>}
-        {settings?.secureStorage === false && <p className="muted">Protected storage is unavailable. Keys are kept for this session only.</p>}
+        {settings?.secureStorage === false && <p className="muted">Saving keys requires protected storage, which is unavailable on this device.</p>}
         {error && <p role="alert" className="provider-error">{error}</p>}
         {providers.map(({ id, name }) => (
           <ProviderKeyForm key={id} provider={id} name={name} settings={settings} autoFocus={id === initialProvider}
@@ -95,18 +95,17 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
   const [key, setKey] = useState('');
   const [draftEndpoint, setDraftEndpoint] = useState<CustomEndpoint>();
   const [visible, setVisible] = useState(false);
-  const [sessionOnly, setSessionOnly] = useState(false);
   const [pending, setPending] = useState<KeyAction>();
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const source = settings?.sources[provider];
-  const canRemove = source === 'saved' || source === 'session';
+  const canRemove = source === 'saved';
   const local = provider === 'ollama';
   const custom = provider === 'custom' ? draftEndpoint ?? settings?.custom ?? { url: '', model: '' } : undefined;
   const endpointChanged = custom && (custom.url !== (settings?.custom?.url ?? '') ||
     custom.model !== (settings?.custom?.model ?? ''));
   const endpointReady = !custom || Boolean(custom.url.trim() && custom.model.trim());
-  const canSave = endpointReady && Boolean(key.trim() || endpointChanged);
+  const canSave = endpointReady && (key.trim() ? Boolean(settings?.secureStorage) : Boolean(endpointChanged));
 
   async function run(action: KeyAction) {
     if (busy || !settings) return;
@@ -121,7 +120,7 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
         return;
       }
       if (action === 'save') {
-        await window.modelProviders.save(provider, key.trim(), sessionOnly || !settings.secureStorage,
+        await window.modelProviders.save(provider, key.trim(),
           custom && { url: custom.url.trim(), model: custom.model.trim() });
         setNotice(custom ? 'Endpoint saved.' : 'API key saved.');
       } else {
@@ -175,13 +174,6 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
         <button className="secondary" type="button" aria-label={`${visible ? 'Hide' : 'Show'} ${name} API key`}
           onClick={() => setVisible(!visible)} disabled={!key || busy}>{visible ? 'Hide' : 'Show'}</button>
       </div>
-      <label className="provider-session">
-        <input type="checkbox" checked={sessionOnly || settings?.secureStorage === false}
-          disabled={!settings?.secureStorage || busy || !key.trim()} onChange={(event) => setSessionOnly(event.target.checked)} />
-        Use for this session only
-      </label>
-      {key.trim() && sessionOnly && source === 'saved' &&
-        <p className="muted">The saved key will be used again after restarting the app.</p>}
       </>}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert" className="provider-error">{error}</p>}

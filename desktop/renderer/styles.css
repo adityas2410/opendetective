@@ -118,8 +118,6 @@ textarea { display: block; resize: vertical; }
 .provider-key-input { display: flex; gap: 8px; }
 .provider-key-input input { min-width: 0; }
 .provider-endpoint-fields input { margin-bottom: 12px; }
-.provider-session { display: flex; gap: 8px; align-items: center; margin: 14px 0 0; font-weight: 400; }
-.provider-session input { width: auto; }
 .provider-dialog .provider-error { color: #ffbfb3; }
 .provider-actions { flex-wrap: wrap; }
 .chat-provider-connect { margin-top: 8px; }

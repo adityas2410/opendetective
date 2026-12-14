@@ -138,12 +138,11 @@ void app.whenReady().then(() => {
     }
     return { sources, secureStorage, workerAvailable: Boolean(requestPython), custom: providerStore.custom() };
   });
-  ipcMain.handle('providers:save', (_event, provider: unknown, key: unknown, sessionOnly: unknown, endpoint: unknown) => {
+  ipcMain.handle('providers:save', (_event, provider: unknown, key: unknown, endpoint: unknown) => {
     requireProvider(provider);
-    if (typeof sessionOnly !== 'boolean') throw new Error('Choose how to store this key.');
     if (provider === 'ollama') throw new Error('Local Ollama uses no API key.');
     const custom = provider === 'custom' ? readCustomEndpoint(endpoint) : undefined;
-    return providerStore.save(provider, custom && key === '' ? '' : readApiKey(key), sessionOnly, custom);
+    return providerStore.save(provider, custom && key === '' ? '' : readApiKey(key), custom);
   });
   ipcMain.handle('providers:remove', (_event, provider: unknown) => {
     requireProvider(provider);
