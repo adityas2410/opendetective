@@ -5,6 +5,8 @@ import type { EvidenceCitation } from '../evidence';
 import { CaseTabs } from './case-tabs';
 import { ConfirmationDialog } from './confirmation-dialog';
 import { CaseChatSidebar } from './case-chat-sidebar';
+import { ProviderSettingsDialog } from './provider-settings';
+import type { Provider } from '../providers';
 import './styles.css';
 
 declare global {
@@ -71,6 +73,8 @@ function App() {
   const [deleteError, setDeleteError] = useState('');
   const [chatOpen, setChatOpen] = useState(false);
   const [openCitation, setOpenCitation] = useState<EvidenceCitation>();
+  const [settingsProvider, setSettingsProvider] = useState<Provider>();
+  const [providerRevision, setProviderRevision] = useState(0);
   const chatToggle = useRef<HTMLButtonElement>(null);
   const caseActionsButton = useRef<HTMLButtonElement>(null);
   const caseActions = useRef<HTMLDivElement>(null);
@@ -153,7 +157,7 @@ function App() {
     <>
       <header className="topbar">
         <span>OpenDetective</span>
-        {activeCase && (
+        {activeCase ? (
           <button ref={chatToggle} className="secondary chat-toggle" type="button"
             aria-expanded={chatOpen} aria-controls="case-chat"
             onClick={() => chatOpen ? closeChat() : setChatOpen(true)}>
@@ -166,7 +170,7 @@ function App() {
             </svg>
             {chatOpen ? 'Close Chat' : 'Open Chat'}
           </button>
-        )}
+        ) : <button className="secondary" type="button" onClick={() => setSettingsProvider('gemini')}>Settings</button>}
       </header>
       <main className={activeCase ? 'workspace-main' : undefined}>
         {activeCase ? (
@@ -209,7 +213,8 @@ function App() {
                 </div>
               </div>
               <CaseChatSidebar caseId={activeCase.id} open={chatOpen} onClose={closeChat}
-                onOpenCitation={(citation) => setOpenCitation({ ...citation })} />
+                onOpenCitation={(citation) => setOpenCitation({ ...citation })} onOpenProviders={setSettingsProvider}
+                providerRevision={providerRevision} />
             {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
               description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."
               action="Delete Case" onCancel={() => setConfirmingDeletion(false)}
@@ -251,6 +256,8 @@ function App() {
           </section>
         )}
       </main>
+      {settingsProvider && <ProviderSettingsDialog initialProvider={settingsProvider}
+        onClose={() => setSettingsProvider(undefined)} onChange={() => setProviderRevision((revision) => revision + 1)} />}
     </>
   );
 }

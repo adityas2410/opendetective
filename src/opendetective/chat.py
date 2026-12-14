@@ -147,12 +147,49 @@ class ChatInput(TypedDict):
     requests: list[ReadRequest]
 
 
+def environment_key(provider: str, env_file: Path) -> str | None:
+    _, variable = PROVIDERS[provider]
+    return os.environ.get(variable) or dotenv_values(env_file).get(variable)
+
+
 def provider_key(provider: str, env_file: Path) -> str:
     name, variable = PROVIDERS[provider]
-    key = os.environ.get(variable) or dotenv_values(env_file).get(variable)
+    key = environment_key(provider, env_file)
     if not key:
-        raise ChatError(f"Set {variable} in the local .env file to use {name}.")
+        raise ChatError(f"Add a {name} key in Settings → Model providers. For development, you can also set {variable}.")
     return key
+
+
+def chat_model(provider: str, model: str, key: str, media: bool = False, **options):
+    args = {"model": model, "api_key": key, "timeout": 12, "max_retries": 0, **options}
+    if provider == "openai":
+        return ChatOpenAI(**args, store=False, use_responses_api=True if media else None)
+    return ChatGoogleGenerativeAI(**args, vertexai=False)
+
+
+def test_connection(provider: str, env_file: Path, api_key: str | None = None) -> dict:
+    test_models = {"gemini": "gemini-3.1-flash-lite", "openai": "gpt-4.1-mini"}
+    if provider not in test_models:
+        raise ChatError("Choose a supported provider.")
+    model = test_models[provider]
+    name, _ = PROVIDERS[provider]
+    key = api_key or provider_key(provider, env_file)
+    try:
+        client = chat_model(provider, model, key, max_tokens=32)
+        response = client.invoke([HumanMessage(content="Reply with OK.")])
+        if response.text.strip():
+            return {"model": model}
+    except Exception as error:
+        status = (getattr(error, "status_code", None) or getattr(error, "code", None)
+                  or getattr(error.__cause__, "code", None))
+        if status in (400, 401, 403):
+            raise ChatError(f"{name} rejected the test. Check the key and access to {model}.") from error
+        if status == 404:
+            raise ChatError(f"The test model {model} is unavailable to this key on {name}.") from error
+        if status == 429:
+            raise ChatError(f"{name} reported a rate limit or exhausted quota.") from error
+        raise ChatError(f"Could not reach the {name} test model. Try again.") from error
+    raise ChatError(f"The {name} test model returned no text. Try again.")
 
 
 def is_gemini_chat_model(model_id: str) -> bool:
@@ -184,11 +221,11 @@ def is_chat_model(provider: str | None, model_id: str) -> bool:
     return provider == "gemini" and is_gemini_chat_model(model_id)
 
 
-def list_models(provider: str, env_file: Path) -> list[dict[str, str]]:
+def list_models(provider: str, env_file: Path, api_key: str | None = None) -> list[dict[str, str]]:
     if provider not in PROVIDERS:
         raise ChatError("Choose a supported provider.")
-    name, variable = PROVIDERS[provider]
-    key = provider_key(provider, env_file)
+    name, _ = PROVIDERS[provider]
+    key = api_key or provider_key(provider, env_file)
     try:
         if provider == "openai":
             with OpenAI(api_key=key, timeout=10, max_retries=0) as client:
@@ -206,7 +243,7 @@ def list_models(provider: str, env_file: Path) -> list[dict[str, str]]:
     except Exception as error:
         status = getattr(error, "status_code", None) or getattr(error, "code", None)
         if status in (400, 401, 403):
-            raise ChatError(f"{name} denied access to the model list. Check {variable}.") from error
+            raise ChatError(f"{name} denied access to the model list. Check the API key in Settings.") from error
         raise ChatError(f"Could not load {name} models. Try refreshing the list.") from error
     return sorted(models, key=lambda model: (model["name"].casefold(), model["id"]))
 
@@ -418,12 +455,9 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
     def adapter(state: ChatState, media: bool = False):
         provider = state["requested_provider"]
         if media not in adapters:
-            args = {"model": state["requested_model"], "api_key": provider_key(provider, env_file),
-                    "timeout": 12, "max_retries": 0}
-            if provider == "openai":
-                adapters[media] = ChatOpenAI(**args, store=False, use_responses_api=True if media else None)
-            else:
-                adapters[media] = ChatGoogleGenerativeAI(**args, vertexai=False)
+            # Credentials stay in the worker request and never enter the checkpointed graph state.
+            key = request.get("apiKey") or provider_key(provider, env_file)
+            adapters[media] = chat_model(provider, state["requested_model"], key, media)
         return adapters[media]
 
     def catalog_section(search_text: str) -> str:

@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MAX_CHAT_TITLE_LENGTH, type ChatSession } from '../chat';
 import type { EvidenceCitation } from '../evidence';
+import type { Provider } from '../providers';
 import { ConfirmationDialog } from './confirmation-dialog';
 import { chatError, InvestigationChat } from './investigation-chat';
 
-export function CaseChatSidebar({ caseId, open, onClose, onOpenCitation }: {
+export function CaseChatSidebar({ caseId, open, onClose, onOpenCitation, onOpenProviders, providerRevision }: {
   caseId: string;
   open: boolean;
   onClose: () => void;
   onOpenCitation: (citation: EvidenceCitation) => void;
+  onOpenProviders: (provider: Provider) => void;
+  providerRevision: number;
 }) {
   const [sessions, setSessions] = useState<ChatSession[]>();
   const [query, setQuery] = useState('');
@@ -167,7 +170,8 @@ export function CaseChatSidebar({ caseId, open, onClose, onOpenCitation }: {
       {/* Mounted threads keep their own draft and in-flight response while you switch chats. */}
       {sessions?.filter(({ id }) => visited.includes(id)).map(({ id }) => (
         <InvestigationChat key={id} caseId={caseId} chatId={id} active={open && id === activeId}
-          onSendingChange={reportSending} onOpenCitation={onOpenCitation} />
+          onSendingChange={reportSending} onOpenCitation={onOpenCitation} onOpenProviders={onOpenProviders}
+          providerRevision={providerRevision} />
       ))}
       {deleting && <ConfirmationDialog title={`Delete “${deleting.title}”?`}
         description="This permanently deletes this chat and its history. The case evidence and other chats stay available."

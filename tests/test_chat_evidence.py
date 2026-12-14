@@ -42,6 +42,28 @@ class ChatEvidenceTest(unittest.TestCase):
         (self.folder / item["id"]).write_bytes(data)
         return item
 
+    def test_settings_connection_uses_only_the_fixed_prompt_and_supplied_key(self):
+        self.model.invoke.return_value = AIMessage(content="OK")
+        with patch.object(chat, "ChatGoogleGenerativeAI", return_value=self.model) as adapter:
+            with patch.object(worker.sys, "argv", ["worker", str(self.folder), str(self.folder)]):
+                result = worker.dispatch({"method": "providers:test", "provider": "gemini",
+                                          "apiKey": "synthetic-key", "message": "private case notes"})
+        self.assertEqual(result, {"result": {"model": "gemini-3.1-flash-lite"}})
+        self.assertEqual(adapter.call_args.kwargs["api_key"], "synthetic-key")
+        self.assertEqual(self.model.invoke.call_args.args[0], [HumanMessage(content="Reply with OK.")])
+
+    def test_app_key_is_used_for_chat_without_entering_the_checkpoint(self):
+        path = self.folder / "chat.sqlite"
+        self.model.invoke.return_value = AIMessage(content="Hello.")
+        with patch.object(chat, "ChatGoogleGenerativeAI", return_value=self.model) as adapter:
+            result = chat.case_chat(path, self.case_id, {
+                "method": "chat:send", "message": "Hello", "provider": "gemini", "model": "gemini-test",
+                "apiKey": "synthetic-app-key",
+            }, self.folder / ".env")
+        self.assertEqual(adapter.call_args.kwargs["api_key"], "synthetic-app-key")
+        self.assertEqual(result["messages"][-1]["text"], "Hello.")
+        self.assertNotIn(b"synthetic-app-key", path.read_bytes())
+
     def turn(self, method, message="", ids=(), model="gemini-test", turn_id=None):
         return chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
             "method": method, "message": message, "provider": "gemini", "model": model,

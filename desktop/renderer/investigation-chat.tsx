@@ -3,6 +3,7 @@ import Markdown from 'react-markdown';
 import { remarkChatCitations } from './chat-markdown';
 import type { ChatApi, ChatModel, ChatProgress, Conversation } from '../chat';
 import type { EvidenceCitation, EvidenceRecord } from '../evidence';
+import { providers, type Provider } from '../providers';
 
 interface Mention {
   id: string;
@@ -16,10 +17,6 @@ interface SubmittedMessage {
   mentions: Mention[];
 }
 
-const providers = [
-  { id: 'gemini', name: 'Google Gemini' },
-  { id: 'openai', name: 'OpenAI' },
-];
 const modelCatalog = new Map<string, ChatModel[]>();
 
 declare global {
@@ -52,12 +49,15 @@ function CitationButton({ source, onOpen, children }: {
     title={label} onClick={() => onOpen(source)}>{children}</button>;
 }
 
-export function InvestigationChat({ caseId, chatId, active, onSendingChange, onOpenCitation }: {
+export function InvestigationChat({ caseId, chatId, active, onSendingChange, onOpenCitation,
+  onOpenProviders, providerRevision }: {
   caseId: string;
   chatId: string;
   active: boolean;
   onSendingChange: (chatId: string, sending: boolean) => void;
   onOpenCitation: (citation: EvidenceCitation) => void;
+  onOpenProviders: (provider: Provider) => void;
+  providerRevision: number;
 }) {
   const [conversation, setConversation] = useState<Conversation>();
   const [provider, setProvider] = useState('');
@@ -149,7 +149,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
       if (active) setLoadingModels(false);
     });
     return () => { active = false; };
-  }, [provider, refresh]);
+  }, [provider, refresh, providerRevision]);
 
   function updateMentionQuery(text: string, caret: number, selected: Mention[]) {
     const match = /(?:^|\s)@([^@\r\n]*)$/.exec(text.slice(0, caret));
@@ -372,6 +372,8 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
               </button>}
             </div>
             {modelError && <p role="alert">{modelError}</p>}
+            <button className="secondary chat-provider-connect" type="button"
+              onClick={() => onOpenProviders(provider === 'openai' ? 'openai' : 'gemini')}>Connect a model</button>
           </div>
           <label htmlFor={`${fieldId}-message`}>Message</label>
           <textarea id={`${fieldId}-message`} ref={composer} rows={3} value={message} maxLength={12000}

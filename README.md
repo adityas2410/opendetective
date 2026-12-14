@@ -13,7 +13,11 @@ npm start
 
 Choose **New case**, enter a title, and select **Create case**. The case is stored locally. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it.
 
-To try investigation chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies. Set `GOOGLE_API_KEY` for Google Gemini or `OPENAI_API_KEY` for OpenAI in the local `.env` file. Open a case and select **Open Chat**. The sidebar lists the case’s chats and lets you create, rename, or delete them. An existing conversation appears as **Chat 1**. Open a chat, select a provider, and choose a model from its catalog. Each chat saves its own history locally, and its provider stays fixed after the first reply.
+To try investigation chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies. From the case list, open **Settings → Model providers**, choose Gemini or OpenAI, and paste your API key. **Test connection** sends a fixed test message with no case data. Use **Save key** to store it using OS-protected encryption in the app’s local data directory, or select **Use this key for this session only** to keep it in memory until the app quits.
+
+Development also supports `GOOGLE_API_KEY` and `OPENAI_API_KEY` from the process environment or a `.env` file in the repository root. A key entered in Settings takes priority. Settings stores its own keys and leaves the development file as it was.
+
+Open a case and select **Open Chat**. The sidebar lists the case’s chats and lets you create, rename, or delete them. An existing conversation appears as **Chat 1**. Open a chat, select a provider, and choose a model from its catalog. **Connect a model** opens the same provider settings from Case Chat. Each chat saves its own history locally, and its provider stays fixed after the first reply.
 
 The sections below describe the earlier terminal-first design.
 

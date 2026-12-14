@@ -2,6 +2,14 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { CaseRecord, CasesApi } from './cases.js';
 import type { EvidenceApi } from './evidence.js';
 import type { ChatApi, ChatProgressEvent } from './chat.js';
+import type { ProvidersApi } from './providers.js';
+
+contextBridge.exposeInMainWorld('modelProviders', {
+  status: () => ipcRenderer.invoke('providers:status'),
+  save: (provider, key, sessionOnly) => ipcRenderer.invoke('providers:save', provider, key, sessionOnly),
+  remove: (provider) => ipcRenderer.invoke('providers:remove', provider),
+  test: (provider, key) => ipcRenderer.invoke('providers:test', provider, key),
+} satisfies ProvidersApi);
 
 contextBridge.exposeInMainWorld('cases', {
   list: () => ipcRenderer.invoke('cases:list'),

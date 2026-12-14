@@ -40,16 +40,20 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
     method = request.get("method")
     if method == "ping":
         return {"result": "pong"}
-    if method not in ("chat:load", "chat:send", "chat:models"):
+    if method not in ("chat:load", "chat:send", "chat:models", "providers:environment", "providers:test"):
         return {"error": "Unknown method"}
     try:
-        from .chat import ChatError, case_chat, list_models
+        from .chat import PROVIDERS, ChatError, case_chat, environment_key, list_models, test_connection
     except ImportError:
         return {"error": "Install the Python chat dependencies in the project's .venv."}
     env_file = Path(sys.argv[2]) / ".env"
     try:
+        if method == "providers:environment":
+            return {"result": [provider for provider in PROVIDERS if environment_key(provider, env_file)]}
+        if method == "providers:test":
+            return {"result": test_connection(request["provider"], env_file, request.get("apiKey"))}
         if method == "chat:models":
-            return {"result": list_models(request["provider"], env_file)}
+            return {"result": list_models(request["provider"], env_file, request.get("apiKey"))}
         case_id = str(UUID(request["caseId"]))
         chat_id = str(UUID(request.get("chatId", case_id)))
         # The migrated chat keeps its old file and thread ID. New chats get their own

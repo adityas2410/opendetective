@@ -7,7 +7,20 @@ import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRe
 import { registerEvidence } from './evidence-store.cjs';
 import { createChatStore } from './chat-store.cjs';
 import { startPythonWorker } from './python-worker.cjs';
+import { createProviderStore } from './provider-store.cjs';
+import { providers, type Provider, type ProviderSettings } from './providers.js';
 import type { ChatProgress, ChatProgressEvent, Conversation } from './chat.js';
+
+function requireProvider(value: unknown): asserts value is Provider {
+  if (!providers.some(({ id }) => id === value)) throw new Error('Choose a supported provider.');
+}
+
+function readApiKey(value: unknown) {
+  if (typeof value !== 'string' || value.length > 4096 || !/^[!-~]+$/.test(value.trim())) {
+    throw new Error('Paste a valid API key without spaces or line breaks.');
+  }
+  return value.trim();
+}
 
 function openWindow() {
   const window = new BrowserWindow({
@@ -84,6 +97,33 @@ void app.whenReady().then(() => {
     AND id NOT IN (SELECT caseId FROM pending_case_deletions)
   `);
   const requestPython = app.isPackaged ? undefined : startPythonWorker(app.getAppPath(), dataDirectory);
+  const providerStore = createProviderStore(database);
+  ipcMain.handle('providers:status', async (): Promise<ProviderSettings> => {
+    const sources: ProviderSettings['sources'] = { gemini: providerStore.source('gemini'), openai: providerStore.source('openai') };
+    const secureStorage = await providerStore.secureStorage();
+    if (requestPython && Object.values(sources).includes('none')) {
+      const environment = await requestPython('providers:environment').catch(() => undefined) as Provider[] | undefined;
+      for (const provider of environment ?? []) {
+        if (sources[provider] === 'none') sources[provider] = 'environment';
+      }
+    }
+    return { sources, secureStorage, workerAvailable: Boolean(requestPython) };
+  });
+  ipcMain.handle('providers:save', (_event, provider: unknown, key: unknown, sessionOnly: unknown) => {
+    requireProvider(provider);
+    if (typeof sessionOnly !== 'boolean') throw new Error('Choose how to store this key.');
+    return providerStore.save(provider, readApiKey(key), sessionOnly);
+  });
+  ipcMain.handle('providers:remove', (_event, provider: unknown) => {
+    requireProvider(provider);
+    providerStore.remove(provider);
+  });
+  ipcMain.handle('providers:test', async (_event, provider: unknown, candidate: unknown) => {
+    requireProvider(provider);
+    if (!requestPython) throw new Error('Model testing is available in the development build.');
+    const apiKey = candidate === undefined ? await providerStore.key(provider) : readApiKey(candidate);
+    return requestPython('providers:test', { provider, apiKey });
+  });
   const chatEvidence = database.prepare(`
     SELECT id, name, format FROM evidence WHERE caseId = ?
     AND id NOT IN (SELECT id FROM pending_evidence_removals) ORDER BY name, id
@@ -137,14 +177,14 @@ void app.whenReady().then(() => {
     chatStore.delete(caseId, chatId);
   });
   ipcMain.handle('chat:load', (_event, caseId: unknown, chatId: unknown) => chat('chat:load', caseId, chatId));
-  ipcMain.handle('chat:models', (_event, provider: unknown) => {
-    if (provider !== 'gemini' && provider !== 'openai') throw new Error('Choose a supported provider.');
+  ipcMain.handle('chat:models', async (_event, provider: unknown) => {
+    requireProvider(provider);
     if (!requestPython) throw new Error('Chat is available in the development build.');
-    return requestPython('chat:models', { provider });
+    return requestPython('chat:models', { provider, apiKey: await providerStore.key(provider) });
   });
   ipcMain.handle('chat:send', async (event, caseId: unknown, chatId: unknown, provider: unknown, model: unknown,
     message: unknown, mentions: unknown, turnId: unknown) => {
-    if (provider !== 'gemini' && provider !== 'openai') throw new Error('Choose a supported provider.');
+    requireProvider(provider);
     if (typeof model !== 'string' || !/^(?:models\/)?[a-z0-9._-]{1,120}$/i.test(model)) {
       throw new Error('Choose a valid model.');
     }
@@ -159,7 +199,8 @@ void app.whenReady().then(() => {
     if (typeof turnId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(turnId)) {
       throw new Error('Invalid chat message ID.');
     }
-    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId }, (progress) => {
+    const apiKey = await providerStore.key(provider);
+    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId, apiKey }, (progress) => {
       try {
         if (!event.sender.isDestroyed()) {
           event.sender.send('chat:progress', { caseId, chatId, turnId, progress } satisfies ChatProgressEvent);
