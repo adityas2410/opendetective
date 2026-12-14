@@ -117,9 +117,7 @@ textarea { display: block; resize: vertical; }
 .provider-field-heading label { margin: 0; }
 .provider-key-input { display: flex; gap: 8px; }
 .provider-key-input input { min-width: 0; }
-.provider-planned { border-top: 1px solid #39464d; margin-top: 16px; padding-top: 12px; }
-.provider-planned h3 { margin: 0; font-size: .95rem; }
-.provider-planned p { margin: 4px 0 0; }
+.provider-endpoint-fields input { margin-bottom: 12px; }
 .provider-session { display: flex; gap: 8px; align-items: center; margin: 14px 0 0; font-weight: 400; }
 .provider-session input { width: auto; }
 .provider-dialog .provider-error { color: #ffbfb3; }

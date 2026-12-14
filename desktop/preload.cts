@@ -6,9 +6,9 @@ import type { ProvidersApi } from './providers.js';
 
 contextBridge.exposeInMainWorld('modelProviders', {
   status: () => ipcRenderer.invoke('providers:status'),
-  save: (provider, key, sessionOnly) => ipcRenderer.invoke('providers:save', provider, key, sessionOnly),
+  save: (provider, key, sessionOnly, custom) => ipcRenderer.invoke('providers:save', provider, key, sessionOnly, custom),
   remove: (provider) => ipcRenderer.invoke('providers:remove', provider),
-  test: (provider, key) => ipcRenderer.invoke('providers:test', provider, key),
+  test: (provider, key, custom) => ipcRenderer.invoke('providers:test', provider, key, custom),
 } satisfies ProvidersApi);
 
 contextBridge.exposeInMainWorld('cases', {

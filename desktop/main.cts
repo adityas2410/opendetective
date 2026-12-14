@@ -8,7 +8,7 @@ import { registerEvidence } from './evidence-store.cjs';
 import { createChatStore } from './chat-store.cjs';
 import { startPythonWorker } from './python-worker.cjs';
 import { createProviderStore } from './provider-store.cjs';
-import { providers, type Provider, type ProviderSettings } from './providers.js';
+import { providers, type CustomEndpoint, type Provider, type ProviderSettings } from './providers.js';
 import type { ChatProgress, ChatProgressEvent, Conversation } from './chat.js';
 
 function requireProvider(value: unknown): asserts value is Provider {
@@ -20,6 +20,23 @@ function readApiKey(value: unknown) {
     throw new Error('Paste a valid API key without spaces or line breaks.');
   }
   return value.trim();
+}
+
+function validModel(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9._:/@+~-]{0,239}$/i.test(value);
+}
+
+function readCustomEndpoint(value: unknown): CustomEndpoint {
+  const { url, model } = (value ?? {}) as Partial<CustomEndpoint>;
+  if (!validModel(model)) throw new Error('Enter a valid endpoint model ID.');
+  if (typeof url !== 'string' || url.length > 2048 || !URL.canParse(url)) throw new Error('Enter the endpoint base URL.');
+  const endpoint = new URL(url);
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
+  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
+      (endpoint.protocol !== 'https:' && !(loopback && endpoint.protocol === 'http:'))) {
+    throw new Error('Use an HTTPS base URL, or HTTP for a local endpoint. Put credentials in the API key field.');
+  }
+  return { url: endpoint.href.replace(/\/+$/, ''), model };
 }
 
 function openWindow() {
@@ -98,8 +115,20 @@ void app.whenReady().then(() => {
   `);
   const requestPython = app.isPackaged ? undefined : startPythonWorker(app.getAppPath(), dataDirectory);
   const providerStore = createProviderStore(database);
+  async function providerConnection(provider: Provider, candidate?: unknown, endpoint?: unknown) {
+    if (provider !== 'custom') {
+      return { apiKey: candidate === undefined ? await providerStore.key(provider) : readApiKey(candidate) };
+    }
+    const saved = providerStore.custom();
+    const custom = readCustomEndpoint(endpoint ?? saved);
+    if (candidate !== undefined) return { custom, apiKey: readApiKey(candidate) };
+    if (custom.url !== saved?.url) return { custom };
+    const apiKey = await providerStore.key(provider);
+    if (providerStore.custom()?.url !== saved.url) throw new Error('The custom endpoint changed. Try again.');
+    return { custom, apiKey };
+  }
   ipcMain.handle('providers:status', async (): Promise<ProviderSettings> => {
-    const sources: ProviderSettings['sources'] = { gemini: providerStore.source('gemini'), openai: providerStore.source('openai') };
+    const sources = Object.fromEntries(providers.map(({ id }) => [id, providerStore.source(id)])) as ProviderSettings['sources'];
     const secureStorage = await providerStore.secureStorage();
     if (requestPython && Object.values(sources).includes('none')) {
       const environment = await requestPython('providers:environment').catch(() => undefined) as Provider[] | undefined;
@@ -107,22 +136,23 @@ void app.whenReady().then(() => {
         if (sources[provider] === 'none') sources[provider] = 'environment';
       }
     }
-    return { sources, secureStorage, workerAvailable: Boolean(requestPython) };
+    return { sources, secureStorage, workerAvailable: Boolean(requestPython), custom: providerStore.custom() };
   });
-  ipcMain.handle('providers:save', (_event, provider: unknown, key: unknown, sessionOnly: unknown) => {
+  ipcMain.handle('providers:save', (_event, provider: unknown, key: unknown, sessionOnly: unknown, endpoint: unknown) => {
     requireProvider(provider);
     if (typeof sessionOnly !== 'boolean') throw new Error('Choose how to store this key.');
-    return providerStore.save(provider, readApiKey(key), sessionOnly);
+    if (provider === 'ollama') throw new Error('Local Ollama uses no API key.');
+    const custom = provider === 'custom' ? readCustomEndpoint(endpoint) : undefined;
+    return providerStore.save(provider, custom && key === '' ? '' : readApiKey(key), sessionOnly, custom);
   });
   ipcMain.handle('providers:remove', (_event, provider: unknown) => {
     requireProvider(provider);
     providerStore.remove(provider);
   });
-  ipcMain.handle('providers:test', async (_event, provider: unknown, candidate: unknown) => {
+  ipcMain.handle('providers:test', async (_event, provider: unknown, candidate: unknown, endpoint: unknown) => {
     requireProvider(provider);
     if (!requestPython) throw new Error('Model testing is available in the development build.');
-    const apiKey = candidate === undefined ? await providerStore.key(provider) : readApiKey(candidate);
-    return requestPython('providers:test', { provider, apiKey });
+    return requestPython('providers:test', { provider, ...await providerConnection(provider, candidate, endpoint) });
   });
   const chatEvidence = database.prepare(`
     SELECT id, name, format FROM evidence WHERE caseId = ?
@@ -180,12 +210,12 @@ void app.whenReady().then(() => {
   ipcMain.handle('chat:models', async (_event, provider: unknown) => {
     requireProvider(provider);
     if (!requestPython) throw new Error('Chat is available in the development build.');
-    return requestPython('chat:models', { provider, apiKey: await providerStore.key(provider) });
+    return requestPython('chat:models', { provider, ...await providerConnection(provider) });
   });
   ipcMain.handle('chat:send', async (event, caseId: unknown, chatId: unknown, provider: unknown, model: unknown,
     message: unknown, mentions: unknown, turnId: unknown) => {
     requireProvider(provider);
-    if (typeof model !== 'string' || !/^(?:models\/)?[a-z0-9._-]{1,120}$/i.test(model)) {
+    if (!validModel(model)) {
       throw new Error('Choose a valid model.');
     }
     if (typeof message !== 'string' || !message.trim() || message.length > 12000) {
@@ -199,8 +229,8 @@ void app.whenReady().then(() => {
     if (typeof turnId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(turnId)) {
       throw new Error('Invalid chat message ID.');
     }
-    const apiKey = await providerStore.key(provider);
-    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId, apiKey }, (progress) => {
+    const connection = await providerConnection(provider);
+    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId, ...connection }, (progress) => {
       try {
         if (!event.sender.isDestroyed()) {
           event.sender.send('chat:progress', { caseId, chatId, turnId, progress } satisfies ChatProgressEvent);

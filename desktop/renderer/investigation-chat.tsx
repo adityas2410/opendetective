@@ -373,7 +373,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
             </div>
             {modelError && <p role="alert">{modelError}</p>}
             <button className="secondary chat-provider-connect" type="button"
-              onClick={() => onOpenProviders(provider === 'openai' ? 'openai' : 'gemini')}>Connect a model</button>
+              onClick={() => onOpenProviders(providers.find(({ id }) => id === provider)?.id ?? 'gemini')}>Connect a model</button>
           </div>
           <label htmlFor={`${fieldId}-message`}>Message</label>
           <textarea id={`${fieldId}-message`} ref={composer} rows={3} value={message} maxLength={12000}

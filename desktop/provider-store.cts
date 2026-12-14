@@ -1,12 +1,18 @@
 import { safeStorage } from 'electron';
 import type { DatabaseSync } from 'node:sqlite';
-import type { KeySource, Provider } from './providers.js';
+import type { CustomEndpoint, KeySource, Provider } from './providers.js';
 
 export function createProviderStore(database: DatabaseSync) {
   database.exec(`CREATE TABLE IF NOT EXISTS provider_keys (
     provider TEXT PRIMARY KEY NOT NULL,
     encrypted BLOB NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS custom_endpoint (
+    id INTEGER PRIMARY KEY CHECK (id = 1), url TEXT NOT NULL, model TEXT NOT NULL
   ) STRICT`);
+  const readEndpoint = database.prepare('SELECT url, model FROM custom_endpoint WHERE id = 1');
+  const writeEndpoint = database.prepare(`INSERT INTO custom_endpoint VALUES (1, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET url = excluded.url, model = excluded.model`);
   const find = database.prepare('SELECT encrypted FROM provider_keys WHERE provider = ?');
   const save = database.prepare(`INSERT INTO provider_keys (provider, encrypted) VALUES (?, ?)
     ON CONFLICT(provider) DO UPDATE SET encrypted = excluded.encrypted`);
@@ -22,6 +28,7 @@ export function createProviderStore(database: DatabaseSync) {
 
   return {
     secureStorage,
+    custom() { return readEndpoint.get() as CustomEndpoint | undefined; },
     source(provider: Provider): KeySource {
       if (session.has(provider)) return 'session';
       return find.get(provider) ? 'saved' : 'none';
@@ -39,20 +46,32 @@ export function createProviderStore(database: DatabaseSync) {
         throw new Error('Could not unlock the saved key. Replace it in Settings → Model providers.');
       }
     },
-    async save(provider: Provider, key: string, sessionOnly: boolean) {
-      if (sessionOnly) {
-        session.set(provider, key);
-        return;
+    async save(provider: Provider, key: string, sessionOnly: boolean, custom?: CustomEndpoint) {
+      let encrypted: Buffer | undefined;
+      if (key && !sessionOnly) {
+        if (!await secureStorage()) throw new Error('Protected storage is unavailable. Use the key for this session only.');
+        try {
+          encrypted = await safeStorage.encryptStringAsync(key);
+        } catch {
+          throw new Error('Could not protect this key. Try again or use it for this session only.');
+        }
       }
-      if (!await secureStorage()) throw new Error('Protected storage is unavailable. Use the key for this session only.');
-      let encrypted: Buffer;
+      const changedEndpoint = custom && readEndpoint.get()?.url !== custom.url;
+      database.exec('BEGIN IMMEDIATE');
       try {
-        encrypted = await safeStorage.encryptStringAsync(key);
-      } catch {
-        throw new Error('Could not protect this key. Try again or use it for this session only.');
+        if (changedEndpoint) remove.run(provider);
+        if (custom) writeEndpoint.run(custom.url, custom.model);
+        if (encrypted) save.run(provider, encrypted);
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
       }
-      save.run(provider, encrypted);
-      session.delete(provider);
+      // Never carry a key over to a different endpoint URL.
+      if (encrypted || changedEndpoint) session.delete(provider);
+      if (sessionOnly) {
+        if (key) session.set(provider, key);
+      }
     },
     remove(provider: Provider) {
       remove.run(provider);
