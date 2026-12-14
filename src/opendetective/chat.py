@@ -27,8 +27,8 @@ from .chat_sources import MEDIA_TYPES, ChatError, Evidence, Excerpt, ReadRequest
 PROVIDERS = {
     "gemini": ("Gemini", "GOOGLE_API_KEY"),
     "openai": ("OpenAI", "OPENAI_API_KEY"),
-    "anthropic": ("Anthropic", "ANTHROPIC_API_KEY"),
-    "xai": ("xAI", "XAI_API_KEY"),
+    "anthropic": ("Claude", "ANTHROPIC_API_KEY"),
+    "xai": ("Grok", "XAI_API_KEY"),
     "openrouter": ("OpenRouter", "OPENROUTER_API_KEY"),
     "ollama": ("Ollama", None),
     "custom": ("Custom endpoint", None),

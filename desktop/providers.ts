@@ -1,8 +1,8 @@
 export const providers = [
   { id: 'gemini', name: 'Gemini' },
   { id: 'openai', name: 'OpenAI' },
-  { id: 'anthropic', name: 'Anthropic' },
-  { id: 'xai', name: 'xAI (Grok)' },
+  { id: 'anthropic', name: 'Claude' },
+  { id: 'xai', name: 'Grok' },
   { id: 'openrouter', name: 'OpenRouter' },
   { id: 'ollama', name: 'Ollama' },
   { id: 'custom', name: 'Custom endpoint' },
@@ -22,6 +22,6 @@ export interface ProviderSettings {
 export interface ProvidersApi {
   status(): Promise<ProviderSettings>;
   save(provider: Provider, key: string, custom?: CustomEndpoint): Promise<void>;
-  remove(provider: Provider): Promise<void>;
+  remove(provider: Provider, custom?: CustomEndpoint): Promise<void>;
   test(provider: Provider, key?: string, custom?: CustomEndpoint): Promise<{ model: string }>;
 }
