@@ -13,9 +13,11 @@ npm start
 
 Choose **New case**, enter a title, and select **Create case**. The case is stored locally. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it.
 
-To try investigation chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies. From the case list, open **Settings → Model providers**, choose Gemini or OpenAI, and paste your API key. **Test connection** sends a fixed test message with no case data. Use **Save key** to store it using OS-protected encryption in the app’s local data directory, or select **Use this key for this session only** to keep it in memory until the app quits.
+To try investigation chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies. From the case list, open **Settings → Model providers** to enter a Gemini, OpenAI, Anthropic, xAI, or OpenRouter key. **Test connection** sends a fixed test message with no case data. Use **Save key** to store it using OS-protected encryption in the app’s local data directory, or select **Use for this session only** to keep it in memory until the app quits.
 
-Development also supports `GOOGLE_API_KEY` and `OPENAI_API_KEY` from the process environment or a `.env` file in the repository root. A key entered in Settings takes priority. Settings stores its own keys and leaves the development file as it was.
+For **Ollama**, run Ollama locally and install a chat model. OpenDetective uses the local server on port `11434` and loads its installed chat models. For a **Custom endpoint**, enter its OpenAI-compatible base URL (including `/v1` if required), model ID, and an optional key or token. Use HTTPS for hosted URLs or HTTP for a loopback endpoint. Compatible Hugging Face Inference Endpoints can use this connection. A chat started with a custom URL stays tied to that URL.
+
+Development also supports `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, and `OPENROUTER_API_KEY` from the process environment or a `.env` file in the repository root. A key entered in Settings takes priority. Settings stores its own keys and leaves the development file as it was.
 
 Open a case and select **Open Chat**. The sidebar lists the case’s chats and lets you create, rename, or delete them. An existing conversation appears as **Chat 1**. Open a chat, select a provider, and choose a model from its catalog. **Connect a model** opens the same provider settings from Case Chat. Each chat saves its own history locally, and its provider stays fixed after the first reply.
 
@@ -137,7 +139,7 @@ An inference does not silently become a fact. Findings identify their supporting
 
 Case files and chat history are stored locally. When you send a message to a hosted model, the provider can receive the message, recent chat history, case filenames, and the contents of evidence selected for that request. A single reply can involve multiple evidence reads. Review the provider’s data handling terms before using hosted Case Chat with sensitive material.
 
-A locally run model can keep model inputs on your device and is more private for sensitive evidence. The current desktop Case Chat integration supports hosted Gemini and OpenAI.
+A locally run Ollama model can keep model inputs on your device. Image and PDF evidence support varies by selected model and endpoint.
 
 ## Responsible use
 
