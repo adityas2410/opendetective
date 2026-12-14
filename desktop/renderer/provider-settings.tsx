@@ -6,8 +6,10 @@ declare global {
 }
 
 const sourceLabels: Record<KeySource, string> = {
-  saved: 'Key saved', session: 'Key for this session', environment: 'Key from development environment', none: 'No key configured',
+  saved: 'Key configured', session: 'Key for this session', environment: 'Key configured', none: 'No key configured',
 };
+
+type KeyAction = 'test' | 'save' | 'remove';
 
 export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
   initialProvider: Provider;
@@ -16,14 +18,8 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [settings, setSettings] = useState<ProviderSettings>();
-  const [provider, setProvider] = useState(initialProvider);
-  const [key, setKey] = useState('');
-  const [sessionOnly, setSessionOnly] = useState(false);
-  const [pending, setPending] = useState<'test' | 'save' | 'remove'>();
-  const [notice, setNotice] = useState('');
+  const [pending, setPending] = useState<KeyAction>();
   const [error, setError] = useState('');
-  const source = settings?.sources[provider];
-  const canRemove = source === 'saved' || source === 'session';
   const modifyingKey = pending === 'save' || pending === 'remove';
 
   useLayoutEffect(() => {
@@ -42,11 +38,53 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
     return () => { current = false; };
   }, []);
 
-  async function run(action: 'test' | 'save' | 'remove') {
-    if (pending || !settings) return;
+  async function refresh() {
+    onChange();
+    setSettings(await window.modelProviders.status());
+  }
+
+  return (
+    <dialog ref={dialog} className="remove-dialog provider-dialog" aria-labelledby="provider-title"
+      onCancel={(event) => { event.preventDefault(); if (!modifyingKey) onClose(); }}>
+      <div className="heading">
+        <h2 id="provider-title">Model providers</h2>
+        <button className="secondary" type="button" onClick={onClose} disabled={modifyingKey}>Done</button>
+      </div>
+      {settings?.workerAvailable && <p className="muted">Connection tests use a short message without case data.</p>}
+      {settings?.workerAvailable === false && <p className="muted">Connection testing is available in the development build.</p>}
+      {settings?.secureStorage === false && <p className="muted">Protected storage is unavailable. Keys are kept for this session only.</p>}
+      {error && <p role="alert" className="provider-error">{error}</p>}
+      {providers.map(({ id, name }) => (
+        <ProviderKeyForm key={id} provider={id} name={name} settings={settings} autoFocus={id === initialProvider}
+          busy={Boolean(pending)} onPending={setPending} onChange={refresh} />
+      ))}
+    </dialog>
+  );
+}
+
+function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending, onChange }: {
+  provider: Provider;
+  name: string;
+  settings?: ProviderSettings;
+  autoFocus: boolean;
+  busy: boolean;
+  onPending: (action?: KeyAction) => void;
+  onChange: () => Promise<void>;
+}) {
+  const [key, setKey] = useState('');
+  const [sessionOnly, setSessionOnly] = useState(false);
+  const [pending, setPending] = useState<KeyAction>();
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const source = settings?.sources[provider];
+  const canRemove = source === 'saved' || source === 'session';
+
+  async function run(action: KeyAction) {
+    if (busy || !settings) return;
     setError('');
     setNotice('');
     setPending(action);
+    onPending(action);
     try {
       if (action === 'test') {
         const result = await window.modelProviders.test(provider, key.trim() || undefined);
@@ -58,16 +96,16 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
         setNotice('API key saved.');
       } else {
         await window.modelProviders.remove(provider);
-        setNotice('App-managed key removed.');
+        setNotice('Key removed.');
       }
       setKey('');
-      onChange();
-      setSettings(await window.modelProviders.status());
+      await onChange();
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : 'The operation failed. Try again.';
       setError(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
     } finally {
       setPending(undefined);
+      onPending(undefined);
     }
   }
 
@@ -77,50 +115,34 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
   }
 
   return (
-    <dialog ref={dialog} className="remove-dialog provider-dialog" aria-labelledby="provider-title"
-      onCancel={(event) => { event.preventDefault(); if (!modifyingKey) onClose(); }}>
-      <div className="heading">
-        <h2 id="provider-title">Model providers</h2>
-        <button className="secondary" type="button" onClick={onClose} disabled={modifyingKey} autoFocus>Done</button>
+    <form className="provider-key-form" onSubmit={save}>
+      <div className="heading provider-field-heading">
+        <label htmlFor={`provider-key-${provider}`}>{name} API key</label>
+        <small className="muted">{source ? sourceLabels[source] : 'Checking key…'}</small>
       </div>
-      <div className="provider-options" role="group" aria-label="Choose a provider">
-        {providers.map(({ id, name }) => (
-          <button key={id} type="button" className="secondary" aria-pressed={id === provider} disabled={!!pending}
-            onClick={() => { setProvider(id); setKey(''); setError(''); setNotice(''); }}>
-            <strong>{name}</strong>
-            <small>{settings ? sourceLabels[settings.sources[id]] : 'Checking key…'}</small>
-          </button>
-        ))}
+      <input id={`provider-key-${provider}`} type="password" value={key} autoComplete="new-password" spellCheck={false}
+        maxLength={4096} placeholder={source && source !== 'none' ? 'Paste a replacement key' : 'Paste API key'}
+        disabled={busy} readOnly={!settings} autoFocus={autoFocus}
+        onChange={(event) => { setKey(event.target.value); setNotice(''); setError(''); }} />
+      <label className="provider-session">
+        <input type="checkbox" checked={sessionOnly || settings?.secureStorage === false}
+          disabled={!settings?.secureStorage || busy || !key.trim()} onChange={(event) => setSessionOnly(event.target.checked)} />
+        Use for this session only
+      </label>
+      {key.trim() && sessionOnly && source === 'saved' &&
+        <p className="muted">The saved key will be used again after restarting the app.</p>}
+      {notice && <p role="status">{notice}</p>}
+      {error && <p role="alert" className="provider-error">{error}</p>}
+      <div className="actions provider-actions">
+        {canRemove && <button className="secondary" type="button" disabled={busy}
+          onClick={() => void run('remove')}>{pending === 'remove' ? 'Removing…' : 'Remove key'}</button>}
+        <button className="secondary" type="button"
+          disabled={!settings?.workerAvailable || busy || (!key.trim() && (!source || source === 'none'))}
+          onClick={() => void run('test')}>{pending === 'test' ? 'Testing…' : 'Test connection'}</button>
+        <button className="primary" disabled={!settings || busy || !key.trim()}>
+          {pending === 'save' ? 'Saving…' : 'Save key'}
+        </button>
       </div>
-      <form onSubmit={save}>
-        <label htmlFor="provider-key">{canRemove ? 'New API key' : 'API key'}</label>
-        <input id="provider-key" type="password" value={key} autoComplete="new-password" spellCheck={false}
-          maxLength={4096} placeholder="Paste API key" disabled={!settings || !!pending}
-          onChange={(event) => { setKey(event.target.value); setNotice(''); setError(''); }} />
-        <label className="provider-session">
-          <input type="checkbox" checked={sessionOnly || settings?.secureStorage === false}
-            disabled={!settings?.secureStorage || !!pending || !key.trim()} onChange={(event) => setSessionOnly(event.target.checked)} />
-          Use this key for this session only
-        </label>
-        {key.trim() && sessionOnly && source === 'saved' &&
-          <p className="muted">The saved key will be used again after restarting the app.</p>}
-        {settings?.secureStorage === false && <p className="muted">Protected storage is unavailable on this device.</p>}
-        {source === 'environment' && <p className="muted">This key is managed outside the app. Pasting a key here takes priority.</p>}
-        {settings?.workerAvailable && <p className="muted">The connection test sends a short message without case data.</p>}
-        {settings?.workerAvailable === false && <p className="muted">Connection testing is available in the development build.</p>}
-        {notice && <p role="status">{notice}</p>}
-        {error && <p role="alert" className="provider-error">{error}</p>}
-        <div className="actions provider-actions">
-          {canRemove && <button className="secondary" type="button" disabled={!!pending}
-            onClick={() => void run('remove')}>{pending === 'remove' ? 'Removing…' : 'Remove key'}</button>}
-          <button className="secondary" type="button"
-            disabled={!settings?.workerAvailable || !!pending || (!key.trim() && (!source || source === 'none'))}
-            onClick={() => void run('test')}>{pending === 'test' ? 'Testing…' : 'Test connection'}</button>
-          <button className="primary" disabled={!settings || !!pending || !key.trim()}>
-            {pending === 'save' ? 'Saving…' : 'Save key'}
-          </button>
-        </div>
-      </form>
-    </dialog>
+    </form>
   );
 }
