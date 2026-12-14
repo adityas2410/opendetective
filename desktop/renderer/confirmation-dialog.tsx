@@ -1,9 +1,10 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 
-export function ConfirmationDialog({ title, description, action, actionClass = 'danger', onCancel, onConfirm }: {
+export function ConfirmationDialog({ title, description, action, cancelLabel = 'Cancel', actionClass = 'danger', onCancel, onConfirm }: {
   title: ReactNode;
   description: string;
   action: string;
+  cancelLabel?: string;
   actionClass?: 'danger' | 'primary';
   onCancel: () => void;
   onConfirm: () => void;
@@ -30,7 +31,7 @@ export function ConfirmationDialog({ title, description, action, actionClass = '
       <h2 id={titleId}>{title}</h2>
       <p id={descriptionId}>{description}</p>
       <div className="actions">
-        <button ref={cancelButton} className="secondary" onClick={onCancel}>Cancel</button>
+        <button ref={cancelButton} className="secondary" onClick={onCancel}>{cancelLabel}</button>
         <button className={actionClass} onClick={onConfirm}>{action}</button>
       </div>
     </dialog>

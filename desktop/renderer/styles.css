@@ -115,8 +115,12 @@ textarea { display: block; resize: vertical; }
 .provider-dialog .provider-key-form { margin: 16px 0 0; padding: 16px 0 0; border: 0; border-top: 1px solid #39464d; border-radius: 0; }
 .provider-field-heading { margin-bottom: 8px; }
 .provider-field-heading label { margin: 0; }
-.provider-key-input { display: flex; gap: 8px; }
-.provider-key-input input { min-width: 0; }
+.provider-key-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; }
+.provider-key-input input { min-width: 0; grid-area: 1 / 1; padding-right: 42px; }
+.provider-eye { grid-area: 1 / 1; justify-self: end; align-self: center; display: grid; place-items: center;
+  width: 34px; height: 34px; margin-right: 4px; border: 0; border-radius: 5px; color: inherit; background: transparent; }
+.provider-eye:hover:enabled { background: #2d373d; }
+.provider-key-input > .secondary { grid-area: 1 / 2; }
 .provider-endpoint-fields input { margin-bottom: 12px; }
 .provider-dialog .provider-error { color: #ffbfb3; }
 .provider-actions { flex-wrap: wrap; }

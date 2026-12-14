@@ -73,22 +73,23 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
         {error && <p role="alert" className="provider-error">{error}</p>}
         {providers.map(({ id, name }) => (
           <ProviderKeyForm key={id} provider={id} name={name} settings={settings} autoFocus={id === initialProvider}
-            busy={Boolean(pending)} onPending={setPending} onChange={refresh} />
+            busy={Boolean(pending)} maskKey={confirmingDiscard} onPending={setPending} onChange={refresh} />
         ))}
       </dialog>
-      {confirmingDiscard && <ConfirmationDialog title="Discard unsaved changes?"
-        description="Closing Settings will discard keys and endpoint changes you entered without saving."
-        action="Discard and close" onCancel={() => setConfirmingDiscard(false)} onConfirm={onClose} />}
+      {confirmingDiscard && <ConfirmationDialog title="You have unsaved changes"
+        description="Keep editing to save your changes, or close Settings without saving them."
+        cancelLabel="Keep editing" action="Close without saving" onCancel={() => setConfirmingDiscard(false)} onConfirm={onClose} />}
     </>
   );
 }
 
-function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending, onChange }: {
+function ProviderKeyForm({ provider, name, settings, autoFocus, busy, maskKey, onPending, onChange }: {
   provider: Provider;
   name: string;
   settings?: ProviderSettings;
   autoFocus: boolean;
   busy: boolean;
+  maskKey: boolean;
   onPending: (action?: KeyAction) => void;
   onChange: () => Promise<void>;
 }) {
@@ -96,6 +97,8 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
   const [cleared, setCleared] = useState(false);
   const [draftEndpoint, setDraftEndpoint] = useState<CustomEndpoint>();
   const [visible, setVisible] = useState(false);
+  const [revealedKey, setRevealedKey] = useState('');
+  const [revealing, setRevealing] = useState(false);
   const [pending, setPending] = useState<KeyAction>();
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -109,8 +112,15 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
   const canSave = endpointReady && (cleared ||
     (key.trim() ? Boolean(settings?.secureStorage) : Boolean(endpointChanged)));
 
+  useEffect(() => {
+    if (maskKey) {
+      setVisible(false);
+      setRevealedKey('');
+    }
+  }, [maskKey]);
+
   async function run(action: KeyAction) {
-    if (busy || !settings) return;
+    if (busy || revealing || !settings) return;
     setError('');
     setNotice('');
     setPending(action);
@@ -132,6 +142,7 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
       setKey('');
       setCleared(false);
       setVisible(false);
+      setRevealedKey('');
       await onChange();
       setDraftEndpoint(undefined);
     } catch (failure) {
@@ -151,9 +162,32 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
   function clearKey() {
     setKey('');
     setVisible(false);
+    setRevealedKey('');
     setCleared(true);
     setNotice('');
     setError('');
+  }
+
+  async function toggleVisibility() {
+    if (visible) {
+      setVisible(false);
+      setRevealedKey('');
+      return;
+    }
+    if (key) {
+      setVisible(true);
+      return;
+    }
+    setRevealing(true);
+    setError('');
+    try {
+      setRevealedKey(await window.modelProviders.reveal(provider));
+      setVisible(true);
+    } catch {
+      setError('Could not reveal the configured key.');
+    } finally {
+      setRevealing(false);
+    }
   }
 
   return (
@@ -178,28 +212,37 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, onPending,
       </div>}
       {!local && <>
       <div className="provider-key-input">
-        <input id={`provider-key-${provider}`} name="apiKey" type={visible ? 'text' : 'password'} value={key}
+        <input id={`provider-key-${provider}`} name="apiKey" type={visible && !maskKey ? 'text' : 'password'}
+          value={(visible && !maskKey ? revealedKey : '') || key}
           autoComplete="new-password" autoCapitalize="off" spellCheck={false}
           maxLength={4096} placeholder={canRemove && !cleared ? '••••••••' : 'Paste API key'}
-          disabled={busy} readOnly={!settings} autoFocus={autoFocus}
+          disabled={busy || revealing} readOnly={!settings || Boolean(revealedKey)} autoFocus={autoFocus}
           onKeyDown={(event) => {
             if (canRemove && !key && (event.key === 'Backspace' || event.key === 'Delete')) clearKey();
           }}
           onChange={(event) => { setKey(event.target.value); setCleared(false); setNotice(''); setError(''); }} />
-        <button className="secondary" type="button" aria-label={`${visible ? 'Hide' : 'Show'} ${name} API key`}
-          onClick={() => setVisible(!visible)} disabled={!key || busy}>{visible ? 'Hide' : 'Show'}</button>
-        {canRemove && <button className="secondary" type="button" disabled={busy}
-          onClick={cleared ? () => setCleared(false) : clearKey}>{cleared ? 'Undo clear' : 'Clear'}</button>}
+        <button className="provider-eye" type="button" aria-label={`${visible ? 'Hide' : 'Show'} ${name} API key`}
+          title={visible ? 'Hide key' : 'Show key'} onClick={() => void toggleVisibility()}
+          disabled={(!key && (!canRemove || cleared)) || busy || revealing}>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none"
+            stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" />
+            <circle cx="12" cy="12" r="2.5" />
+            {visible && <path d="m3 3 18 18" />}
+          </svg>
+        </button>
+        {canRemove && <button className="secondary" type="button" disabled={busy || revealing}
+          onClick={cleared ? () => setCleared(false) : clearKey}>{cleared ? 'Undo removal' : 'Remove key'}</button>}
       </div>
       </>}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert" className="provider-error">{error}</p>}
       <div className="actions provider-actions">
         <button className="secondary" type="button"
-          disabled={!settings?.workerAvailable || busy || cleared || !endpointReady ||
+          disabled={!settings?.workerAvailable || busy || revealing || cleared || !endpointReady ||
             (!local && !custom && !key.trim() && (!source || source === 'none'))}
           onClick={() => void run('test')}>{pending === 'test' ? 'Testing…' : 'Test connection'}</button>
-        {!local && <button className="primary" disabled={!settings || busy || !canSave}>
+        {!local && <button className="primary" disabled={!settings || busy || revealing || !canSave}>
           {pending === 'save' || pending === 'remove' ? 'Saving…' : custom && !cleared ? 'Save endpoint' : 'Save key'}
         </button>}
       </div>
