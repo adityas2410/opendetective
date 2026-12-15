@@ -17,7 +17,7 @@ Choose **New case**, enter a title, and select **Create case**. The case is stor
 
 To try Case Chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies.
 
-**Gemini, OpenAI, Claude, Grok, or OpenRouter.** From the case list, open **Settings → Model providers**, enter your provider’s API key, and select **Save key**. The app stores the key using OS-protected encryption in its local data directory. Use the eye icon to show or hide the key. To remove it, select **Remove key**, then **Save key**.
+**Gemini, OpenAI, Claude, Grok, or OpenRouter.** From the case list, open **Settings → Model providers** and enter or edit any keys you want to use. To remove a configured key, clear its field. Select **Save changes** once to apply your edits together. The app stores saved keys using OS-protected encryption in its local data directory. Use the eye icon to show or hide a key.
 
 Development also supports `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, and `OPENROUTER_API_KEY` from the process environment or a `.env` file in the repository root. A key entered in Settings takes priority. Clearing and saving a key turns off that provider’s environment fallback in the current app profile until a new key is saved. Settings leaves the development file as it was.
 
@@ -37,7 +37,7 @@ Start a new Case Chat, choose **Ollama**, and select **qwen3:4b**. OpenDetective
 | Model ID | `qwen3:4b` |
 | API key or token | Leave blank |
 
-Select **Save endpoint**, then choose **Custom endpoint** in a new Case Chat. OpenDetective appends `/chat/completions` to the base URL. For a hosted Hugging Face Inference Endpoint that supports Chat Completions, use the HTTPS base URL and model ID from the deployment’s usage example, plus its access token if required. OpenDetective accepts HTTP for loopback URLs and requires HTTPS for hosted URLs. A custom chat stays tied to its original endpoint URL. Image and PDF support depends on the model and endpoint. [Hugging Face endpoint walkthrough](https://huggingface.co/docs/inference-endpoints/tutorials/chat_bot)
+Select **Save changes**, then choose **Custom endpoint** in a new Case Chat. OpenDetective appends `/chat/completions` to the base URL. For a hosted Hugging Face Inference Endpoint that supports Chat Completions, use the HTTPS base URL and model ID from the deployment’s usage example, plus its access token if required. OpenDetective accepts HTTP for loopback URLs and requires HTTPS for hosted URLs. A custom chat stays tied to its original endpoint URL. Image and PDF support depends on the model and endpoint. [Hugging Face endpoint walkthrough](https://huggingface.co/docs/inference-endpoints/tutorials/chat_bot)
 
 ### Open a case chat
 
