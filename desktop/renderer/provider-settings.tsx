@@ -10,7 +10,7 @@ const sourceLabels: Record<KeySource, string> = {
   saved: 'Key configured', environment: 'Key configured', none: 'No key configured',
 };
 
-type KeyAction = 'test' | 'save' | 'remove';
+type KeyAction = 'save' | 'remove';
 
 export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
   initialProvider: Provider;
@@ -22,7 +22,7 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
   const [pending, setPending] = useState<KeyAction>();
   const [error, setError] = useState('');
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const modifyingKey = pending === 'save' || pending === 'remove';
+  const modifyingKey = Boolean(pending);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -67,8 +67,6 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
           <button className="secondary provider-close" type="button" aria-label="Close settings" title="Close settings"
             onClick={requestClose} disabled={modifyingKey}>×</button>
         </div>
-        {settings?.workerAvailable && <p className="muted">Connection tests use a short message without case data.</p>}
-        {settings?.workerAvailable === false && <p className="muted">Connection testing is available in the development build.</p>}
         {settings?.secureStorage === false && <p className="muted">Saving keys requires protected storage, which is unavailable on this device.</p>}
         {error && <p role="alert" className="provider-error">{error}</p>}
         {providers.map(({ id, name }) => (
@@ -126,11 +124,6 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, maskKey, o
     setPending(action);
     onPending(action);
     try {
-      if (action === 'test') {
-        const result = await window.modelProviders.test(provider, key.trim() || undefined, custom);
-        setNotice(`Connection verified with ${result.model}.`);
-        return;
-      }
       if (action === 'save') {
         await window.modelProviders.save(provider, key.trim(),
           custom && { url: custom.url.trim(), model: custom.model.trim() });
@@ -237,15 +230,11 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, maskKey, o
       </>}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert" className="provider-error">{error}</p>}
-      <div className="actions provider-actions">
-        <button className="secondary" type="button"
-          disabled={!settings?.workerAvailable || busy || revealing || cleared || !endpointReady ||
-            (!local && !custom && !key.trim() && (!source || source === 'none'))}
-          onClick={() => void run('test')}>{pending === 'test' ? 'Testing…' : 'Test connection'}</button>
-        {!local && <button className="primary" disabled={!settings || busy || revealing || !canSave}>
+      {!local && <div className="actions provider-actions">
+        <button className="primary" disabled={!settings || busy || revealing || !canSave}>
           {pending === 'save' || pending === 'remove' ? 'Saving…' : custom && !cleared ? 'Save endpoint' : 'Save key'}
-        </button>}
-      </div>
+        </button>
+      </div>}
     </form>
   );
 }

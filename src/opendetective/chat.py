@@ -193,8 +193,8 @@ def endpoint_client(key: str):
     return DefaultHttpxClient(trust_env=False, follow_redirects=False, event_hooks={"request": [remove_placeholder]})
 
 
-def chat_model(provider: str, model: str, key: str, media: bool = False, custom: dict | None = None, **options):
-    args = {"model": model, "api_key": key, "timeout": 12, "max_retries": 0, **options}
+def chat_model(provider: str, model: str, key: str, media: bool = False, custom: dict | None = None):
+    args = {"model": model, "api_key": key, "timeout": 12, "max_retries": 0}
     if provider == "openai":
         return ChatOpenAI(**args, store=False, use_responses_api=True if media else None)
     if provider == "gemini":
@@ -204,37 +204,6 @@ def chat_model(provider: str, model: str, key: str, media: bool = False, custom:
     base_url = endpoint_url(custom) if provider == "custom" else COMPATIBLE_URLS[provider]
     transport = {"http_client": endpoint_client(key)} if provider in ("custom", "ollama") else {}
     return ChatOpenAI(**args, **transport, base_url=base_url, use_responses_api=False)
-
-
-def test_connection(provider: str, env_file: Path, api_key: str | None = None, custom: dict | None = None) -> dict:
-    test_models = {"gemini": "gemini-3.1-flash-lite", "openai": "gpt-4.1-mini"}
-    if provider not in PROVIDERS:
-        raise ChatError("Choose a supported provider.")
-    name, _ = PROVIDERS[provider]
-    key = api_key or provider_key(provider, env_file)
-    model = test_models.get(provider)
-    if model is None:
-        models = list_models(provider, env_file, key, custom)
-        if not models:
-            hint = " Install a local chat model first." if provider == "ollama" else ""
-            raise ChatError(f"{name} has no available chat models.{hint}")
-        model = models[0]["id"]
-    try:
-        client = chat_model(provider, model, key, custom=custom, max_tokens=32)
-        response = client.invoke([HumanMessage(content="Reply with OK.")])
-        if response.text.strip():
-            return {"model": model}
-    except Exception as error:
-        status = (getattr(error, "status_code", None) or getattr(error, "code", None)
-                  or getattr(error.__cause__, "code", None))
-        if status in (400, 401, 403):
-            raise ChatError(f"{name} rejected the test. Check the key and access to {model}.") from error
-        if status == 404:
-            raise ChatError(f"The test model {model} is unavailable to this key on {name}.") from error
-        if status == 429:
-            raise ChatError(f"{name} reported a rate limit or exhausted quota.") from error
-        raise ChatError(f"Could not reach the {name} test model. Try again.") from error
-    raise ChatError(f"The {name} test model returned no text. Try again.")
 
 
 def is_gemini_chat_model(model_id: str) -> bool:

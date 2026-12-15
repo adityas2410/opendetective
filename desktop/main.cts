@@ -115,19 +115,16 @@ void app.whenReady().then(() => {
   `);
   const requestPython = app.isPackaged ? undefined : startPythonWorker(app.getAppPath(), dataDirectory);
   const providerStore = createProviderStore(database);
-  async function providerConnection(provider: Provider, candidate?: unknown, endpoint?: unknown) {
+  async function providerConnection(provider: Provider) {
     if (provider !== 'custom') {
-      if (candidate === undefined && providerStore.disabled(provider)) {
+      if (providerStore.disabled(provider)) {
         throw new Error('Add an API key in Settings → Model providers.');
       }
-      return { apiKey: candidate === undefined ? await providerStore.key(provider) : readApiKey(candidate) };
+      return { apiKey: await providerStore.key(provider) };
     }
-    const saved = providerStore.custom();
-    const custom = readCustomEndpoint(endpoint ?? saved);
-    if (candidate !== undefined) return { custom, apiKey: readApiKey(candidate) };
-    if (custom.url !== saved?.url) return { custom };
+    const custom = readCustomEndpoint(providerStore.custom());
     const apiKey = await providerStore.key(provider);
-    if (providerStore.custom()?.url !== saved.url) throw new Error('The custom endpoint changed. Try again.');
+    if (providerStore.custom()?.url !== custom.url) throw new Error('The custom endpoint changed. Try again.');
     return { custom, apiKey };
   }
   ipcMain.handle('providers:status', async (): Promise<ProviderSettings> => {
@@ -139,7 +136,7 @@ void app.whenReady().then(() => {
         if (sources[provider] === 'none' && !providerStore.disabled(provider)) sources[provider] = 'environment';
       }
     }
-    return { sources, secureStorage, workerAvailable: Boolean(requestPython), custom: providerStore.custom() };
+    return { sources, secureStorage, custom: providerStore.custom() };
   });
   ipcMain.handle('providers:save', (_event, provider: unknown, key: unknown, endpoint: unknown) => {
     requireProvider(provider);
@@ -160,11 +157,6 @@ void app.whenReady().then(() => {
   ipcMain.handle('providers:remove', (_event, provider: unknown, endpoint: unknown) => {
     requireProvider(provider);
     providerStore.remove(provider, provider === 'custom' && endpoint ? readCustomEndpoint(endpoint) : undefined);
-  });
-  ipcMain.handle('providers:test', async (_event, provider: unknown, candidate: unknown, endpoint: unknown) => {
-    requireProvider(provider);
-    if (!requestPython) throw new Error('Model testing is available in the development build.');
-    return requestPython('providers:test', { provider, ...await providerConnection(provider, candidate, endpoint) });
   });
   const chatEvidence = database.prepare(`
     SELECT id, name, format FROM evidence WHERE caseId = ?

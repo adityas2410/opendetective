@@ -43,16 +43,6 @@ class ChatEvidenceTest(unittest.TestCase):
         (self.folder / item["id"]).write_bytes(data)
         return item
 
-    def test_settings_connection_uses_only_the_fixed_prompt_and_supplied_key(self):
-        self.model.invoke.return_value = AIMessage(content="OK")
-        with patch.object(chat, "ChatGoogleGenerativeAI", return_value=self.model) as adapter:
-            with patch.object(worker.sys, "argv", ["worker", str(self.folder), str(self.folder)]):
-                result = worker.dispatch({"method": "providers:test", "provider": "gemini",
-                                          "apiKey": "synthetic-key", "message": "private case notes"})
-        self.assertEqual(result, {"result": {"model": "gemini-3.1-flash-lite"}})
-        self.assertEqual(adapter.call_args.kwargs["api_key"], "synthetic-key")
-        self.assertEqual(self.model.invoke.call_args.args[0], [HumanMessage(content="Reply with OK.")])
-
     def test_app_key_is_used_for_chat_without_entering_the_checkpoint(self):
         path = self.folder / "chat.sqlite"
         self.model.invoke.return_value = AIMessage(content="Hello.")
@@ -86,8 +76,6 @@ class ChatEvidenceTest(unittest.TestCase):
                     self.assertEqual(chat.list_models(provider, env_file, "synthetic-key", custom)[0]["id"], model)
                     if provider in chat.COMPATIBLE_URLS:
                         self.assertEqual(catalog.call_args.kwargs["base_url"], base)
-                    self.assertEqual(chat.test_connection(provider, env_file, "synthetic-key", custom)["model"], model)
-                    self.assertEqual(adapter.return_value.invoke.call_args.args[0], [HumanMessage(content="Reply with OK.")])
                     result = chat.case_chat(self.folder / f"{provider}.sqlite", self.case_id, {
                         "method": "chat:send", "message": "Hello", "provider": provider, "model": model,
                         "apiKey": "synthetic-key", "custom": custom,
@@ -104,7 +92,7 @@ class ChatEvidenceTest(unittest.TestCase):
                                 "method": "chat:send", "message": "Private follow-up", "provider": provider, "model": model,
                                 "custom": {**custom, "url": "https://another.example/v1"},
                             }, env_file)
-                        self.assertEqual(adapter.return_value.invoke.call_count, 2)
+                        self.assertEqual(adapter.return_value.invoke.call_count, 1)
 
     def test_custom_endpoint_without_a_token_uses_chat_completions(self):
         def send(request):
@@ -119,9 +107,11 @@ class ChatEvidenceTest(unittest.TestCase):
         make_client = chat.DefaultHttpxClient
         with (patch.object(chat, "provider_key", return_value=chat.NO_API_KEY),
               patch.object(chat, "DefaultHttpxClient", side_effect=lambda **kwargs: make_client(transport=transport, **kwargs))):
-            result = chat.test_connection("custom", self.folder / ".env",
-                                          custom={"url": "https://example.test/v1", "model": "my-model"})
-        self.assertEqual(result, {"model": "my-model"})
+            result = chat.case_chat(self.folder / "custom.sqlite", self.case_id, {
+                "method": "chat:send", "message": "Hello", "provider": "custom", "model": "my-model",
+                "custom": {"url": "https://example.test/v1", "model": "my-model"},
+            }, self.folder / ".env")
+        self.assertEqual(result["messages"][-1]["text"], "OK")
 
     def turn(self, method, message="", ids=(), model="gemini-test", turn_id=None):
         return chat.case_chat(self.folder / "chat.sqlite", self.case_id, {

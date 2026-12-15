@@ -40,10 +40,10 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
     method = request.get("method")
     if method == "ping":
         return {"result": "pong"}
-    if method not in ("chat:load", "chat:send", "chat:models", "providers:environment", "providers:environment-key", "providers:test"):
+    if method not in ("chat:load", "chat:send", "chat:models", "providers:environment", "providers:environment-key"):
         return {"error": "Unknown method"}
     try:
-        from .chat import PROVIDERS, ChatError, case_chat, environment_key, list_models, test_connection
+        from .chat import PROVIDERS, ChatError, case_chat, environment_key, list_models
     except ImportError:
         return {"error": "Install the Python chat dependencies in the project's .venv."}
     env_file = Path(sys.argv[2]) / ".env"
@@ -52,8 +52,6 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
             return {"result": [provider for provider in PROVIDERS if environment_key(provider, env_file)]}
         if method == "providers:environment-key":
             return {"result": environment_key(request["provider"], env_file)}
-        if method == "providers:test":
-            return {"result": test_connection(request["provider"], env_file, request.get("apiKey"), request.get("custom"))}
         if method == "chat:models":
             return {"result": list_models(request["provider"], env_file, request.get("apiKey"), request.get("custom"))}
         case_id = str(UUID(request["caseId"]))

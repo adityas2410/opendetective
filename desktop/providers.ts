@@ -15,7 +15,6 @@ export interface CustomEndpoint { url: string; model: string }
 export interface ProviderSettings {
   sources: Record<Provider, KeySource>;
   secureStorage: boolean;
-  workerAvailable: boolean;
   custom?: CustomEndpoint;
 }
 
@@ -24,5 +23,4 @@ export interface ProvidersApi {
   reveal(provider: Provider): Promise<string>;
   save(provider: Provider, key: string, custom?: CustomEndpoint): Promise<void>;
   remove(provider: Provider, custom?: CustomEndpoint): Promise<void>;
-  test(provider: Provider, key?: string, custom?: CustomEndpoint): Promise<{ model: string }>;
 }
