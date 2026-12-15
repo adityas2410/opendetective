@@ -123,7 +123,7 @@ textarea { display: block; resize: vertical; }
 .provider-key-input > .secondary { grid-area: 1 / 2; }
 .provider-endpoint-fields input { margin-bottom: 12px; }
 .provider-dialog .provider-error { color: #ffbfb3; }
-.provider-actions { flex-wrap: wrap; }
+.provider-actions { justify-content: center; }
 .chat-provider-connect { margin-top: 8px; }
 .danger { border: 1px solid transparent; border-radius: 7px; padding: 9px 15px; font-weight: 600; background: #ffbfb3; color: #351913; }
 .danger:hover { background: #ffab9a; }
