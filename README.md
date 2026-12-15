@@ -27,7 +27,7 @@ Development also supports `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY
 ollama pull qwen3:4b
 ```
 
-Start a new Case Chat, choose **Ollama**, and select **qwen3:4b**. OpenDetective discovers installed models at `http://127.0.0.1:11434/v1`. Leave the API key unset. [Ollama model listing](https://ollama.com/library/qwen3:4b) · [Ollama API documentation](https://docs.ollama.com/api/openai-compatibility)
+Start a new Case Chat, choose **Ollama**, and select **qwen3:4b**. OpenDetective discovers installed models at `http://127.0.0.1:11434/v1`. After downloading the model, keep Ollama running to use Case Chat offline without an API key. [Ollama model listing](https://ollama.com/library/qwen3:4b) · [Ollama API documentation](https://docs.ollama.com/api/openai-compatibility)
 
 **Custom endpoint.** In **Settings → Model providers**, find **Custom endpoint** and enter an OpenAI-compatible Chat Completions base URL, a model ID, and a token if the server requires one. The same running Ollama server works for a local example.
 
@@ -161,7 +161,7 @@ An inference does not silently become a fact. Findings identify their supporting
 
 Case files and chat history are stored locally. When you send a message to a hosted model, the provider can receive the message, recent chat history, case filenames, and the contents of evidence selected for that request. A single reply can involve multiple evidence reads. Review the provider’s data handling terms before using hosted Case Chat with sensitive material.
 
-A locally run Ollama model can keep model inputs on your device. Image and PDF evidence support varies by selected model and endpoint.
+When you use a locally installed Ollama model, OpenDetective sends chat messages, case context, and selected evidence to Ollama on the same computer for local inference. This keeps those inputs on your device and allows Case Chat to run without internet access after setup. Image and PDF evidence support varies by selected model and endpoint.
 
 ## Responsible use
 
