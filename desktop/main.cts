@@ -138,11 +138,17 @@ void app.whenReady().then(() => {
     }
     return { sources, secureStorage, custom: providerStore.custom() };
   });
-  ipcMain.handle('providers:save', (_event, provider: unknown, key: unknown, endpoint: unknown) => {
-    requireProvider(provider);
-    if (provider === 'ollama') throw new Error('Local Ollama uses no API key.');
-    const custom = provider === 'custom' ? readCustomEndpoint(endpoint) : undefined;
-    return providerStore.save(provider, custom && key === '' ? '' : readApiKey(key), custom);
+  ipcMain.handle('providers:save', (_event, changes: unknown, endpoint: unknown) => {
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new Error('Invalid provider changes.');
+    const keys = new Map<Provider, string | null>();
+    for (const [provider, value] of Object.entries(changes)) {
+      requireProvider(provider);
+      if (provider === 'ollama') throw new Error('Local Ollama uses no API key.');
+      keys.set(provider, value === null ? null : readApiKey(value));
+    }
+    const custom = endpoint === undefined ? undefined : readCustomEndpoint(endpoint);
+    if (keys.has('custom') && !custom && !providerStore.custom()) throw new Error('Enter the custom endpoint first.');
+    return providerStore.save(keys, custom);
   });
   ipcMain.handle('providers:reveal', async (_event, provider: unknown) => {
     requireProvider(provider);
@@ -153,10 +159,6 @@ void app.whenReady().then(() => {
       if (typeof key === 'string' && key && !providerStore.disabled(provider)) return key;
     }
     throw new Error('No API key is configured.');
-  });
-  ipcMain.handle('providers:remove', (_event, provider: unknown, endpoint: unknown) => {
-    requireProvider(provider);
-    providerStore.remove(provider, provider === 'custom' && endpoint ? readCustomEndpoint(endpoint) : undefined);
   });
   const chatEvidence = database.prepare(`
     SELECT id, name, format FROM evidence WHERE caseId = ?

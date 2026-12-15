@@ -47,12 +47,13 @@ export function createProviderStore(database: DatabaseSync) {
         throw new Error('Could not unlock the saved key. Replace it in Settings → Model providers.');
       }
     },
-    async save(provider: Provider, key: string, custom?: CustomEndpoint) {
-      let encrypted: Buffer | undefined;
-      if (key) {
+    async save(keys: ReadonlyMap<Provider, string | null>, custom?: CustomEndpoint) {
+      const encrypted = new Map<Provider, Buffer>();
+      const replacements = [...keys].filter((entry): entry is [Provider, string] => entry[1] !== null);
+      if (replacements.length) {
         if (!await secureStorage()) throw new Error('Protected storage is unavailable.');
         try {
-          encrypted = await safeStorage.encryptStringAsync(key);
+          for (const [provider, key] of replacements) encrypted.set(provider, await safeStorage.encryptStringAsync(key));
         } catch {
           throw new Error('Could not protect this key. Try again.');
         }
@@ -61,25 +62,17 @@ export function createProviderStore(database: DatabaseSync) {
       database.exec('BEGIN IMMEDIATE');
       try {
         // Never carry a key over to a different endpoint URL.
-        if (changedEndpoint) remove.run(provider);
+        if (changedEndpoint) remove.run('custom');
         if (custom) writeEndpoint.run(custom.url, custom.model);
-        if (encrypted) {
-          save.run(provider, encrypted);
-          enable.run(provider);
+        for (const [provider, key] of keys) {
+          if (key === null) {
+            if (provider !== 'custom') disable.run(provider);
+            remove.run(provider);
+          } else {
+            save.run(provider, encrypted.get(provider)!);
+            enable.run(provider);
+          }
         }
-        database.exec('COMMIT');
-      } catch (error) {
-        database.exec('ROLLBACK');
-        throw error;
-      }
-    },
-    remove(provider: Provider, custom?: CustomEndpoint) {
-      database.exec('BEGIN IMMEDIATE');
-      try {
-        // An explicit removal must also stop the development fallback for this profile.
-        if (provider !== 'custom') disable.run(provider);
-        remove.run(provider);
-        if (custom) writeEndpoint.run(custom.url, custom.model);
         database.exec('COMMIT');
       } catch (error) {
         database.exec('ROLLBACK');

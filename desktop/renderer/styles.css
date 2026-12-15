@@ -112,18 +112,20 @@ textarea { display: block; resize: vertical; }
 .remove-dialog p { color: #acb8c0; line-height: 1.5; margin: 10px 0 20px; }
 .provider-dialog { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); }
 .provider-close { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; font-size: 1.5rem; line-height: 1; }
-.provider-dialog .provider-key-form { margin: 16px 0 0; padding: 16px 0 0; border: 0; border-top: 1px solid #39464d; border-radius: 0; }
+.provider-dialog .provider-settings-form { margin: 0; padding: 0; border: 0; background: transparent; }
+.provider-key-row { padding: 16px 0; border-top: 1px solid #39464d; }
 .provider-field-heading { margin-bottom: 8px; }
 .provider-field-heading label { margin: 0; }
-.provider-key-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; }
+.provider-key-input { display: grid; grid-template-columns: minmax(0, 1fr); }
 .provider-key-input input { min-width: 0; grid-area: 1 / 1; padding-right: 42px; }
 .provider-eye { grid-area: 1 / 1; justify-self: end; align-self: center; display: grid; place-items: center;
   width: 34px; height: 34px; margin-right: 4px; border: 0; border-radius: 5px; color: inherit; background: transparent; }
 .provider-eye:hover:enabled { background: #2d373d; }
-.provider-key-input > .secondary { grid-area: 1 / 2; }
 .provider-endpoint-fields input { margin-bottom: 12px; }
 .provider-dialog .provider-error { color: #ffbfb3; }
-.provider-actions { justify-content: center; }
+.provider-footer { position: sticky; bottom: -24px; display: grid; justify-items: center; gap: 8px;
+  margin-bottom: -24px; padding: 12px 0 16px; border-top: 1px solid #39464d; background: #192126; }
+.provider-footer p { margin: 0; }
 .chat-provider-connect { margin-top: 8px; }
 .danger { border: 1px solid transparent; border-radius: 7px; padding: 9px 15px; font-weight: 600; background: #ffbfb3; color: #351913; }
 .danger:hover { background: #ffab9a; }

@@ -10,7 +10,7 @@ const sourceLabels: Record<KeySource, string> = {
   saved: 'Key configured', environment: 'Key configured', none: 'No key configured',
 };
 
-type KeyAction = 'save' | 'remove';
+const configuredMask = '••••••••';
 
 export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
   initialProvider: Provider;
@@ -19,10 +19,23 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [settings, setSettings] = useState<ProviderSettings>();
-  const [pending, setPending] = useState<KeyAction>();
+  const [pending, setPending] = useState(false);
+  const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
+  const [draftEndpoint, setDraftEndpoint] = useState<CustomEndpoint>();
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const modifyingKey = Boolean(pending);
+  const custom = draftEndpoint ?? settings?.custom ?? { url: '', model: '' };
+  const endpointChanged = custom.url !== (settings?.custom?.url ?? '') || custom.model !== (settings?.custom?.model ?? '');
+  const keys: Partial<Record<Provider, string | null>> = {};
+  for (const { id } of providers) {
+    if (drafts[id]?.trim()) keys[id] = drafts[id].trim();
+    else if (drafts[id] !== undefined && settings?.sources[id] !== 'none') keys[id] = null;
+  }
+  const unsaved = endpointChanged || Object.keys(keys).length > 0;
+  const endpointReady = !(endpointChanged || 'custom' in keys) || Boolean(custom.url.trim() && custom.model.trim());
+  const canSave = settings && unsaved && endpointReady &&
+    (settings.secureStorage || Object.values(keys).every((key) => key === null));
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -40,14 +53,30 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
     return () => { current = false; };
   }, []);
 
-  async function refresh() {
-    onChange();
-    setSettings(await window.modelProviders.status());
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !canSave) return;
+    setPending(true);
+    setError('');
+    setNotice('');
+    try {
+      await window.modelProviders.save(keys, endpointChanged ? { url: custom.url.trim(), model: custom.model.trim() } : undefined);
+      setDrafts({});
+      setDraftEndpoint(undefined);
+      onChange();
+      setSettings(await window.modelProviders.status());
+      setNotice('Changes saved.');
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : 'Could not save changes. Try again.';
+      setError(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
+    } finally {
+      setPending(false);
+    }
   }
 
   function requestClose() {
-    if (modifyingKey) return;
-    if (dialog.current?.querySelector('[data-unsaved="true"]')) {
+    if (pending) return;
+    if (unsaved) {
       setConfirmingDiscard(true);
       return;
     }
@@ -65,14 +94,24 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
         <div className="heading">
           <h2 id="provider-title">Model providers</h2>
           <button className="secondary provider-close" type="button" aria-label="Close settings" title="Close settings"
-            onClick={requestClose} disabled={modifyingKey}>×</button>
+            onClick={requestClose} disabled={pending}>×</button>
         </div>
+        <p className="muted">To remove a configured key, clear its field and save your changes.</p>
         {settings?.secureStorage === false && <p className="muted">Saving keys requires protected storage, which is unavailable on this device.</p>}
-        {error && <p role="alert" className="provider-error">{error}</p>}
-        {providers.map(({ id, name }) => (
-          <ProviderKeyForm key={id} provider={id} name={name} settings={settings} autoFocus={id === initialProvider}
-            busy={Boolean(pending)} maskKey={confirmingDiscard} onPending={setPending} onChange={refresh} />
-        ))}
+        <form className="provider-settings-form" onSubmit={save}>
+          {providers.map(({ id, name }) => (
+            <ProviderKeyRow key={id} provider={id} name={name} settings={settings} autoFocus={id === initialProvider}
+              busy={pending} maskKey={confirmingDiscard || pending} draft={drafts[id]}
+              custom={id === 'custom' ? custom : undefined}
+              onEndpointChange={(endpoint) => { setDraftEndpoint(endpoint); setNotice(''); }}
+              onKeyChange={(key) => { setDrafts((current) => ({ ...current, [id]: key })); setNotice(''); }} />
+          ))}
+          <div className="provider-footer">
+            {error && <p role="alert" className="provider-error">{error}</p>}
+            {notice && <p role="status">{notice}</p>}
+            <button className="primary" disabled={!canSave || pending}>{pending ? 'Saving…' : 'Save changes'}</button>
+          </div>
+        </form>
       </dialog>
       {confirmingDiscard && <ConfirmationDialog title="You have unsaved changes"
         description="Keep editing to save your changes, or close Settings without saving them."
@@ -81,34 +120,27 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
   );
 }
 
-function ProviderKeyForm({ provider, name, settings, autoFocus, busy, maskKey, onPending, onChange }: {
+function ProviderKeyRow({ provider, name, settings, autoFocus, busy, maskKey, draft, custom,
+  onEndpointChange, onKeyChange }: {
   provider: Provider;
   name: string;
   settings?: ProviderSettings;
   autoFocus: boolean;
   busy: boolean;
   maskKey: boolean;
-  onPending: (action?: KeyAction) => void;
-  onChange: () => Promise<void>;
+  draft?: string;
+  custom?: CustomEndpoint;
+  onEndpointChange: (endpoint: CustomEndpoint) => void;
+  onKeyChange: (key: string) => void;
 }) {
-  const [key, setKey] = useState('');
-  const [cleared, setCleared] = useState(false);
-  const [draftEndpoint, setDraftEndpoint] = useState<CustomEndpoint>();
   const [visible, setVisible] = useState(false);
   const [revealedKey, setRevealedKey] = useState('');
   const [revealing, setRevealing] = useState(false);
-  const [pending, setPending] = useState<KeyAction>();
-  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const source = settings?.sources[provider];
-  const canRemove = source === 'saved' || source === 'environment';
+  const configured = source === 'saved' || source === 'environment';
+  const cleared = configured && draft !== undefined && !draft.trim();
   const local = provider === 'ollama';
-  const custom = provider === 'custom' ? draftEndpoint ?? settings?.custom ?? { url: '', model: '' } : undefined;
-  const endpointChanged = custom && (custom.url !== (settings?.custom?.url ?? '') ||
-    custom.model !== (settings?.custom?.model ?? ''));
-  const endpointReady = !custom || Boolean(custom.url.trim() && custom.model.trim());
-  const canSave = endpointReady && (cleared ||
-    (key.trim() ? Boolean(settings?.secureStorage) : Boolean(endpointChanged)));
 
   useEffect(() => {
     if (maskKey) {
@@ -117,57 +149,13 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, maskKey, o
     }
   }, [maskKey]);
 
-  async function run(action: KeyAction) {
-    if (busy || revealing || !settings) return;
-    setError('');
-    setNotice('');
-    setPending(action);
-    onPending(action);
-    try {
-      if (action === 'save') {
-        await window.modelProviders.save(provider, key.trim(),
-          custom && { url: custom.url.trim(), model: custom.model.trim() });
-        setNotice(custom ? 'Endpoint saved.' : 'API key saved.');
-      } else {
-        await window.modelProviders.remove(provider, custom && { url: custom.url.trim(), model: custom.model.trim() });
-        setNotice('Key removed.');
-      }
-      setKey('');
-      setCleared(false);
-      setVisible(false);
-      setRevealedKey('');
-      await onChange();
-      setDraftEndpoint(undefined);
-    } catch (failure) {
-      const message = failure instanceof Error ? failure.message : 'The operation failed. Try again.';
-      setError(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
-    } finally {
-      setPending(undefined);
-      onPending(undefined);
-    }
-  }
-
-  function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (canSave) void run(cleared ? 'remove' : 'save');
-  }
-
-  function clearKey() {
-    setKey('');
-    setVisible(false);
-    setRevealedKey('');
-    setCleared(true);
-    setNotice('');
-    setError('');
-  }
-
   async function toggleVisibility() {
     if (visible) {
       setVisible(false);
       setRevealedKey('');
       return;
     }
-    if (key) {
+    if (draft !== undefined) {
       setVisible(true);
       return;
     }
@@ -184,39 +172,46 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, maskKey, o
   }
 
   return (
-    <form className="provider-key-form" data-unsaved={Boolean(key.length || endpointChanged || cleared)} onSubmit={save}>
+    <div className="provider-key-row">
       <div className="heading provider-field-heading">
         {local || custom ? <strong>{name}</strong> : <label htmlFor={`provider-key-${provider}`}>{name} API key</label>}
-        <small className="muted">{local ? 'Local server' : custom ?
-          settings?.custom ? 'Endpoint configured' : 'No endpoint configured' : cleared ? 'Will remove on save' :
+        <small className="muted">{local ? 'Local server' : cleared ? 'Will remove on save' : custom ?
+          settings?.custom ? 'Endpoint configured' : 'No endpoint configured' :
             source ? sourceLabels[source] : 'Checking key…'}</small>
       </div>
       {local && <p>Start Ollama on this device and install a chat model. Case Chat loads models from the local server.</p>}
       {custom && <div className="provider-endpoint-fields">
         <label htmlFor="custom-url">OpenAI-compatible base URL</label>
         <input id="custom-url" value={custom.url} disabled={busy || !settings} placeholder="https://your-endpoint.example/v1"
-          onChange={(event) => setDraftEndpoint({ ...custom, url: event.target.value })} />
+          onChange={(event) => onEndpointChange({ ...custom, url: event.target.value })} />
         <label htmlFor="custom-model">Model ID</label>
         <input id="custom-model" value={custom.model} disabled={busy || !settings}
-          onChange={(event) => setDraftEndpoint({ ...custom, model: event.target.value })} />
+          onChange={(event) => onEndpointChange({ ...custom, model: event.target.value })} />
         <label htmlFor="provider-key-custom">API key or token (optional)</label>
-        {canRemove && settings?.custom && custom.url.trim().replace(/\/+$/, '') !== settings.custom.url &&
+        {configured && settings?.custom && custom.url.trim().replace(/\/+$/, '') !== settings.custom.url &&
           <p className="muted">Enter a token for the new endpoint if it requires one.</p>}
       </div>}
-      {!local && <>
-      <div className="provider-key-input">
+      {!local && <div className="provider-key-input">
         <input id={`provider-key-${provider}`} name="apiKey" type={visible && !maskKey ? 'text' : 'password'}
-          value={(visible && !maskKey ? revealedKey : '') || key}
+          value={draft ?? (configured ? (visible && !maskKey && revealedKey) || configuredMask : '')}
           autoComplete="new-password" autoCapitalize="off" spellCheck={false}
-          maxLength={4096} placeholder={canRemove && !cleared ? '••••••••' : 'Paste API key'}
-          disabled={busy || revealing} readOnly={!settings || Boolean(revealedKey)} autoFocus={autoFocus}
+          maxLength={4096} placeholder="Paste API key"
+          disabled={busy || revealing} readOnly={!settings} autoFocus={autoFocus}
+          onFocus={(event) => { if (configured && draft === undefined) event.currentTarget.select(); }}
           onKeyDown={(event) => {
-            if (canRemove && !key && (event.key === 'Backspace' || event.key === 'Delete')) clearKey();
+            if (configured && draft === undefined && !revealedKey && (event.key === 'Backspace' || event.key === 'Delete')) {
+              event.preventDefault();
+              onKeyChange('');
+            }
           }}
-          onChange={(event) => { setKey(event.target.value); setCleared(false); setNotice(''); setError(''); }} />
+          onChange={(event) => {
+            onKeyChange(event.target.value.replaceAll('•', ''));
+            setRevealedKey('');
+            setError('');
+          }} />
         <button className="provider-eye" type="button" aria-label={`${visible ? 'Hide' : 'Show'} ${name} API key`}
           title={visible ? 'Hide key' : 'Show key'} onClick={() => void toggleVisibility()}
-          disabled={(!key && (!canRemove || cleared)) || busy || revealing}>
+          disabled={!(draft ?? (configured ? configuredMask : '')) || busy || revealing}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none"
             stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
             <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" />
@@ -224,17 +219,8 @@ function ProviderKeyForm({ provider, name, settings, autoFocus, busy, maskKey, o
             {visible && <path d="m3 3 18 18" />}
           </svg>
         </button>
-        {canRemove && <button className="secondary" type="button" disabled={busy || revealing}
-          onClick={cleared ? () => setCleared(false) : clearKey}>{cleared ? 'Undo removal' : 'Remove key'}</button>}
-      </div>
-      </>}
-      {notice && <p role="status">{notice}</p>}
-      {error && <p role="alert" className="provider-error">{error}</p>}
-      {!local && <div className="actions provider-actions">
-        <button className="primary" disabled={!settings || busy || revealing || !canSave}>
-          {pending === 'save' || pending === 'remove' ? 'Saving…' : custom && !cleared ? 'Save endpoint' : 'Save key'}
-        </button>
       </div>}
-    </form>
+      {error && <p role="alert" className="provider-error">{error}</p>}
+    </div>
   );
 }
