@@ -13,13 +13,35 @@ npm start
 
 Choose **New case**, enter a title, and select **Create case**. The case is stored locally. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it.
 
-To try investigation chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies. From the case list, open **Settings → Model providers** to enter a Gemini, OpenAI, Claude, Grok, or OpenRouter API key. **Save key** stores the key using OS-protected encryption in the app’s local data directory. The eye icon shows or hides the key. To remove a configured key, select **Remove key**, then **Save key**.
+### Model providers
 
-For **Ollama**, run Ollama locally and install a chat model. OpenDetective uses the local server on port `11434` and loads its installed chat models. For a **Custom endpoint**, enter its OpenAI-compatible base URL (including `/v1` if required), model ID, and an optional key or token. Use HTTPS for hosted URLs or HTTP for a loopback endpoint. Compatible Hugging Face Inference Endpoints can use this connection. A chat started with a custom URL stays tied to that URL.
+To try Case Chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies.
+
+**Gemini, OpenAI, Claude, Grok, or OpenRouter.** From the case list, open **Settings → Model providers**, enter your provider’s API key, and select **Save key**. The app stores the key using OS-protected encryption in its local data directory. Use the eye icon to show or hide the key. To remove it, select **Remove key**, then **Save key**.
 
 Development also supports `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, and `OPENROUTER_API_KEY` from the process environment or a `.env` file in the repository root. A key entered in Settings takes priority. Clearing and saving a key turns off that provider’s environment fallback in the current app profile until a new key is saved. Settings leaves the development file as it was.
 
-Open a case and select **Open Chat**. The sidebar lists the case’s chats and lets you create, rename, or delete them. An existing conversation appears as **Chat 1**. Open a chat, select a provider, and choose a model from its catalog. **Connect a model** opens the same provider settings from Case Chat. Each chat saves its own history locally, and its provider stays fixed after the first reply.
+**Ollama.** Start Ollama on the same computer. Download the `qwen3:4b` example model with this command.
+
+```sh
+ollama pull qwen3:4b
+```
+
+Start a new Case Chat, choose **Ollama**, and select **qwen3:4b**. OpenDetective discovers installed models at `http://127.0.0.1:11434/v1`. Leave the API key unset. [Ollama model listing](https://ollama.com/library/qwen3:4b) · [Ollama API documentation](https://docs.ollama.com/api/openai-compatibility)
+
+**Custom endpoint.** In **Settings → Model providers**, find **Custom endpoint** and enter an OpenAI-compatible Chat Completions base URL, a model ID, and a token if the server requires one. The same running Ollama server works for a local example.
+
+| Setting | Example |
+| --- | --- |
+| OpenAI-compatible base URL | `http://127.0.0.1:11434/v1` |
+| Model ID | `qwen3:4b` |
+| API key or token | Leave blank |
+
+Select **Save endpoint**, then choose **Custom endpoint** in a new Case Chat. OpenDetective appends `/chat/completions` to the base URL. For a hosted Hugging Face Inference Endpoint that supports Chat Completions, use the HTTPS base URL and model ID from the deployment’s usage example, plus its access token if required. OpenDetective accepts HTTP for loopback URLs and requires HTTPS for hosted URLs. A custom chat stays tied to its original endpoint URL. Image and PDF support depends on the model and endpoint. [Hugging Face endpoint walkthrough](https://huggingface.co/docs/inference-endpoints/tutorials/chat_bot)
+
+### Open a case chat
+
+Open a case and select **Open Chat**. The sidebar lists the case’s chats and lets you create, rename, or delete them. An existing conversation appears as **Chat 1**. Open a chat, select a provider, and choose a model. **Connect a model** opens the same provider settings from Case Chat. Each chat saves its own history locally, and its provider stays fixed after the first reply.
 
 The sections below describe the earlier terminal-first design.
 
