@@ -29,7 +29,7 @@ function CaseForm({ initial, onSave, onCancel }: {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !title.trim()) return;
+    if (saving || !title.trim() || !description.trim()) return;
     setSaving(true);
     setError('');
     try {
@@ -46,13 +46,13 @@ function CaseForm({ initial, onSave, onCancel }: {
       <label htmlFor="title">Case title</label>
       <input id="title" value={title} maxLength={MAX_TITLE_LENGTH} required autoFocus
         disabled={saving} onChange={(event) => setTitle(event.target.value)} />
-      <label className="description-label" htmlFor="description">Investigation description <span className="muted">(optional)</span></label>
-      <textarea id="description" rows={4} value={description} maxLength={MAX_DESCRIPTION_LENGTH}
+      <label className="description-label" htmlFor="description">Investigation description</label>
+      <textarea id="description" rows={4} value={description} maxLength={MAX_DESCRIPTION_LENGTH} required
         disabled={saving} onChange={(event) => setDescription(event.target.value)} />
       {error && <p role="alert">{error}</p>}
       <div className="actions">
         <button className="secondary" type="button" disabled={saving} onClick={onCancel}>Cancel</button>
-        <button className="primary" disabled={saving || !title.trim()}>
+        <button className="primary" disabled={saving || !title.trim() || !description.trim()}>
           {saving ? 'Saving…' : initial ? 'Save Changes' : 'Create Case'}
         </button>
       </div>
@@ -208,7 +208,15 @@ function App() {
                 {editing ? (
                   <CaseForm initial={activeCase} onSave={(details) => updateCase(activeCase.id, details)}
                     onCancel={() => setEditing(false)} />
-                ) : activeCase.description && <p className="case-description">{activeCase.description}</p>}
+                ) : activeCase.description.trim() ? (
+                  <p className="case-description">{activeCase.description}</p>
+                ) : (
+                  <div className="heading case-description-prompt">
+                    <p className="muted">Add an investigation description to provide context for case analysis.</p>
+                    <button className="secondary" type="button" disabled={deletingCase}
+                      onClick={() => setEditing(true)}>Add Description</button>
+                  </div>
+                )}
                 <CaseTabs caseId={activeCase.id} citation={openCitation} />
                 </div>
               </div>

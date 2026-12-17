@@ -62,7 +62,7 @@ function readCaseDetails(value: unknown): CaseDetails {
   if (typeof title !== 'string' || !title.trim() || title.trim().length > MAX_TITLE_LENGTH) {
     throw new Error('Enter a valid case title.');
   }
-  if (typeof description !== 'string' || description.length > MAX_DESCRIPTION_LENGTH) {
+  if (typeof description !== 'string' || !description.trim() || description.length > MAX_DESCRIPTION_LENGTH) {
     throw new Error('Enter a valid investigation description.');
   }
   return { title: title.trim(), description: description.trim() };

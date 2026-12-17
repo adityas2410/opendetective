@@ -11,7 +11,7 @@ npm ci
 npm start
 ```
 
-Choose **New case**, enter a title, and select **Create case**. The case is stored locally. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it.
+Choose **New case**, enter a title and investigation description, and select **Create case**. The case is stored locally. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it. For older cases with no description, select **Add Description** in the case workspace.
 
 ### Model providers
 

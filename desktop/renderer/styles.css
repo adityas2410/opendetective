@@ -40,6 +40,8 @@ h1 { margin: 0; font-size: 2.25rem; letter-spacing: -.035em; overflow-wrap: anyw
 .case-actions button:hover, .case-actions button:focus-visible { background: #253239; }
 .case-actions button.case-delete { color: #ffbfb3; }
 .case-description { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.case-description-prompt { flex-wrap: wrap; }
+.case-description-prompt p { flex: 1 1 220px; margin: 0; }
 .muted, .empty { color: #acb8c0; }
 .empty { padding: 26px 0; border-top: 1px solid #2d373d; }
 form { margin-top: 24px; border: 1px solid #39464d; border-radius: 10px; padding: 20px; background: #192126; }
