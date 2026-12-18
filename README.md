@@ -4,18 +4,19 @@ OpenDetective is an open-source, evidence-grounded investigative environment for
 
 ## Run the desktop development build
 
-Use Node.js 22.12 or later. From the repository root, run:
+Use Node.js 22.12 or later and `uv`. From the repository root, run:
 
 ```sh
 npm ci
+uv sync --locked --no-install-project
 npm start
 ```
 
-Choose **New case**, enter a title and investigation description, and select **Create case**. The case is stored locally. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it. For older cases with no description, select **Add Description** in the case workspace.
+Choose **New case**, enter a title and investigation description, and select a connected provider, investigation model and embedding model. Select **Create case** to save the case locally. Open **Model configuration** from the case's three-dot menu to change the investigation model. The provider and embedding model are fixed for the lifetime of the case. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it. Use new cases for testing this workflow, since existing development cases without model configuration cannot import additional evidence.
 
 ### Model providers
 
-To try Case Chat, run `uv sync --locked --no-install-project` to prepare the Python worker’s dependencies.
+Case-level configuration currently discovers investigation and embedding model catalogs from Gemini, OpenAI, OpenRouter and local Ollama. Choose the two model types from the same provider. Provider connections for individual Case Chat sessions are configured separately. Model discovery loads catalog metadata without generating embeddings or model responses.
 
 **Gemini, OpenAI, Claude, Grok, or OpenRouter.** From the case list, open **Settings → Model providers** and enter or edit any keys you want to use. To remove a configured key, clear its field. Select **Save changes** once to apply your edits together. The app stores saved keys using OS-protected encryption in its local data directory. Use the eye icon to show or hide a key.
 
