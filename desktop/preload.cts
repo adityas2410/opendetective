@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('cases', {
   list: () => ipcRenderer.invoke('cases:list'),
   create: (details) => ipcRenderer.invoke('cases:create', details),
   update: (caseId, details) => ipcRenderer.invoke('cases:update', caseId, details),
+  updateModels: (caseId, configuration) => ipcRenderer.invoke('cases:update-models', caseId, configuration),
+  models: (provider) => ipcRenderer.invoke('cases:models', provider),
   delete: (caseId) => ipcRenderer.invoke('cases:delete', caseId),
   onActivity: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, record: CaseRecord) => listener(record);

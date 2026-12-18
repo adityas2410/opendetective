@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord } from './cases.js';
+import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, caseModelConfiguration, caseProviders,
+  type CaseDetails, type CaseModelCatalog, type CaseModelConfiguration, type CaseProvider, type CaseRecord } from './cases.js';
 import { registerEvidence } from './evidence-store.cjs';
 import { createChatStore } from './chat-store.cjs';
 import { startPythonWorker } from './python-worker.cjs';
@@ -24,6 +25,21 @@ function readApiKey(value: unknown) {
 
 function validModel(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9._:/@+~-]{0,239}$/i.test(value);
+}
+
+function requireCaseProvider(value: unknown): asserts value is CaseProvider {
+  if (!caseProviders.some((provider) => provider === value)) {
+    throw new Error('Choose a provider that supports investigation and embedding models.');
+  }
+}
+
+function readCaseModels(value: unknown): CaseModelConfiguration {
+  const { provider, investigationModel, embeddingModel } = (value ?? {}) as Partial<CaseModelConfiguration>;
+  requireCaseProvider(provider);
+  if (!validModel(investigationModel) || !validModel(embeddingModel)) {
+    throw new Error('Choose an investigation model and an embedding model.');
+  }
+  return { provider, investigationModel, embeddingModel };
 }
 
 function readCustomEndpoint(value: unknown): CustomEndpoint {
@@ -82,7 +98,10 @@ void app.whenReady().then(() => {
         title TEXT NOT NULL,
         description TEXT NOT NULL DEFAULT '',
         createdAt TEXT NOT NULL,
-        updatedAt TEXT NOT NULL DEFAULT ''
+        updatedAt TEXT NOT NULL DEFAULT '',
+        provider TEXT,
+        investigationModel TEXT,
+        embeddingModel TEXT
       ) STRICT
     `);
     const columns = database.prepare('PRAGMA table_info(cases)').all();
@@ -92,13 +111,17 @@ void app.whenReady().then(() => {
     if (!columns.some((column) => column.name === 'updatedAt')) {
       database.exec("ALTER TABLE cases ADD COLUMN updatedAt TEXT NOT NULL DEFAULT ''");
     }
+    for (const name of ['provider', 'investigationModel', 'embeddingModel']) {
+      if (!columns.some((column) => column.name === name)) database.exec(`ALTER TABLE cases ADD COLUMN ${name} TEXT`);
+    }
     database.exec('COMMIT');
   } catch (error) {
     database.exec('ROLLBACK');
     throw error;
   }
   const chatRequests = new Map<string, string>();
-  const findCase = database.prepare('SELECT id, title, description, createdAt, updatedAt FROM cases WHERE id = ?');
+  const caseColumns = 'id, title, description, createdAt, updatedAt, provider, investigationModel, embeddingModel';
+  const findCase = database.prepare(`SELECT ${caseColumns} FROM cases WHERE id = ?`);
   const touchCase = database.prepare('UPDATE cases SET updatedAt = max(updatedAt, ?) WHERE id = ?');
 
   function notifyActivity(caseId: string) {
@@ -127,6 +150,23 @@ void app.whenReady().then(() => {
     if (providerStore.custom()?.url !== custom.url) throw new Error('The custom endpoint changed. Try again.');
     return { custom, apiKey };
   }
+
+  async function caseCatalog(provider: CaseProvider): Promise<CaseModelCatalog> {
+    if (!requestPython) throw new Error('Model discovery is available in the development build.');
+    const connection = await providerConnection(provider);
+    return await requestPython('cases:models', { provider, ...connection }, 120_000) as CaseModelCatalog;
+  }
+
+  async function requireAvailableModels(configuration: CaseModelConfiguration, checkEmbedding: boolean) {
+    const catalog = await caseCatalog(configuration.provider);
+    if (!catalog.investigation.some(({ id }) => id === configuration.investigationModel)) {
+      throw new Error('The selected investigation model is unavailable. Refresh the models and choose another.');
+    }
+    if (checkEmbedding && !catalog.embedding.some(({ id }) => id === configuration.embeddingModel)) {
+      throw new Error('The selected embedding model is unavailable. Refresh the models and choose another.');
+    }
+  }
+
   ipcMain.handle('providers:status', async (): Promise<ProviderSettings> => {
     const sources = Object.fromEntries(providers.map(({ id }) => [id, providerStore.source(id)])) as ProviderSettings['sources'];
     const secureStorage = await providerStore.secureStorage();
@@ -246,28 +286,63 @@ void app.whenReady().then(() => {
       }
     });
   });
-  const list = database.prepare('SELECT id, title, description, createdAt, updatedAt FROM cases ORDER BY updatedAt DESC, createdAt DESC, id');
-  const insert = database.prepare('INSERT INTO cases (id, title, description, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)');
+  const list = database.prepare(`SELECT ${caseColumns} FROM cases ORDER BY updatedAt DESC, createdAt DESC, id`);
+  const insert = database.prepare(`INSERT INTO cases (${caseColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   const update = database.prepare(`
     UPDATE cases
     SET updatedAt = CASE WHEN title <> :title OR description <> :description
       THEN max(updatedAt, :now) ELSE updatedAt END,
       title = :title, description = :description
     WHERE id = :caseId
-    RETURNING id, title, description, createdAt, updatedAt
+    RETURNING ${caseColumns}
+  `);
+  const updateModels = database.prepare(`
+    UPDATE cases SET updatedAt = CASE WHEN investigationModel <> :investigationModel
+      THEN max(updatedAt, :now) ELSE updatedAt END, investigationModel = :investigationModel
+    WHERE id = :caseId AND provider = :provider AND embeddingModel = :embeddingModel
+    AND id NOT IN (SELECT caseId FROM pending_case_deletions)
+    RETURNING ${caseColumns}
   `);
 
   ipcMain.handle('cases:list', () => list.all());
-  ipcMain.handle('cases:create', (_event, value: unknown): CaseRecord => {
+  ipcMain.handle('cases:models', (_event, provider: unknown) => {
+    requireCaseProvider(provider);
+    return caseCatalog(provider);
+  });
+  ipcMain.handle('cases:create', async (_event, value: unknown): Promise<CaseRecord> => {
+    const details = readCaseDetails(value);
+    const configuration = value && typeof value === 'object' &&
+      ['provider', 'investigationModel', 'embeddingModel'].some((key) => key in value) ? readCaseModels(value) : undefined;
+    if (configuration) await requireAvailableModels(configuration, true);
     const now = new Date().toISOString();
-    const record = { id: randomUUID(), ...readCaseDetails(value), createdAt: now, updatedAt: now };
-    insert.run(record.id, record.title, record.description, record.createdAt, record.updatedAt);
+    const record = { id: randomUUID(), ...details, createdAt: now, updatedAt: now,
+      provider: configuration?.provider ?? null, investigationModel: configuration?.investigationModel ?? null,
+      embeddingModel: configuration?.embeddingModel ?? null };
+    insert.run(record.id, record.title, record.description, record.createdAt, record.updatedAt,
+      record.provider, record.investigationModel, record.embeddingModel);
     return record;
   });
   ipcMain.handle('cases:update', (_event, caseId: unknown, value: unknown) => {
     if (typeof caseId !== 'string') throw new Error('Case not found.');
     const { title, description } = readCaseDetails(value);
+    if (value && typeof value === 'object' && ['provider', 'investigationModel', 'embeddingModel'].some((key) => key in value)) {
+      throw new Error('Use Model configuration to change the investigation model.');
+    }
     const record = update.get({ title, description, caseId, now: new Date().toISOString() });
+    if (!record) throw new Error('Case not found.');
+    return record;
+  });
+  ipcMain.handle('cases:update-models', async (_event, caseId: unknown, value: unknown) => {
+    requireCase(caseId);
+    const current = findCase.get(caseId) as CaseRecord | undefined;
+    const existing = current && caseModelConfiguration(current);
+    if (!existing) throw new Error('Create a new case with a model configuration.');
+    const configuration = readCaseModels(value);
+    if (configuration.provider !== existing.provider || configuration.embeddingModel !== existing.embeddingModel) {
+      throw new Error('The case provider and embedding model are fixed.');
+    }
+    await requireAvailableModels(configuration, false);
+    const record = updateModels.get({ ...configuration, caseId, now: new Date().toISOString() });
     if (!record) throw new Error('Case not found.');
     return record;
   });
