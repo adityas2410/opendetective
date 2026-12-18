@@ -9,7 +9,7 @@ import { evidenceFormats, type EvidenceFormat, type EvidenceRecord } from './evi
 const previewLimit = 32 * 1024 * 1024;
 
 export function registerEvidence(database: DatabaseSync, dataDirectory: string, chatBusy: (caseId: string) => boolean,
-  notifyActivity: (caseId: string) => void) {
+  notifyActivity: (caseId: string) => void, requireImportConfiguration: (caseId: string) => Promise<void>) {
   database.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS evidence (
@@ -121,6 +121,7 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     }
     importsInProgress.add(caseId);
     try {
+      await requireImportConfiguration(caseId);
       const selection = await dialog.showOpenDialog(window, {
         title: 'Import evidence',
         properties: ['openFile', 'multiSelections'],
@@ -128,6 +129,7 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
       });
       if (selection.canceled) return { files: [], errors: [] };
       requireCase(caseId);
+      await requireImportConfiguration(caseId);
       const result = await importFiles(caseId, selection.filePaths);
       if (result.files.length) notifyActivity(caseId);
       return result;

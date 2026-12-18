@@ -7,7 +7,7 @@ const tabs = [
   { id: 'knowledge-graph', label: 'Knowledge Graph' },
 ] as const;
 
-export function CaseTabs({ caseId, citation }: { caseId: string; citation?: EvidenceCitation }) {
+export function CaseTabs({ caseId, citation, importEnabled }: { caseId: string; citation?: EvidenceCitation; importEnabled: boolean }) {
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number]['id']>('evidence');
 
   useEffect(() => {
@@ -41,7 +41,7 @@ export function CaseTabs({ caseId, citation }: { caseId: string; citation?: Evid
         ))}
       </div>
       <div role="tabpanel" id="panel-evidence" aria-labelledby="tab-evidence" hidden={activeTab !== 'evidence'}>
-        <EvidenceView caseId={caseId} citation={citation} visible={activeTab === 'evidence'} />
+        <EvidenceView caseId={caseId} citation={citation} visible={activeTab === 'evidence'} importEnabled={importEnabled} />
       </div>
       <div role="tabpanel" id="panel-knowledge-graph" aria-labelledby="tab-knowledge-graph"
         tabIndex={0} hidden={activeTab !== 'knowledge-graph'}>

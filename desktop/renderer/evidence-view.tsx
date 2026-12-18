@@ -199,7 +199,9 @@ function FilePreview({ caseId, file, citation, visible, removeDisabled, onRemove
   );
 }
 
-export function EvidenceView({ caseId, citation, visible }: { caseId: string; citation?: EvidenceCitation; visible: boolean }) {
+export function EvidenceView({ caseId, citation, visible, importEnabled }: {
+  caseId: string; citation?: EvidenceCitation; visible: boolean; importEnabled: boolean;
+}) {
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [active, setActive] = useState<EvidenceRecord>();
   const [importing, setImporting] = useState(false);
@@ -236,7 +238,7 @@ export function EvidenceView({ caseId, citation, visible }: { caseId: string; ci
   }
 
   async function importFiles() {
-    if (!files || importing || removing) return;
+    if (!importEnabled || !files || importing || removing) return;
     setImporting(true);
     setErrors([]);
     try {
@@ -244,8 +246,11 @@ export function EvidenceView({ caseId, citation, visible }: { caseId: string; ci
       setFiles((current) => [...result.files].reverse().concat(current ?? []));
       if (result.files[0]) selectFile(result.files[0]);
       setErrors(result.errors);
-    } catch {
-      setErrors(['Could not import evidence. Try again.']);
+    } catch (failure) {
+      const message = failure instanceof Error && /case provider|model configuration|configured case|Settings → Model providers/.test(failure.message)
+        ? failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+        : 'Could not import evidence. Try again.';
+      setErrors([message]);
     } finally {
       setImporting(false);
     }
@@ -268,7 +273,7 @@ export function EvidenceView({ caseId, citation, visible }: { caseId: string; ci
   }
 
   const importButton = (
-    <button className="primary" disabled={!files || importing || removing} onClick={() => void importFiles()}>
+    <button className="primary" disabled={!importEnabled || !files || importing || removing} onClick={() => void importFiles()}>
       {importing ? 'Importing…' : 'Import Evidence'}
     </button>
   );

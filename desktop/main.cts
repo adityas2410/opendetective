@@ -130,7 +130,8 @@ void app.whenReady().then(() => {
     for (const window of BrowserWindow.getAllWindows()) window.webContents.send('cases:activity', record);
   }
 
-  registerEvidence(database, dataDirectory, (caseId) => [...chatRequests.values()].includes(caseId), notifyActivity);
+  registerEvidence(database, dataDirectory, (caseId) => [...chatRequests.values()].includes(caseId), notifyActivity,
+    requireImportConfiguration);
   const chatStore = createChatStore(database, dataDirectory);
   const availableCase = database.prepare(`
     SELECT id FROM cases WHERE id = ?
@@ -167,6 +168,20 @@ void app.whenReady().then(() => {
     }
   }
 
+  async function requireImportConfiguration(caseId: string) {
+    const record = findCase.get(caseId) as CaseRecord | undefined;
+    const configuration = record && caseModelConfiguration(record);
+    if (!configuration || !record?.description.trim()) {
+      throw new Error('Create a configured case before importing evidence.');
+    }
+    const { provider } = configuration;
+    if (provider === 'ollama') return;
+    const connection = await providerConnection(provider);
+    if (!connection.apiKey && (!requestPython || !await requestPython('providers:environment-key', { provider }))) {
+      throw new Error('Connect the case provider in Settings → Model providers before importing evidence.');
+    }
+    if (providerStore.disabled(provider)) throw new Error('Connect the case provider in Settings → Model providers before importing evidence.');
+  }
   ipcMain.handle('providers:status', async (): Promise<ProviderSettings> => {
     const sources = Object.fromEntries(providers.map(({ id }) => [id, providerStore.source(id)])) as ProviderSettings['sources'];
     const secureStorage = await providerStore.secureStorage();
