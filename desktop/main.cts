@@ -311,13 +311,10 @@ void app.whenReady().then(() => {
   });
   ipcMain.handle('cases:create', async (_event, value: unknown): Promise<CaseRecord> => {
     const details = readCaseDetails(value);
-    const configuration = value && typeof value === 'object' &&
-      ['provider', 'investigationModel', 'embeddingModel'].some((key) => key in value) ? readCaseModels(value) : undefined;
-    if (configuration) await requireAvailableModels(configuration, true);
+    const configuration = readCaseModels(value);
+    await requireAvailableModels(configuration, true);
     const now = new Date().toISOString();
-    const record = { id: randomUUID(), ...details, createdAt: now, updatedAt: now,
-      provider: configuration?.provider ?? null, investigationModel: configuration?.investigationModel ?? null,
-      embeddingModel: configuration?.embeddingModel ?? null };
+    const record = { id: randomUUID(), ...details, ...configuration, createdAt: now, updatedAt: now };
     insert.run(record.id, record.title, record.description, record.createdAt, record.updatedAt,
       record.provider, record.investigationModel, record.embeddingModel);
     return record;

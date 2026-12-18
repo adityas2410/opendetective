@@ -47,7 +47,7 @@ export function caseModelConfiguration(record: CaseRecord): CaseModelConfigurati
 
 export interface CasesApi {
   list(): Promise<CaseRecord[]>;
-  create(details: CaseDetails & Partial<CaseModelConfiguration>): Promise<CaseRecord>;
+  create(details: CaseCreationDetails): Promise<CaseRecord>;
   update(caseId: string, details: CaseDetails): Promise<CaseRecord>;
   updateModels(caseId: string, configuration: CaseModelConfiguration): Promise<CaseRecord>;
   models(provider: CaseProvider): Promise<CaseModelCatalog>;

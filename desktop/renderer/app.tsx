@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, type CaseDetails, type CaseRecord, type CasesApi } from '../cases';
+import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, caseModelConfiguration, type CaseDetails,
+  type CaseModelConfiguration, type CaseRecord, type CasesApi } from '../cases';
 import type { EvidenceCitation } from '../evidence';
 import { CaseTabs } from './case-tabs';
 import { ConfirmationDialog } from './confirmation-dialog';
 import { CaseChatSidebar } from './case-chat-sidebar';
+import { CaseModelFields } from './case-models';
 import { ProviderSettingsDialog } from './provider-settings';
 import type { Provider } from '../providers';
 import './styles.css';
@@ -17,25 +19,35 @@ declare global {
 
 const activityDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-function CaseForm({ initial, onSave, onCancel }: {
+function saveError(failure: unknown) {
+  return failure instanceof Error
+    ? failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+    : 'Could not save changes. Try again.';
+}
+
+function CaseForm({ initial, onSave, onCancel, onOpenProviders, providerRevision }: {
   initial?: CaseDetails;
-  onSave: (details: CaseDetails) => Promise<void>;
+  onSave: (details: CaseDetails, configuration?: CaseModelConfiguration) => Promise<void>;
   onCancel: () => void;
+  onOpenProviders: (provider: Provider) => void;
+  providerRevision: number;
 }) {
   const [title, setTitle] = useState(initial?.title ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [configuration, setConfiguration] = useState<CaseModelConfiguration>();
+  const canSave = !saving && title.trim() && description.trim() && (initial || configuration);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !title.trim() || !description.trim()) return;
+    if (!canSave) return;
     setSaving(true);
     setError('');
     try {
-      await onSave({ title, description });
-    } catch {
-      setError('Could not save the case. Try again.');
+      await onSave({ title, description }, configuration);
+    } catch (failure) {
+      setError(saveError(failure));
     } finally {
       setSaving(false);
     }
@@ -49,12 +61,53 @@ function CaseForm({ initial, onSave, onCancel }: {
       <label className="description-label" htmlFor="description">Investigation description</label>
       <textarea id="description" rows={4} value={description} maxLength={MAX_DESCRIPTION_LENGTH} required
         disabled={saving} onChange={(event) => setDescription(event.target.value)} />
+      {!initial && <CaseModelFields disabled={saving} providerRevision={providerRevision}
+        onOpenProviders={onOpenProviders} onSelection={setConfiguration} />}
       {error && <p role="alert">{error}</p>}
       <div className="actions">
         <button className="secondary" type="button" disabled={saving} onClick={onCancel}>Cancel</button>
-        <button className="primary" disabled={saving || !title.trim() || !description.trim()}>
+        <button className="primary" disabled={!canSave}>
           {saving ? 'Saving…' : initial ? 'Save Changes' : 'Create Case'}
         </button>
+      </div>
+    </form>
+  );
+}
+
+function CaseModelForm({ initial, onSave, onCancel, onOpenProviders, providerRevision }: {
+  initial: CaseModelConfiguration;
+  onSave: (configuration: CaseModelConfiguration) => Promise<void>;
+  onCancel: () => void;
+  onOpenProviders: (provider: Provider) => void;
+  providerRevision: number;
+}) {
+  const [configuration, setConfiguration] = useState<CaseModelConfiguration>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const canSave = !saving && configuration && configuration.investigationModel !== initial.investigationModel;
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canSave) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onSave(configuration);
+    } catch (failure) {
+      setError(saveError(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="case-model-form">
+      <CaseModelFields initial={initial} disabled={saving} providerRevision={providerRevision}
+        onOpenProviders={onOpenProviders} onSelection={setConfiguration} />
+      {error && <p role="alert">{error}</p>}
+      <div className="actions">
+        <button className="secondary" type="button" disabled={saving} onClick={onCancel}>Cancel</button>
+        <button className="primary" disabled={!canSave}>{saving ? 'Saving…' : 'Save Changes'}</button>
       </div>
     </form>
   );
@@ -66,6 +119,7 @@ function App() {
   const [activeCase, setActiveCase] = useState<CaseRecord>();
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [editingModels, setEditingModels] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [confirmingDeletion, setConfirmingDeletion] = useState(false);
@@ -109,8 +163,9 @@ function App() {
     });
   }, []);
 
-  async function createCase(details: CaseDetails) {
-    const record = await window.cases.create(details);
+  async function createCase(details: CaseDetails, configuration?: CaseModelConfiguration) {
+    if (!configuration) throw new Error('Choose the case provider and models.');
+    const record = await window.cases.create({ ...details, ...configuration });
     setCases((previous) => [record, ...previous]);
     setActiveCase(record);
     setCreating(false);
@@ -121,6 +176,13 @@ function App() {
     setCases((previous) => previous.map((entry) => entry.id === record.id ? record : entry));
     setActiveCase(record);
     setEditing(false);
+  }
+
+  async function updateModels(caseId: string, configuration: CaseModelConfiguration) {
+    const record = await window.cases.updateModels(caseId, configuration);
+    setCases((previous) => previous.map((entry) => entry.id === record.id ? record : entry));
+    setActiveCase(record);
+    setEditingModels(false);
   }
 
   async function deleteCase(record: CaseRecord) {
@@ -147,6 +209,7 @@ function App() {
   }
 
   const query = caseQuery.trim().toLocaleLowerCase();
+  const activeConfiguration = activeCase && caseModelConfiguration(activeCase);
   const visibleCases = cases
     .filter(({ title, description }) => title.toLocaleLowerCase().includes(query)
       || description.toLocaleLowerCase().includes(query))
@@ -179,7 +242,7 @@ function App() {
               <div className="case-workspace-content">
                 <div className="case-workspace-inner">
                 <div className="heading case-toolbar">
-                  <button className="secondary" disabled={deletingCase || editing} onClick={() => {
+                  <button className="secondary" disabled={deletingCase || editing || editingModels} onClick={() => {
                     setDeleteError('');
                     setChatOpen(false);
                     setOpenCitation(undefined);
@@ -187,7 +250,7 @@ function App() {
                   }}>← All Cases</button>
                   <button ref={caseActionsButton} className="secondary case-actions-toggle" type="button"
                     popoverTarget="case-actions" aria-label="Case Actions" title="Case Actions"
-                    disabled={deletingCase || editing}>
+                    disabled={deletingCase || editing || editingModels}>
                     <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" fill="currentColor">
                       <circle cx="4" cy="10" r="1.5" />
                       <circle cx="10" cy="10" r="1.5" />
@@ -196,6 +259,8 @@ function App() {
                   </button>
                   <div ref={caseActions} id="case-actions" className="case-actions" popover="auto">
                     <button type="button" onClick={() => chooseCaseAction(() => setEditing(true))}>Edit Case</button>
+                    <button type="button" disabled={!activeConfiguration}
+                      onClick={() => chooseCaseAction(() => setEditingModels(true))}>Model configuration</button>
                     <button className="case-delete" type="button"
                       onClick={() => chooseCaseAction(() => setConfirmingDeletion(true))}>Delete Case</button>
                   </div>
@@ -207,7 +272,7 @@ function App() {
                 </time></p>
                 {editing ? (
                   <CaseForm initial={activeCase} onSave={(details) => updateCase(activeCase.id, details)}
-                    onCancel={() => setEditing(false)} />
+                    onCancel={() => setEditing(false)} onOpenProviders={setSettingsProvider} providerRevision={providerRevision} />
                 ) : activeCase.description.trim() ? (
                   <p className="case-description">{activeCase.description}</p>
                 ) : (
@@ -216,6 +281,10 @@ function App() {
                     <button className="secondary" type="button" disabled={deletingCase}
                       onClick={() => setEditing(true)}>Add Description</button>
                   </div>
+                )}
+                {editingModels && activeConfiguration && (
+                  <CaseModelForm initial={activeConfiguration} onSave={(configuration) => updateModels(activeCase.id, configuration)}
+                    onCancel={() => setEditingModels(false)} onOpenProviders={setSettingsProvider} providerRevision={providerRevision} />
                 )}
                 <CaseTabs caseId={activeCase.id} citation={openCitation} />
                 </div>
@@ -235,7 +304,8 @@ function App() {
               {!creating && <button className="primary" disabled={loading || Boolean(error)}
                 onClick={() => setCreating(true)}>New Case</button>}
             </div>
-            {creating && <CaseForm onSave={createCase} onCancel={() => setCreating(false)} />}
+            {creating && <CaseForm onSave={createCase} onCancel={() => setCreating(false)}
+              onOpenProviders={setSettingsProvider} providerRevision={providerRevision} />}
             {error && <p role="alert">{error} {!creating &&
               <button className="secondary" onClick={() => void loadCases()}>Retry</button>}</p>}
             {loading && <p role="status" className="muted">Loading cases…</p>}

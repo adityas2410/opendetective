@@ -49,6 +49,16 @@ label { display: block; margin-bottom: 8px; font-weight: 600; }
 input, textarea { width: 100%; padding: 10px 12px; border: 1px solid #52636c; border-radius: 6px; background: #101519; color: inherit; }
 textarea { display: block; resize: vertical; }
 .description-label { margin-top: 16px; }
+.case-model-fields { min-width: 0; margin: 24px 0 0; padding: 16px; border: 1px solid #39464d; border-radius: 8px; }
+.case-model-form .case-model-fields { margin-top: 0; }
+.case-model-fields legend { padding: 0 6px; font-weight: 600; }
+.case-model-fields p { margin: 0 0 14px; }
+.case-model-fields label:not(:first-of-type) { margin-top: 16px; }
+.case-model-fields select { width: 100%; padding: 10px 12px; font: inherit; color: inherit; background: #101519; border: 1px solid #52636c; border-radius: 6px; }
+.case-model-fields input[readonly] { color: #acb8c0; }
+.case-model-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.case-model-fields .case-model-capabilities { font-size: .85rem; margin: 8px 0 0; }
+.case-model-fields [role="status"], .case-model-fields [role="alert"] { margin: 10px 0 0; }
 .actions { margin-top: 16px; justify-content: flex-end; }
 .cases { padding: 0; margin: 24px 0; list-style: none; }
 .cases li { border-bottom: 1px solid #2d373d; }
