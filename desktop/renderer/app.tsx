@@ -286,7 +286,6 @@ function App() {
                   <CaseModelForm initial={activeConfiguration} onSave={(configuration) => updateModels(activeCase.id, configuration)}
                     onCancel={() => setEditingModels(false)} onOpenProviders={setSettingsProvider} providerRevision={providerRevision} />
                 )}
-                {!activeConfiguration && <p className="muted">This case predates model configuration. Create a new case to import evidence.</p>}
                 <CaseTabs caseId={activeCase.id} importEnabled={Boolean(activeConfiguration && activeCase.description.trim())} citation={openCitation} />
                 </div>
               </div>
