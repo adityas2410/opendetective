@@ -40,7 +40,7 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
     method = request.get("method")
     if method == "ping":
         return {"result": "pong"}
-    if method not in ("chat:load", "chat:send", "chat:models", "providers:environment", "providers:environment-key"):
+    if method not in ("chat:load", "chat:send", "chat:models", "cases:models", "providers:environment", "providers:environment-key"):
         return {"error": "Unknown method"}
     try:
         from .chat import PROVIDERS, ChatError, case_chat, environment_key, list_models
@@ -54,6 +54,9 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
             return {"result": environment_key(request["provider"], env_file)}
         if method == "chat:models":
             return {"result": list_models(request["provider"], env_file, request.get("apiKey"), request.get("custom"))}
+        if method == "cases:models":
+            from .model_catalog import list_case_models
+            return {"result": list_case_models(request["provider"], env_file, request.get("apiKey"))}
         case_id = str(UUID(request["caseId"]))
         chat_id = str(UUID(request.get("chatId", case_id)))
         # The migrated chat keeps its old file and thread ID. New chats get their own
