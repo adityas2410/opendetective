@@ -301,7 +301,7 @@ function App() {
         ) : (
           <section aria-labelledby="case-list-title">
             <div className="heading">
-              <h1 id="case-list-title">Cases</h1>
+              <h1 id="case-list-title">{creating ? 'New Case' : 'Cases'}</h1>
               {!creating && <button className="primary" disabled={loading || Boolean(error)}
                 onClick={() => setCreating(true)}>New Case</button>}
             </div>
@@ -311,7 +311,7 @@ function App() {
               <button className="secondary" onClick={() => void loadCases()}>Retry</button>}</p>}
             {loading && <p role="status" className="muted">Loading cases…</p>}
             {!loading && !error && cases.length === 0 && !creating && <p className="empty">No cases yet.</p>}
-            {cases.length > 0 && (
+            {!creating && cases.length > 0 && (
               <>
                 <input className="case-search" type="search" aria-label="Search cases" placeholder="Search cases"
                   value={caseQuery} onChange={(event) => setCaseQuery(event.target.value)} />
@@ -319,7 +319,7 @@ function App() {
                   <ul className="cases">
                     {visibleCases.map((record) => (
                       <li key={record.id}>
-                        <button className="case case-list-row" disabled={creating} onClick={() => setActiveCase(record)}>
+                        <button className="case case-list-row" onClick={() => setActiveCase(record)}>
                           <span>{record.title}</span>
                           <span className="case-list-activity muted">
                             Last Updated <time dateTime={record.updatedAt}>{activityDate.format(new Date(record.updatedAt))}</time>
