@@ -164,6 +164,12 @@ export function createProcessingStore(database: DatabaseSync) {
       const job = get(id);
       if (job && (job.status === 'preparing' || job.status === 'analyzing')) stage.run('failed', error, now(), id);
     },
+    cancel(caseId: string, id: string) {
+      const job = get(id);
+      if (!job || job.caseId !== caseId || !['queued', 'preparing', 'analyzing'].includes(job.status)) return false;
+      stage.run('failed', 'Processing canceled. Retry to continue from saved work.', now(), id);
+      return true;
+    },
     approve(caseId: string, batchId: string, ids: string[]) {
       transaction(() => {
         for (const id of new Set(ids)) {

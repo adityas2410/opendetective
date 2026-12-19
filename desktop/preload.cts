@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('evidence', {
   list: (caseId) => ipcRenderer.invoke('evidence:list', caseId),
   import: (caseId) => ipcRenderer.invoke('evidence:import', caseId),
   read: (caseId, id) => ipcRenderer.invoke('evidence:read', caseId, id),
+  csvPage: (caseId, id, page) => ipcRenderer.invoke('evidence:csv-page', caseId, id, page),
   remove: (caseId, id) => ipcRenderer.invoke('evidence:remove', caseId, id),
   onChange: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, event: EvidenceChange) => listener(event);
@@ -42,6 +43,7 @@ contextBridge.exposeInMainWorld('evidenceProcessing', {
   details: (caseId, id) => ipcRenderer.invoke('processing:details', caseId, id),
   approve: (caseId, batchId, ids) => ipcRenderer.invoke('processing:approve', caseId, batchId, ids),
   retry: (caseId, id) => ipcRenderer.invoke('processing:retry', caseId, id),
+  cancel: (caseId, id) => ipcRenderer.invoke('processing:cancel', caseId, id),
   onChange: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, caseId: string) => listener(caseId);
     ipcRenderer.on('processing:change', receive);
@@ -58,6 +60,7 @@ contextBridge.exposeInMainWorld('investigationChat', {
   models: (provider) => ipcRenderer.invoke('chat:models', provider),
   send: (caseId, chatId, provider, model, message, mentions, turnId, approvedEvidence) =>
     ipcRenderer.invoke('chat:send', caseId, chatId, provider, model, message, mentions, turnId, approvedEvidence),
+  cancel: (caseId, chatId, turnId) => ipcRenderer.invoke('chat:cancel', caseId, chatId, turnId),
   onProgress: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, progress: ChatProgressEvent) => listener(progress);
     ipcRenderer.on('chat:progress', receive);

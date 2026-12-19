@@ -55,6 +55,14 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
     method = request.get("method")
     if method == "ping":
         return {"result": "pong"}
+    if method == "csv:page":
+        from .chat_sources import ChatError
+        from .csv_store import csv_page
+        try:
+            path = Path(sys.argv[1]) / "evidence" / str(UUID(request["caseId"])) / str(UUID(request["evidenceId"]))
+            return {"result": csv_page(path, request["page"], build=request.get("build", True))}
+        except (ChatError, ValueError, OSError) as error:
+            return {"error": str(error)}
     if method not in ("chat:load", "chat:send", "chat:models", "cases:models", "providers:environment", "providers:environment-key",
                       "processing:prepare", "processing:analyze"):
         return {"error": "Unknown method"}

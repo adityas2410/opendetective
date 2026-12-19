@@ -71,6 +71,15 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
     finally { setSaving(false); }
   }
 
+  async function cancel(id: string) {
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try { await window.evidenceProcessing.cancel(caseId, id); }
+    catch (failure) { setError(errorMessage(failure)); }
+    finally { setSaving(false); }
+  }
+
   if (!jobs.length && !importing && !error) return null;
   const complete = jobs.filter(({ status }) => status === 'complete').length;
   const awaiting = new Map<string, ProcessingJob[]>();
@@ -108,6 +117,8 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
                   onClick={() => { setDetails(undefined); setViewing(viewing === job.id ? undefined : job.id); }}>View analysis</button>}
                 {job.status === 'failed' && <button className="secondary" type="button" disabled={saving}
                   onClick={() => void retry(job.id)}>Retry</button>}
+                {['queued', 'preparing', 'analyzing'].includes(job.status) && <button className="secondary" type="button" disabled={saving}
+                  onClick={() => void cancel(job.id)}>Cancel</button>}
               </div>
               {job.error && <p className="processing-failed">{job.error}</p>}
               {viewing === job.id && <div className="processing-details">

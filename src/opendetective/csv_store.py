@@ -144,9 +144,11 @@ def csv_profile(path: Path) -> tuple[str, int]:
     return store.profile, store.total
 
 
-def csv_page(path: Path, page: int, size: int = 100) -> dict:
+def csv_page(path: Path, page: int, size: int = 100, *, build: bool = True) -> dict:
     if type(page) is not int or page < 0 or page > 100_000_000:
         raise ChatError("Invalid CSV page number.")
+    if not build and not (path.parent / f"csv-{str(UUID(path.name))}" / "data.duckdb").is_file():
+        return {"pending": True}
     store = ensure_csv_store(path)
     page = min(page, max(0, (store.total - 1) // size))
     start = page * size + 1

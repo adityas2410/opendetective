@@ -1,11 +1,11 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { workspaceWindows } from './csv-sandbox.cjs';
 import { randomUUID } from 'node:crypto';
-import { constants, rmSync } from 'node:fs';
+import { constants, readdirSync, rmSync } from 'node:fs';
 import { copyFile, mkdir, open, unlink } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { evidenceFormats, type EvidenceChange, type EvidenceFormat, type EvidenceRecord } from './evidence.js';
+import { evidenceFormats, type CsvPage, type EvidenceChange, type EvidenceFormat, type EvidenceRecord } from './evidence.js';
 import type { CaseProvider } from './cases.js';
 
 const previewLimit = 32 * 1024 * 1024;
@@ -25,7 +25,7 @@ function publish(event: EvidenceChange) {
 
 export function registerEvidence(database: DatabaseSync, dataDirectory: string, chatBusy: (caseId: string) => boolean,
   notifyActivity: (caseId: string) => void, requireImportConfiguration: (caseId: string) => Promise<ImportConfiguration>,
-  processing: ProcessingHooks) {
+  processing: ProcessingHooks, readCsvPage: (caseId: string, id: string, page: number) => Promise<CsvPage>) {
   database.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS evidence (
@@ -60,6 +60,8 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     'SELECT id, name, format, importedAt FROM evidence WHERE caseId = ? ORDER BY importedAt DESC, id',
   );
   const find = database.prepare('SELECT id FROM evidence WHERE caseId = ? AND id = ?');
+  const findCsv = database.prepare(`SELECT id FROM evidence WHERE caseId = ? AND id = ? AND format = 'csv'
+    AND id NOT IN (SELECT id FROM pending_evidence_removals)`);
   const insert = database.prepare(
     'INSERT INTO evidence (id, caseId, name, format, importedAt) VALUES (?, ?, ?, ?, ?)',
   );
@@ -100,6 +102,9 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     try {
       const checkpoint = join(dataDirectory, 'evidence', caseId, `processing-${id}.sqlite`);
       for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(checkpoint + suffix, { force: true });
+      if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+        rmSync(join(dataDirectory, 'evidence', caseId, `csv-${id}`), { recursive: true, force: true });
+      }
       rmSync(join(dataDirectory, 'evidence', caseId, id), { force: true });
     } catch (error) {
       forgetRemoval.run(id);
@@ -119,6 +124,20 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     } catch (error) {
       console.error('Could not finish removing evidence:', error);
     }
+  }
+
+  // Workers may be interrupted during an out-of-core query. At startup no query is active.
+  for (const { id } of database.prepare('SELECT id FROM cases').all()) {
+    const caseId = String(id);
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(caseId)) continue;
+    const directory = join(dataDirectory, 'evidence', caseId);
+    try {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (entry.isDirectory() && /^csv-query-[a-z0-9_-]+$/i.test(entry.name)) {
+          rmSync(join(directory, entry.name), { recursive: true, force: true });
+        }
+      }
+    } catch { /* A case may not yet contain imported evidence. */ }
   }
 
   function requireCase(caseId: unknown): asserts caseId is string {
@@ -226,10 +245,18 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     }
   });
 
+  ipcMain.handle('evidence:csv-page', async (_event, caseId: unknown, id: unknown, page: unknown) => {
+    requireCase(caseId);
+    if (typeof id !== 'string' || !findCsv.get(caseId, id) || findPendingCase.get(caseId)) throw new Error('Evidence not found.');
+    if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 0) throw new Error('Invalid CSV page.');
+    return readCsvPage(caseId, id, page);
+  });
+
   ipcMain.handle('evidence:remove', async (_event, caseId: unknown, id: unknown) => {
     requireCase(caseId);
     if (typeof id !== 'string') throw new Error('Evidence not found.');
     if (find.get(caseId, id)) {
+      if (findCsv.get(caseId, id) && chatBusy(caseId)) throw new Error('Wait for the chat calculation to finish, then try again.');
       markForRemoval.run(id);
       await processing.cancel(caseId, id);
       finishRemoval(caseId, id);

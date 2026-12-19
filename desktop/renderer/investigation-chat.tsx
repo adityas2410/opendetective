@@ -342,7 +342,8 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                   <p>{outgoing.message.text.trim()}</p>
                 </li>
                 {outgoing.error === undefined ? (
-                  <li className="chat-turn-status muted"><p role="status">{progressText(outgoing.progress)}</p></li>
+                  <li className="chat-turn-status muted"><p role="status">{progressText(outgoing.progress)}</p>
+                    <button type="button" className="secondary" onClick={() => void window.investigationChat.cancel(caseId, chatId, outgoing.message.id).catch(failure => setError(chatError(failure)))}>Cancel</button></li>
                 ) : (
                   <li className="chat-turn-status">
                     <p role="alert">{outgoing.error}</p>

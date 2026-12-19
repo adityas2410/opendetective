@@ -69,5 +69,6 @@ export interface ProcessingApi {
   details(caseId: string, evidenceId: string): Promise<ProcessedChunk[]>;
   approve(caseId: string, batchId: string, jobIds: string[]): Promise<void>;
   retry(caseId: string, evidenceId: string): Promise<void>;
+  cancel(caseId: string, evidenceId: string): Promise<void>;
   onChange(listener: (caseId: string) => void): () => void;
 }

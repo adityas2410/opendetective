@@ -1,6 +1,7 @@
 """Validated, read-only DuckDB queries over selected case CSV stores."""
 
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Timer
@@ -120,7 +121,7 @@ def run_csv_query(directory: Path, sources: list[dict], sql: str, *, intermediat
     query, selected = validate_query(sql, {item["alias"] for item in mapping})
     limit = MAX_INTERMEDIATE if intermediate else MAX_RESULT
     try:
-        with TemporaryDirectory(prefix="csv-query-", dir=directory) as spill, duckdb.connect(config={
+        with TemporaryDirectory(prefix=f"csv-query-{os.getpid()}-", dir=directory) as spill, duckdb.connect(config={
             "threads": 2, "memory_limit": "768MB", "temp_directory": spill,
             "autoinstall_known_extensions": False, "autoload_known_extensions": False,
             "allow_community_extensions": False,
@@ -156,6 +157,8 @@ def run_csv_query(directory: Path, sources: list[dict], sql: str, *, intermediat
     except (duckdb.Error, OSError, ValueError) as error:
         if isinstance(error, duckdb.InterruptException):
             raise ChatError("The CSV query exceeded its execution time. Narrow the calculation and retry.") from error
-        raise ChatError(f"CSV query failed: {str(error)[:400]}") from error
+        if isinstance(error, (duckdb.BinderException, duckdb.ParserException, duckdb.ConversionException)):
+            raise ChatError(f"CSV query failed: {str(error)[:400]}") from error
+        raise ChatError("CSV query failed. Check its expressions, available memory and disk space, then retry.") from error
     return {"id": str(uuid4()), "engine": "duckdb", "code": query, "value": {"columns": columns, "rows": rows},
             "references": _references(mapping, selected, columns, rows)}

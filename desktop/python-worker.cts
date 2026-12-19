@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { app } from 'electron';
@@ -26,7 +26,22 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
   }>();
   let nextId = 0;
   let stopping = false;
-  const closed = new Promise<void>((resolve) => worker.once('close', () => resolve()));
+  const cases = new Set<string>();
+  const closed = new Promise<void>((resolve) => worker.once('close', () => {
+    if (worker.pid) {
+      for (const caseId of cases) {
+        const directory = join(dataDirectory, 'evidence', caseId);
+        try {
+          for (const entry of readdirSync(directory, { withFileTypes: true })) {
+            if (entry.isDirectory() && entry.name.startsWith(`csv-query-${worker.pid}-`)) {
+              rmSync(join(directory, entry.name), { recursive: true, force: true });
+            }
+          }
+        } catch { /* Remaining temporary files can be removed at startup. */ }
+      }
+    }
+    resolve();
+  }));
 
   function stop() {
     if (stopping) return;
@@ -93,6 +108,8 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
         return;
       }
       const id = ++nextId;
+      const caseId = (params as { caseId?: unknown }).caseId;
+      if (typeof caseId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(caseId)) cases.add(caseId);
       const timeout = setTimeout(() => fail('Timed out waiting for Python.'), timeoutMs);
       pending.set(id, {
         resolve: (result) => { clearTimeout(timeout); resolve(result); },

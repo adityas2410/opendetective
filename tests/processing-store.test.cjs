@@ -57,3 +57,19 @@ test('retry preserves completed preparation and a changed model requires fresh a
   assert.equal(database.prepare('SELECT count(*) AS n FROM evidence_chunks').get().n, 0);
   assert.equal(store.saveAnalysis('a', chunk, { searchText: '', findings: [] }), false);
 });
+
+test('canceling an active job preserves prepared chunks and rejects stale results', t => {
+  const { store, configuration, chunk } = setup(t);
+  store.enqueue('one', 'a', 'batch', configuration);
+  store.claim();
+  store.savePrepared('a', [chunk]);
+  store.approve('one', 'batch', ['a']);
+  store.claim();
+  assert.equal(store.cancel('two', 'a'), false);
+  assert.equal(store.cancel('one', 'a'), true);
+  assert.equal(store.get('a').status, 'failed');
+  assert.equal(store.saveAnalysis('a', chunk, { searchText: '', findings: [] }), false);
+  store.retry('one', 'a', configuration);
+  assert.equal(store.claim().status, 'analyzing');
+  assert.equal(store.nextChunk('a').id, chunk.id);
+});

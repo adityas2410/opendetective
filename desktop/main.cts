@@ -14,6 +14,7 @@ import { createProcessingRunner } from './processing-runner.cjs';
 import { workspaceWindows } from './csv-sandbox.cjs';
 import { providers, type CustomEndpoint, type Provider, type ProviderSettings } from './providers.js';
 import type { ChatProgress, ChatProgressEvent, Conversation } from './chat.js';
+import type { CsvPage } from './evidence.js';
 
 function requireProvider(value: unknown): asserts value is Provider {
   if (!providers.some(({ id }) => id === value)) throw new Error('Choose a supported provider.');
@@ -126,6 +127,9 @@ void app.whenReady().then(() => {
     throw error;
   }
   const chatRequests = new Map<string, string>();
+  const turnWorkers = new Map<string, { turnId: string; worker: ReturnType<typeof startPythonWorker>; canceled: boolean }>();
+  let previewWorker: ReturnType<typeof startPythonWorker> | undefined;
+  const previews = new Set<{ caseId: string; id: string }>();
   const caseColumns = 'id, title, description, createdAt, updatedAt, provider, investigationModel, embeddingModel';
   const findCase = database.prepare(`SELECT ${caseColumns} FROM cases WHERE id = ?`);
   const touchCase = database.prepare('UPDATE cases SET updatedAt = max(updatedAt, ?) WHERE id = ?');
@@ -136,12 +140,41 @@ void app.whenReady().then(() => {
     for (const window of workspaceWindows()) window.webContents.send('cases:activity', record);
   }
 
+  async function cancelPreview(caseId: string, id?: string) {
+    if (previewWorker && [...previews].some(item => item.caseId === caseId && (!id || item.id === id))) {
+      const worker = previewWorker;
+      previewWorker = undefined;
+      worker.stop();
+      await worker.closed;
+    }
+  }
+
+  async function readCsvPage(caseId: string, id: string, page: number): Promise<CsvPage> {
+    if (app.isPackaged) throw new Error('CSV preview is available in the development build.');
+    const job = processingStore.get(id);
+    if (job?.status === 'failed' && !job.prepared && job.error?.startsWith('Processing canceled')) {
+      throw new Error('CSV preparation was canceled. Retry evidence processing to open this preview.');
+    }
+    const build = !job || job.prepared || job.status === 'failed';
+    const item = { caseId, id };
+    previews.add(item);
+    const worker = previewWorker ??= startPythonWorker(app.getAppPath(), dataDirectory);
+    try {
+      return await worker('csv:page', { caseId, evidenceId: id, page, build }, build ? 900_000 : 30_000) as CsvPage;
+    } catch (error) {
+      if (previewWorker === worker) { previewWorker = undefined; worker.stop(); await worker.closed; }
+      throw error;
+    } finally { previews.delete(item); }
+  }
+
   registerEvidence(database, dataDirectory, (caseId) => [...chatRequests.values()].includes(caseId), notifyActivity,
     requireImportConfiguration, {
       enqueue: (caseId, id, batchId, configuration) => processingStore.enqueue(caseId, id, batchId, configuration),
       schedule: (caseId) => { notifyProcessing(caseId); processingRunner?.schedule(); },
-      cancel: async (caseId, id) => { await processingRunner?.cancel(caseId, id); },
-    });
+      cancel: async (caseId, id) => {
+        await Promise.all([processingRunner?.cancel(caseId, id), cancelPreview(caseId, id)]);
+      },
+    }, readCsvPage);
   const processingStore = createProcessingStore(database);
   const chatStore = createChatStore(database, dataDirectory);
   const availableCase = database.prepare(`
@@ -277,28 +310,51 @@ void app.whenReady().then(() => {
     processingRunner?.schedule();
   });
 
+  ipcMain.handle('processing:cancel', async (_event, caseId: unknown, id: unknown) => {
+    requireCase(caseId);
+    if (typeof id !== 'string') throw new Error('Evidence not found.');
+    if (!processingStore.cancel(caseId, id)) return;
+    notifyProcessing(caseId);
+    await processingRunner?.cancel(caseId, id);
+    processingRunner?.schedule();
+  });
+
   async function chat(method: string, caseId: unknown, chatId: unknown, params = {},
     onProgress?: (progress: ChatProgress) => void, approvedEvidence?: readonly string[]) {
     requireCase(caseId);
     if (typeof chatId !== 'string' || !chatStore.has(caseId, chatId)) throw new Error('Chat not found in this case.');
     if (!requestPython) throw new Error('Chat is available in the development build.');
     if (chatRequests.has(chatId)) throw new Error('Wait for the current request in this chat to finish.');
+    const turn = method === 'chat:send' ? { turnId: (params as { turnId: string }).turnId,
+      worker: startPythonWorker(app.getAppPath(), dataDirectory), canceled: false } : undefined;
     chatRequests.set(chatId, caseId);
+    if (turn) turnWorkers.set(chatId, turn);
     try {
       const catalog = method === 'chat:load' ? undefined : chatEvidence.all(caseId)
         .filter((file) => approvedEvidence === undefined || approvedEvidence.includes(file.id as string));
       // One send can now run the whole evidence loop, including up to 15 model calls.
-      const result = await requestPython(method, { caseId, chatId, ...params, catalog },
-        method === 'chat:send' ? 240_000 : undefined, onProgress) as Conversation;
+      const result = await (turn?.worker ?? requestPython)(method, { caseId, chatId, ...params, catalog },
+        method === 'chat:send' ? 900_000 : undefined, onProgress) as Conversation;
       if (method === 'chat:send') {
         touchCase.run(new Date().toISOString(), caseId);
         notifyActivity(caseId);
       }
       return result;
+    } catch (failure) {
+      if (turn?.canceled) throw new Error('Request canceled. Retry to continue.');
+      throw failure;
     } finally {
+      if (turn) { turn.worker.stop(); await turn.worker.closed; turnWorkers.delete(chatId); }
       chatRequests.delete(chatId);
     }
   }
+
+  ipcMain.handle('chat:cancel', async (_event, caseId: unknown, chatId: unknown, turnId: unknown) => {
+    requireCase(caseId);
+    if (typeof chatId !== 'string' || chatRequests.get(chatId) !== caseId) return;
+    const turn = turnWorkers.get(chatId);
+    if (turn && turn.turnId === turnId) { turn.canceled = true; turn.worker.stop(); await turn.worker.closed; }
+  });
 
   ipcMain.handle('chat:list', (_event, caseId: unknown) => {
     requireCase(caseId);

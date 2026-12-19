@@ -163,6 +163,8 @@ textarea { display: block; resize: vertical; }
 .preview-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .preview-controls label { margin: 0; }
 .preview-controls select { font: inherit; }
+.csv-row-jump { display: flex; align-items: center; gap: 8px; }
+.csv-row-jump input { width: 115px; min-width: 0; }
 .image-preview { display: block; height: auto; margin-inline: auto; }
 .image-preview-frame { container-type: size; }
 .preview-media { display: flex; flex-direction: column; height: 100%; }

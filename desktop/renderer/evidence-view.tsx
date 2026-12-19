@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { parse } from 'csv-parse/browser/esm/sync';
-import { citationPosition, evidenceFormats, type EvidenceApi, type EvidenceCitation, type EvidenceRecord } from '../evidence';
+import { citationPosition, evidenceFormats, type CsvPage, type EvidenceApi, type EvidenceCitation, type EvidenceRecord } from '../evidence';
 import { ConfirmationDialog } from './confirmation-dialog';
 
 const PdfPreview = lazy(() => import('./pdf-preview'));
@@ -13,42 +12,76 @@ declare global {
 
 type Preview =
   | { kind: 'pdf'; bytes: Uint8Array }
-  | { kind: 'csv'; rows: string[][] }
   | { kind: 'txt'; text: string }
   | { kind: 'image'; url: string };
 
-function CsvPreview({ rows, citation, visible }: { rows: string[][]; citation?: EvidenceCitation; visible: boolean }) {
-  const [page, setPage] = useState(0);
-  const citedRow = useRef<HTMLTableRowElement>(null);
-  const size = 100;
-  const start = page * size;
-  const end = Math.min(start + size, rows.length);
+function CsvPreview({ caseId, fileId, citation, visible }: { caseId: string; fileId: string; citation?: EvidenceCitation; visible: boolean }) {
   const target = citation ? citationPosition('csv', citation) : undefined;
+  const [page, setPage] = useState(() => Math.floor(((target ?? 1) - 1) / 100));
+  const [result, setResult] = useState<Exclude<CsvPage, { pending: true }>>();
+  const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [rowInput, setRowInput] = useState('');
+  const [selectedRow, setSelectedRow] = useState<number>();
+  const citedRow = useRef<HTMLTableRowElement>(null);
+  const highlighted = selectedRow ?? target;
 
   useEffect(() => {
-    if (target !== undefined && target <= rows.length) setPage(Math.floor((target - 1) / size));
-  }, [citation, rows.length, target]);
+    if (target !== undefined) { setSelectedRow(undefined); setPage(Math.floor((target - 1) / 100)); }
+  }, [target]);
+
+  useEffect(() => {
+    let active = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    setResult(undefined);
+    setError('');
+    function load() {
+      void window.evidence.csvPage(caseId, fileId, page).then(value => {
+        if (!active) return;
+        if ('pending' in value) retry = setTimeout(load, 750);
+        else setResult(value);
+      }).catch((failure: unknown) => {
+        if (active) setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : 'Could not load CSV records.');
+      });
+    }
+    load();
+    return () => { active = false; clearTimeout(retry); };
+  }, [caseId, fileId, page, revision]);
 
   useEffect(() => {
     if (visible) citedRow.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
-  }, [citation, page, visible]);
+  }, [highlighted, result, visible]);
 
-  if (!rows.length) return <p className="muted">This CSV is empty.</p>;
-
+  if (error) return <div><p role="alert">{error}</p><button className="secondary" onClick={() => setRevision(value => value + 1)}>Retry preview</button></div>;
+  if (!result) return <p role="status">Preparing CSV rows…</p>;
+  const start = result.page * 100;
+  const end = start + result.rows.length;
   return (
     <>
-      {target !== undefined && target > rows.length && <p role="status">The cited row is outside this file.</p>}
+      {target !== undefined && target > result.total && <p role="status">The cited row is outside this file.</p>}
       <div className="preview-controls">
-        <button className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous Rows</button>
-        <span>Rows {start + 1}–{end} of {rows.length}</span>
-        <button className="secondary" disabled={end === rows.length} onClick={() => setPage(page + 1)}>Next Rows</button>
+        <button className="secondary" disabled={result.page === 0} onClick={() => setPage(result.page - 1)}>Previous Rows</button>
+        <span>Rows {start + 1}–{end} of {result.total.toLocaleString()}</span>
+        <button className="secondary" disabled={end >= result.total} onClick={() => setPage(result.page + 1)}>Next Rows</button>
+        <form className="csv-row-jump" onSubmit={event => {
+          event.preventDefault();
+          const row = Number(rowInput);
+          if (Number.isSafeInteger(row) && row >= 1 && row <= result.total) {
+            setSelectedRow(row);
+            setPage(Math.floor((row - 1) / 100));
+          }
+        }}>
+          <input aria-label="Go to CSV row" type="number" min="1" max={result.total} required value={rowInput}
+            onChange={event => setRowInput(event.target.value)} />
+          <button className="secondary" type="submit">Go to row</button>
+        </form>
       </div>
       <div className="table-scroll">
         <table aria-label="CSV contents">
           <tbody>
-            {rows.slice(start, end).map((row, index) => (
-              <tr key={start + index} ref={start + index + 1 === target ? citedRow : undefined}
-                className={start + index + 1 === target ? 'cited-row' : undefined}>
+            {result.rows.map((row, index) => (
+              <tr key={start + index} ref={start + index + 1 === highlighted ? citedRow : undefined}
+                className={start + index + 1 === highlighted ? 'cited-row' : undefined}>
                 <th scope="row">{start + index + 1}</th>
                 {row.map((cell, column) => <td key={column}>{cell}</td>)}
               </tr>
@@ -137,6 +170,7 @@ function FilePreview({ caseId, file, citation, visible, removeDisabled, onRemove
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (file.format === 'csv') return;
     let active = true;
     let url: string | undefined;
     void window.evidence.read(caseId, file.id).then((bytes) => {
@@ -145,12 +179,6 @@ function FilePreview({ caseId, file, citation, visible, removeDisabled, onRemove
         case 'pdf':
           setPreview({ kind: 'pdf', bytes });
           break;
-        case 'csv': {
-          const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-          const rows = parse(text, { bom: true, relax_column_count: true }) as string[][];
-          setPreview({ kind: 'csv', rows });
-          break;
-        }
         case 'txt':
           setPreview({ kind: 'txt', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) });
           break;
@@ -164,7 +192,7 @@ function FilePreview({ caseId, file, citation, visible, removeDisabled, onRemove
         setError('This evidence file is no longer available in this case.');
       } else if (failure instanceof Error && failure.message.includes('32 MiB preview limit')) {
         setError('The original is saved, but this file exceeds the 32 MiB preview limit.');
-      } else if (file.format === 'csv' || file.format === 'txt') {
+      } else if (file.format === 'txt') {
         setError('Could not preview this file. Check that it is valid UTF-8.');
       } else {
         setError('Could not read the stored file.');
@@ -185,13 +213,13 @@ function FilePreview({ caseId, file, citation, visible, removeDisabled, onRemove
           disabled={removeDisabled} onClick={onRemove}>Remove</button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!preview && !error && <p role="status">Loading preview…</p>}
+      {file.format !== 'csv' && !preview && !error && <p role="status">Loading preview…</p>}
       {preview?.kind === 'pdf' && (
         <Suspense fallback={<p role="status">Loading PDF viewer…</p>}>
           <PdfPreview bytes={preview.bytes} citation={citation} />
         </Suspense>
       )}
-      {preview?.kind === 'csv' && <CsvPreview rows={preview.rows} citation={citation} visible={visible} />}
+      {file.format === 'csv' && <CsvPreview caseId={caseId} fileId={file.id} citation={citation} visible={visible} />}
       {preview?.kind === 'txt' && <TextPreview text={preview.text} citation={citation} visible={visible} />}
       {preview?.kind === 'image' && !error && <ImagePreview url={preview.url} name={file.name}
         onError={() => setError('Could not display this image. The file may be damaged.')} />}

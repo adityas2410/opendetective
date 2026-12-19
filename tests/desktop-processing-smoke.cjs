@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { app, BrowserWindow, dialog } = require('electron');
 const { randomUUID } = require('node:crypto');
-const { mkdtempSync, writeFileSync } = require('node:fs');
+const { mkdtempSync, mkdirSync, writeFileSync, existsSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const root = resolve(__dirname, '..');
@@ -15,12 +15,14 @@ writeFileSync(files[1], 'Item,Count\nA,5\nB,12\n');
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files });
 let workerIndex = 0;
 let failed = false;
+let canceledOnce = false;
 const calls = [];
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const mock = require('../dist/main/python-worker.cjs');
 mock.startPythonWorker = () => {
   const worker = ++workerIndex;
   let close;
+  let rejectActive;
   const closed = new Promise(resolve => { close = resolve; });
   const request = async (method, params = {}) => {
     calls.push({ worker, method, params });
@@ -28,7 +30,14 @@ mock.startPythonWorker = () => {
     if (method === 'cases:models') return { investigation: [{id: 'test-flash-lite', name: 'Small test model'}], embedding: [{id: 'test-embedding', name: 'Test embedding'}] };
     if (method === 'chat:load') return { provider: 'gemini', model: 'test-flash-lite', messages: [] };
     if (method === 'chat:models') return [{ id: 'test-flash-lite', name: 'Small test model' }];
-    if (method === 'chat:send') return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai', text: 'Synthetic reply'}] };
+    if (method === 'chat:send') {
+      if (params.message === 'Cancel this calculation' && !canceledOnce) {
+        canceledOnce = true;
+        return new Promise((_resolve, reject) => { rejectActive = reject; });
+      }
+      return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai', text: 'Synthetic reply'}] };
+    }
+    if (method === 'csv:page') return { page: params.page, total: 201, rows: Array.from({ length: params.page === 2 ? 1 : 100 }, (_, i) => [`Row ${params.page * 100 + i + 1}`]) };
     if (method === 'processing:prepare') {
       await wait(250);
       return [{ id: randomUUID(), evidenceId: params.evidenceId, index: 0, kind: params.source.format === 'csv' ? 'csv' : 'text', text: 'Synthetic evidence excerpt', start: 1, end: 1 }];
@@ -40,7 +49,7 @@ mock.startPythonWorker = () => {
     }
     throw new Error(`Unexpected request ${method}`);
   };
-  return Object.assign(request, { stop: close, closed });
+  return Object.assign(request, { stop: () => { rejectActive?.(new Error('Worker stopped')); close(); }, closed });
 };
 require('../dist/main/main.cjs');
 async function until(check, label) {
@@ -76,6 +85,12 @@ app.whenReady().then(async () => {
   await until(() => button('Retry'), 'retry UI');
   await until(async () => (await list()).every(j => j.status === 'complete'), 'complete after retry');
   await until(async () => /2 of 2 analyzed/.test(await body()), 'summary updated');
+  await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('totals.csv')); if (row) row.click(); return !!row })()`), 'open CSV');
+  await until(async () => /Rows 1–100 of 201/.test(await body()), 'first CSV page');
+  assert(await button('Next Rows'));
+  await until(async () => /Rows 101–200 of 201/.test(await body()), 'second CSV page');
+  assert(await button('Next Rows'));
+  await until(async () => /Rows 201–201 of 201/.test(await body()), 'last CSV page');
   assert(await button('Knowledge Graph'));
   assert.match(await body(), /2 of 2 analyzed/);
   const done = await list();
@@ -92,10 +107,23 @@ app.whenReady().then(async () => {
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
   assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, 2);
   assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'processing:analyze').worker);
+  await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Cancel this calculation'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+  await until(() => button('Send'), 'send cancelable turn');
+  await until(() => button('Send message'), 'approve cancelable turn');
+  await until(() => canceledOnce, 'turn started');
+  await until(() => button('Cancel'), 'cancel running calculation');
+  await until(async () => /Request canceled/.test(await body()), 'canceled status');
   window.reload();
   await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'case reopen');
   await until(async () => /2 of 2 analyzed/.test(await body()), 'retained status');
-  console.log('PASS: import, approval, failure and retry, graph tab progress, saved analysis, hosted chat scope, separate worker and reopened case');
+  const csv = done.find(job => job.format === 'csv');
+  const derived = join(profile, 'evidence', record.id, `csv-${csv.id}`);
+  mkdirSync(derived, { recursive: true });
+  writeFileSync(join(derived, 'data.duckdb'), 'synthetic store');
+  await run(`window.evidence.remove(${JSON.stringify(record.id)}, ${JSON.stringify(csv.id)})`);
+  assert.equal(existsSync(derived), false);
+  assert.equal(existsSync(files[1]), true);
+  console.log('PASS: import, approval, failure and retry, paginated CSV preview, chat cancellation, saved analysis, derived store removal and reopened case');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); });
 setTimeout(() => { console.error('Smoke test timed out'); app.exit(1); }, 60000).unref();

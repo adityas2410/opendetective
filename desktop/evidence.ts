@@ -43,9 +43,12 @@ export interface EvidenceApi {
   list(caseId: string): Promise<EvidenceRecord[]>;
   import(caseId: string): Promise<{ files: EvidenceRecord[]; errors: string[] }>;
   read(caseId: string, evidenceId: string): Promise<Uint8Array>;
+  csvPage(caseId: string, evidenceId: string, page: number): Promise<CsvPage>;
   remove(caseId: string, evidenceId: string): Promise<void>;
   onChange(listener: (event: EvidenceChange) => void): () => void;
 }
+
+export type CsvPage = { pending: true } | { page: number; total: number; rows: string[][] };
 
 export type EvidenceChange =
   | { caseId: string; kind: 'importing'; name: string; position: number; total: number }

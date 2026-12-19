@@ -8,7 +8,6 @@
     "start": "npm run build && electron ."
   },
   "dependencies": {
-    "csv-parse": "^7.0.3",
     "pdfjs-dist": "^6.5.438",
     "pyodide": "0.29.3",
     "react": "^19.0.0",
