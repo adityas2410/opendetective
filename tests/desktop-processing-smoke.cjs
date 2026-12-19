@@ -29,9 +29,8 @@ mock.startPythonWorker = () => {
     if (method === 'providers:environment') return ['gemini', 'openai'];
     if (method === 'cases:models') {
       if (params.provider === 'openai') return { investigation: [
-        { id: 'gpt-5.6-luna', name: 'gpt-5.6-luna', imageInput: true, toolCalling: true, structuredOutput: true },
+        { id: 'gpt-5.6-luna', name: 'gpt-5.6-luna' },
         { id: 'unknown-model', name: 'unknown-model' },
-        { id: 'partial-model', name: 'partial-model', imageInput: false, toolCalling: true },
       ], embedding: [{ id: 'text-embedding-3-small', name: 'text-embedding-3-small' }] };
       return { investigation: [{id: 'test-flash-lite', name: 'Small test model'}], embedding: [{id: 'test-embedding', name: 'Test embedding'}] };
     }
@@ -78,11 +77,9 @@ app.whenReady().then(async () => {
   const select = (id, value) => run(`(() => { const field = document.getElementById(${JSON.stringify(id)}); const option = field && [...field.options].find(o => o.value === ${JSON.stringify(value)} && !o.disabled); if (!option) return false; field.value = option.value; field.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
   await until(() => select('case-provider', 'openai'), 'OpenAI provider');
   await until(() => select('case-investigation-model', 'gpt-5.6-luna'), 'documented model');
-  await until(async () => /Images: Supported · Tool calling: Supported · Structured output: Supported/.test(await body()), 'known model capabilities');
+  assert(!/Not reported|Tool calling:|Structured output:|Images:/.test(await body()));
   assert(await select('case-investigation-model', 'unknown-model'));
-  await until(() => run('!document.querySelector(".case-model-capabilities")'), 'unknown capabilities omitted');
-  assert(await select('case-investigation-model', 'partial-model'));
-  await until(async () => (await run('document.querySelector(".case-model-capabilities")?.textContent')) === 'Images: Unavailable · Tool calling: Supported', 'partial capabilities');
+  assert(!/Not reported|Tool calling:|Structured output:|Images:/.test(await body()));
   assert(await button('Cancel'));
   const record = await run(`window.cases.create({ title: 'Processing smoke test', description: 'Synthetic inventory check', provider: 'gemini', investigationModel: 'test-flash-lite', embeddingModel: 'test-embedding' })`);
   window.reload();

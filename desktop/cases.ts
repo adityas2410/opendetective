@@ -12,9 +12,6 @@ export interface CaseModelConfiguration {
 export interface CaseModel {
   id: string;
   name: string;
-  imageInput?: boolean;
-  toolCalling?: boolean;
-  structuredOutput?: boolean;
 }
 
 export interface CaseModelCatalog {

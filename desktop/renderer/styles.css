@@ -57,7 +57,6 @@ textarea { display: block; resize: vertical; }
 .case-model-fields select { width: 100%; padding: 10px 12px; font: inherit; color: inherit; background: #101519; border: 1px solid #52636c; border-radius: 6px; }
 .case-model-fields input[readonly] { color: #acb8c0; }
 .case-model-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.case-model-fields .case-model-capabilities { font-size: .85rem; margin: 8px 0 0; }
 .case-model-fields [role="status"], .case-model-fields [role="alert"] { margin: 10px 0 0; }
 .processing-panel { margin: 12px 0 4px; padding: 10px; border: 1px solid #39464d; border-radius: 8px; }
 .processing-toggle { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; }

@@ -31,13 +31,10 @@ class CaseModelCatalogTests(unittest.TestCase):
             result = model_catalog.list_case_models("openai", Path("unused"), "synthetic-key")
         self.assertEqual([model["id"] for model in result["investigation"]], ["gpt-5-unknown", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-6.1-terra"])
         self.assertEqual([model["id"] for model in result["embedding"]], ["text-embedding-3-small"])
-        self.assertEqual(result["investigation"][0], {"id": "gpt-5-unknown", "name": "gpt-5-unknown"})
-        for model in result["investigation"][1:]:
-            self.assertTrue(model["imageInput"])
-            self.assertTrue(model["toolCalling"])
-            self.assertTrue(model["structuredOutput"])
+        self.assertEqual(result["investigation"], [{"id": model, "name": model} for model in
+                         ("gpt-5-unknown", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-6.1-terra")])
 
-    def test_openrouter_uses_separate_embedding_catalog_and_capabilities(self):
+    def test_openrouter_uses_separate_embedding_catalog_and_filters_chat_models(self):
         requests = []
 
         def respond(request):
@@ -58,8 +55,7 @@ class CaseModelCatalogTests(unittest.TestCase):
         with patch.object(model_catalog, "OpenAI", side_effect=client):
             result = model_catalog.list_case_models("openrouter", Path("unused"), "synthetic-key")
         self.assertEqual(requests, [("GET", "/api/v1/models"), ("GET", "/api/v1/embeddings/models")])
-        self.assertEqual(result["investigation"], [{"id": "vendor/vision", "name": "Vision", "imageInput": True,
-                                                      "toolCalling": True, "structuredOutput": True}])
+        self.assertEqual(result["investigation"], [{"id": "vendor/vision", "name": "Vision"}])
         self.assertEqual(result["embedding"], [{"id": "vendor/embed", "name": "Embed"}])
 
     def test_ollama_uses_model_capabilities_and_excludes_cloud(self):
@@ -74,7 +70,7 @@ class CaseModelCatalogTests(unittest.TestCase):
 
         with patch.object(model_catalog, "endpoint_client", side_effect=lambda _: DefaultHttpxClient(transport=MockTransport(respond))):
             result = model_catalog.list_case_models("ollama", Path("unused"))
-        self.assertEqual(result["investigation"], [{"id": "chat:latest", "name": "chat:latest", "imageInput": True, "toolCalling": True}])
+        self.assertEqual(result["investigation"], [{"id": "chat:latest", "name": "chat:latest"}])
         self.assertEqual(result["embedding"], [{"id": "embed:latest", "name": "embed:latest"}])
 
     def test_provider_without_embedding_catalog_is_rejected(self):

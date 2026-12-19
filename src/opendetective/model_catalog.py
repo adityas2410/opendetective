@@ -13,26 +13,8 @@ from .chat import (
 
 CASE_PROVIDERS = {"gemini", "openai", "openrouter", "ollama"}
 
-# These exact IDs have provider-documented image input, function calling and
-# structured output. The model catalog endpoints do not publish these flags.
-DOCUMENTED_FULL_FEATURE_MODELS = {
-    "gemini-3.1-flash-lite", "gemini-3.5-flash-lite",
-    # https://developers.openai.com/api/docs/models/gpt-5.4-mini
-    "gpt-5.4-mini", "gpt-5.4-mini-2026-03-17",
-    # https://developers.openai.com/api/docs/models/gpt-5.6-luna
-    "gpt-5.6-luna",
-    "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra",
-}
-
-
-def model_entry(model_id: str, name: str | None = None, **capabilities) -> dict:
-    return {"id": model_id, "name": name or model_id, **capabilities}
-
-
-def documented_features(model_id: str) -> dict:
-    if model_id in DOCUMENTED_FULL_FEATURE_MODELS:
-        return {"imageInput": True, "toolCalling": True, "structuredOutput": True}
-    return {}
+def model_entry(model_id: str, name: str | None = None) -> dict:
+    return {"id": model_id, "name": name or model_id}
 
 
 def gemini_models(key: str) -> dict:
@@ -46,8 +28,7 @@ def gemini_models(key: str) -> dict:
                 embedding.append(model_entry(model_id, name))
             if ("generateContent" in actions and is_chat_model("gemini", model_id)
                     and {"transcribe", "translate", "robotics", "computer"}.isdisjoint(model_id.lower().split("-"))):
-                # The catalog describes endpoints, not individual generation features.
-                investigation.append(model_entry(model_id, name, **documented_features(model_id)))
+                investigation.append(model_entry(model_id, name))
     return {"investigation": investigation, "embedding": embedding}
 
 
@@ -58,8 +39,7 @@ def openai_models(key: str) -> dict:
             if model.id.startswith("text-embedding-"):
                 embedding.append(model_entry(model.id))
             elif is_chat_model("openai", model.id):
-                # OpenAI's list endpoint supplies IDs but no feature flags.
-                investigation.append(model_entry(model.id, **documented_features(model.id)))
+                investigation.append(model_entry(model.id))
     return {"investigation": investigation, "embedding": embedding}
 
 
@@ -72,15 +52,7 @@ def openrouter_models(key: str) -> dict:
                 continue
             if not is_chat_model("openrouter", model.id):
                 continue
-            parameters = getattr(model, "supported_parameters", None)
-            inputs = architecture.get("input_modalities")
-            capabilities = {}
-            if isinstance(inputs, list):
-                capabilities["imageInput"] = "image" in inputs
-            if isinstance(parameters, list):
-                capabilities["toolCalling"] = "tools" in parameters
-                capabilities["structuredOutput"] = "structured_outputs" in parameters or "response_format" in parameters
-            investigation.append(model_entry(model.id, getattr(model, "name", None), **capabilities))
+            investigation.append(model_entry(model.id, getattr(model, "name", None)))
         result = client.get("/embeddings/models", cast_to=object)
         for model in result["data"]:
             embedding.append(model_entry(model["id"], model.get("name")))
@@ -103,8 +75,7 @@ def ollama_models() -> dict:
             if "embedding" in capabilities:
                 embedding.append(model_entry(model_id))
             if "completion" in capabilities:
-                investigation.append(model_entry(model_id, imageInput="vision" in capabilities,
-                                                  toolCalling="tools" in capabilities))
+                investigation.append(model_entry(model_id))
     return {"investigation": investigation, "embedding": embedding}
 
 
