@@ -124,7 +124,8 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
                       </p>
                     ))}
                     {chunk.computations.map((computation) => <details key={computation.id}>
-                      <summary>CSV computation</summary><pre>{computation.code}</pre><pre>{JSON.stringify(computation.value, null, 2)}</pre>
+                      <summary>{computation.engine === 'duckdb' ? 'DuckDB query' : 'Python computation'}</summary>
+                      {computation.query && <pre>{computation.query}</pre>}<pre>{computation.code}</pre><pre>{JSON.stringify(computation.value, null, 2)}</pre>
                     </details>)}
                   </details>
                 ))}

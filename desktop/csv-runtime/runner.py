@@ -22,10 +22,10 @@ def load_table(path, source_id):
         base = (header[index] if index < len(header) else f"extra_column_{index + 1}") or f"column_{index + 1}"
         name = base
         suffix = 2
-        while name in used:
+        while name.casefold() in used:
             name = f"{base}_{suffix}"
             suffix += 1
-        used.add(name)
+        used.add(name.casefold())
         columns.append(name)
     table = pd.DataFrame([record + [None] * (width - len(record)) for record in records], columns=columns)
     table["__source_id__"] = source_id
@@ -39,6 +39,10 @@ def main(request):
     namespace = {"pd": pd, "tables": tables}
     if len(tables) == 1:
         namespace["df"] = next(iter(tables.values()))
+    if "dataset" in request:
+        dataset = request["dataset"]
+        namespace["df"] = pd.DataFrame(dataset["rows"], columns=dataset["columns"])
+        namespace["source_references"] = request["sourceReferences"]
     # The host validates structured results and row references. Discard ordinary
     # prints so the model receives only its deliberately selected output.
     with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):

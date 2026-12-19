@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import duckdb
+from filelock import FileLock, Timeout
 
 from .chat_sources import ChatError
 
@@ -116,21 +117,26 @@ def ensure_csv_store(source: Path) -> CsvStore:
     if target.is_file():
         return _read_metadata(target)
     folder.mkdir(exist_ok=True)
-    temporary = folder / f"build-{uuid4()}.duckdb"
     try:
-        _build(source, temporary, evidence_id)
-        if not target.exists():
+        with FileLock(folder / "build.lock", timeout=900):
+            if target.is_file():
+                return _read_metadata(target)
+            # No other builder is active; discard abandoned work from an interrupted import.
+            for file in folder.glob("build-*.duckdb*"):
+                if file.is_file():
+                    file.unlink()
+            temporary = folder / f"build-{uuid4()}.duckdb"
             try:
+                _build(source, temporary, evidence_id)
                 temporary.replace(target)
-            except OSError:
-                if not target.exists():
-                    raise
-        return _read_metadata(target)
+                return _read_metadata(target)
+            finally:
+                for file in (temporary, Path(str(temporary) + ".wal")):
+                    file.unlink(missing_ok=True)
+    except Timeout as error:
+        raise ChatError("Another operation is preparing this CSV. Wait for it to finish, then retry.") from error
     except (OSError, ValueError, csv.Error, duckdb.Error) as error:
         raise ChatError("Could not prepare the CSV for local analysis. Check its format and available disk space.") from error
-    finally:
-        for file in (temporary, Path(str(temporary) + ".wal")):
-            file.unlink(missing_ok=True)
 
 
 def csv_profile(path: Path) -> tuple[str, int]:

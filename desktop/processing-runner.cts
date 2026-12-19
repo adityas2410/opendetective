@@ -31,7 +31,7 @@ export function createProcessingRunner(store: Store, projectDirectory: string, d
     const input = { caseId: job.caseId, evidenceId: job.id, source, embeddingModel: embeddingModel(job.caseId) };
     if (job.status === 'preparing') {
       worker ??= startPythonWorker(projectDirectory, dataDirectory);
-      const result = await worker('processing:prepare', input, 180_000) as EvidenceChunk[];
+      const result = await worker('processing:prepare', input, source.format === 'csv' ? 900_000 : 180_000) as EvidenceChunk[];
       if (canceled !== job.id && !stopped) store.savePrepared(job.id, result);
       return;
     }
@@ -41,7 +41,7 @@ export function createProcessingRunner(store: Store, projectDirectory: string, d
     if (canceled === job.id || stopped || store.get(job.id)?.status !== 'analyzing') return;
     worker ??= startPythonWorker(projectDirectory, dataDirectory);
     const result = await worker('processing:analyze', { ...input, chunk, provider: job.provider, model: job.model,
-      description: job.description, ...credentials }, chunk.kind === 'csv' ? 480_000 : 240_000) as ChunkAnalysis;
+      description: job.description, ...credentials }, chunk.kind === 'csv' ? 900_000 : 240_000) as ChunkAnalysis;
     if (canceled !== job.id && !stopped && store.saveAnalysis(job.id, chunk, result)
         && store.get(job.id)?.status === 'complete') clearCheckpoint(job.caseId, job.id);
   }

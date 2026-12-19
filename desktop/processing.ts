@@ -45,6 +45,8 @@ export interface EvidenceFinding {
 export interface CsvComputation {
   id: string;
   code: string;
+  engine?: 'duckdb' | 'pandas';
+  query?: string;
   value: unknown;
   references: { id: string; start: number; end: number }[];
 }

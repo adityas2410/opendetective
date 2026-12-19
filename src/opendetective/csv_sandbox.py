@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from .chat_sources import ChatError
 from .evidence_processing import csv_profile
+from .csv_query import run_csv_query
 
 
 MAX_INPUT = 32 * 1024 * 1024
@@ -22,7 +23,10 @@ Preserve these columns for filtering and joins. Set result to a JSON-compatible 
 "end": row}]} with the source rows or ranges used. Keep results small. No other files or network
 are available. Never copy large datasets into the result. Example reference for a nonempty single
 table: {"id": str(df["__source_id__"].iloc[0]), "start": int(df["__source_row__"].min()),
-"end": int(df["__source_row__"].max())}. Set result directly; ordinary print output is discarded."""
+"end": int(df["__source_row__"].max())}. Set result directly; ordinary print output is discarded.
+For large files supply an optional read-only DuckDB query over the selected file_1, file_2 aliases
+to produce a bounded intermediate DataFrame df. Its source_references variable contains the
+original evidence ranges. Use a query for filtering, grouping or joining large files before pandas."""
 
 
 def execute_sandbox(payload: dict) -> dict:
@@ -40,11 +44,11 @@ def execute_sandbox(payload: dict) -> dict:
     return result
 
 
-def run_csv_analysis(directory: Path, sources: list[dict], code: str) -> dict:
+def run_csv_analysis(directory: Path, sources: list[dict], code: str, query: str | None = None) -> dict:
     if not isinstance(code, str) or not 0 < len(code.strip()) <= MAX_CODE:
         raise ChatError("Enter a bounded Python computation for the CSV evidence.")
-    if not sources or len(sources) > 8:
-        raise ChatError("Choose up to eight CSV files in the current case.")
+    if not sources:
+        raise ChatError("Choose CSV files in the current case.")
     files = []
     size = 0
     limits = {}
@@ -55,19 +59,27 @@ def run_csv_analysis(directory: Path, sources: list[dict], code: str) -> dict:
         if source["format"] != "csv" or source_id in limits or not path.is_file() or path.resolve().parent != directory.resolve():
             raise ChatError("A selected CSV file is unavailable in this case.")
         try:
-            if path.stat().st_size > MAX_INPUT - size:
-                raise ChatError("CSV analysis supports up to 32 MiB of selected evidence per calculation.")
-            with path.open("rb") as stream:
-                data = stream.read(MAX_INPUT - size + 1)
-            size += len(data)
-            if size > MAX_INPUT:
-                raise ChatError("CSV analysis supports up to 32 MiB of selected evidence per calculation.")
             _, limits[source_id] = csv_profile(path)
+            if query is None:
+                if len(sources) > 8 or path.stat().st_size > MAX_INPUT - size:
+                    raise ChatError("Use query_csv or the analyze_csv query argument for datasets above the 32 MiB Python transfer limit.")
+                with path.open("rb") as stream:
+                    data = stream.read(MAX_INPUT - size + 1)
+                size += len(data)
+                if size > MAX_INPUT:
+                    raise ChatError("Use query_csv or the analyze_csv query argument for datasets above the 32 MiB Python transfer limit.")
+                files.append({"id": source_id, "data": base64.b64encode(data).decode("ascii")})
         except OSError as error:
             raise ChatError("A selected CSV file is unavailable in this case.") from error
         names.setdefault(source["name"], []).append(source_id)
-        files.append({"id": source_id, "data": base64.b64encode(data).decode("ascii")})
-    result = execute_sandbox({"files": files, "code": code})
+    if query is not None:
+        selected = run_csv_query(directory, sources, query, intermediate=True)
+        scoped = {reference["id"] for reference in selected["references"]}
+        limits = {key: value for key, value in limits.items() if key in scoped}
+        payload = {"files": [], "code": code, "dataset": selected["value"], "sourceReferences": selected["references"]}
+    else:
+        payload = {"files": files, "code": code}
+    result = execute_sandbox(payload)
     references = result.get("references")
     if "value" not in result or not isinstance(references, list) or not 1 <= len(references) <= 128:
         raise ChatError("Return computed values with supporting original CSV row references.")
@@ -81,4 +93,5 @@ def run_csv_analysis(directory: Path, sources: list[dict], code: str) -> dict:
         if source_id not in limits or type(start) is not int or type(end) is not int or not 1 <= start <= end <= limits[source_id]:
             raise ChatError("A CSV computation cited rows outside the selected evidence.")
         verified.append({"id": source_id, "start": start, "end": end})
-    return {"id": str(uuid4()), "code": code, "value": result["value"], "references": verified}
+    return {"id": str(uuid4()), "engine": "pandas", "code": code, "value": result["value"], "references": verified,
+            **({"query": selected["code"]} if query is not None else {})}

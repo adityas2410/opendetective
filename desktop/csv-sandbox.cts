@@ -14,16 +14,22 @@ export function workspaceWindows() {
   return BrowserWindow.getAllWindows().filter(window => !sandboxWindows.has(window));
 }
 
-type CsvRequest = { code: string; files: { id: string; data: string }[] };
+type CsvRequest = { code: string; files: { id: string; data: string }[];
+  dataset?: { columns: string[]; rows: unknown[][] };
+  sourceReferences?: { id: string; start: number; end: number }[] };
 
 export async function runCsvSandbox(request: CsvRequest, signal: AbortSignal, timeoutMs = 45_000,
   maximumMemoryKB = memoryLimitKB): Promise<unknown> {
   if (signal.aborted) throw new Error('CSV analysis canceled.');
   if (typeof request?.code !== 'string' || !request.code.trim() || request.code.length > 12_000 ||
-      !Array.isArray(request.files) || !request.files.length || request.files.length > 8 ||
+      !Array.isArray(request.files) || request.files.length > 8 ||
+      (!request.files.length && !request.dataset) || (request.files.length > 0 && Boolean(request.dataset)) ||
       request.files.some(file => typeof file?.id !== 'string' || typeof file.data !== 'string' || !/^[\da-f-]{36}$/i.test(file.id)) ||
-      request.files.reduce((size, file) => size + Buffer.byteLength(file.data, 'base64'), 0) > maxInput) {
-    throw new Error('CSV analysis supports up to eight files and 32 MiB of selected evidence per calculation.');
+      request.files.reduce((size, file) => size + Buffer.byteLength(file.data, 'base64'), 0) > maxInput ||
+      (request.dataset && (!Array.isArray(request.dataset.columns) || !Array.isArray(request.dataset.rows) ||
+        !request.dataset.columns.every(column => typeof column === 'string') ||
+        !Array.isArray(request.sourceReferences) || Buffer.byteLength(JSON.stringify(request.dataset)) > maxInput))) {
+    throw new Error('Select a bounded Python calculation or filter the dataset with DuckDB first.');
   }
   const directory = join(__dirname, '../csv-sandbox');
   const assets = new Set<string>(JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8')));

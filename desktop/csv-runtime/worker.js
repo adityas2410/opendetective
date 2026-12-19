@@ -10,7 +10,8 @@ self.onmessage = async ({ data: request }) => {
       runtime.FS.writeFile(path, Uint8Array.from(atob(file.data), char => char.charCodeAt(0)));
     }
     const runner = await fetch('runner.py').then(response => response.text());
-    runtime.globals.set('request_json', JSON.stringify({ ids: request.files.map(file => file.id), code: request.code }));
+    runtime.globals.set('request_json', JSON.stringify({ ids: request.files.map(file => file.id), code: request.code,
+      dataset: request.dataset, sourceReferences: request.sourceReferences }));
     const result = runtime.runPython(runner);
     self.postMessage(result);
   } catch (error) {
