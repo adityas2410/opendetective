@@ -9,6 +9,7 @@ from langchain_core.tools import StructuredTool
 from .chat_sources import ChatError
 from .csv_sandbox import MAX_INPUT, TOOL_DESCRIPTION, run_csv_analysis
 from .csv_query import QUERY_DESCRIPTION, run_csv_query, table_mapping
+from .model_errors import CSV_MODEL_ERROR, provider_status, rejected_feature, request_too_large
 
 
 def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict],
@@ -25,7 +26,7 @@ def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict],
     try:
         bound = model.bind_tools(tools)
     except Exception as error:
-        raise ChatError("The selected model cannot use the CSV analysis tool. Choose a tool-capable model.") from error
+        raise ChatError(CSV_MODEL_ERROR) from error
     scope = [{"id": item["id"], "name": item["name"], "alias": item["alias"], "columns": item["store"].columns,
               "records": item["store"].total - 1, "sizeBytes": (directory / item["id"]).stat().st_size}
              for item in table_mapping(directory, sources)]
@@ -45,7 +46,14 @@ def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict],
     last_error = ""
     tool_calls = 0
     for count in range(1, maximum_calls + 1):
-        response = invoke(bound, messages)
+        try:
+            response = invoke(bound, messages)
+        except ChatError as error:
+            if rejected_feature(error, "tools"):
+                raise ChatError(CSV_MODEL_ERROR) from error
+            if provider_status(error) in (400, 422) and not request_too_large(error):
+                raise ChatError("The provider rejected the CSV tool request. Check that the model supports tool calling, change models if needed, and retry.") from error
+            raise
         if not response.tool_calls:
             if not require_computation or computations:
                 return response, computations, count
@@ -77,4 +85,6 @@ def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict],
                 "return the final requested answer with original row citations.\n" + json.dumps(results, ensure_ascii=False))
             response = invoke(model, [*initial[:-1], final])
             return response, computations, count + 1
+    if require_computation and not computations and not tool_calls:
+        raise ChatError("The selected model did not call the tools required for CSV analysis. Change to a model that supports tool calling, then retry.")
     raise ChatError(last_error or "The CSV analysis reached its model call limit. Retry with a smaller question.")

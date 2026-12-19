@@ -9,6 +9,7 @@ from uuid import uuid4
 from PIL import Image
 from pypdf import PdfWriter
 from langchain_core.messages import AIMessage
+from langchain_google_genai.chat_models import GoogleAPIError
 
 from opendetective.chat_sources import ChatError
 from opendetective.evidence_processing import EvidenceTextSplitter, estimated_tokens, prepare_evidence
@@ -109,3 +110,43 @@ class EvidencePreparationTests(unittest.TestCase):
         self.assertEqual(result["searchText"], "A red square")
         self.assertTrue(adapter.call_args.args[3])
         self.assertEqual(model.invoke.call_args.args[0][-1].content[-1]["type"], "image")
+
+    def test_unsupported_features_tell_investigator_to_change_model_and_retry(self):
+        image = io.BytesIO()
+        Image.new("RGB", (4, 4), "red").save(image, format="PNG")
+        pdf = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        writer.write(pdf)
+        for format_, data, provider_message, expected in (
+            ("png", image.getvalue(), "This model does not support image inputs", "supports images or PDFs"),
+            ("pdf", pdf.getvalue(), "PDF input is not supported", "supports images or PDFs"),
+            ("csv", b"Amount\n12\n8\n", "This model does not support tool calling", "supports tool calling"),
+        ):
+            with self.subTest(format=format_):
+                source = self.source(format_, data)
+                chunk = prepare_evidence(self.directory, source, "small")[0]
+                model = Mock()
+                model.bind_tools.return_value = model
+                model.invoke.side_effect = GoogleAPIError(code=400, response_json={"error": {"message": provider_message, "status": "INVALID_ARGUMENT"}})
+                request = {"source": source, "chunk": chunk, "provider": "gemini", "model": "gemini-small",
+                           "description": "Check the evidence", "apiKey": "synthetic"}
+                with patch("opendetective.evidence_analysis.chat_model", return_value=model):
+                    with self.assertRaisesRegex(ChatError, f"Change to a model that {expected}.*retry"):
+                        analyze_chunk(self.directory, request, self.directory / ".env")
+
+    def test_csv_quota_and_missing_tool_calls_produce_distinct_errors(self):
+        source = self.source("csv", b"Amount\n12\n8\n")
+        chunk = prepare_evidence(self.directory, source, "small")[0]
+        request = {"source": source, "chunk": chunk, "provider": "gemini", "model": "gemini-small",
+                   "description": "Check the total", "apiKey": "synthetic"}
+        model = Mock()
+        model.bind_tools.return_value = model
+        model.invoke.side_effect = GoogleAPIError(code=429, response_json={"error": {"message": "Quota exceeded", "status": "RESOURCE_EXHAUSTED"}})
+        with patch("opendetective.evidence_analysis.chat_model", return_value=model):
+            with self.assertRaisesRegex(ChatError, "rate limit or insufficient quota"):
+                analyze_chunk(self.directory, request, self.directory / ".env")
+            model.invoke.side_effect = None
+            model.invoke.return_value = AIMessage(content='{"summary":"No tool used","findings":[]}')
+            with self.assertRaisesRegex(ChatError, "did not call the tools.*Change to a model.*retry"):
+                analyze_chunk(self.directory, request, self.directory / ".env")

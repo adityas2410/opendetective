@@ -23,6 +23,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from openai import DefaultHttpxClient, OpenAI
 
 from .chat_sources import MEDIA_TYPES, ChatError, Evidence, Excerpt, ReadRequest, location, read_excerpt
+from .model_errors import provider_status, rejected_feature, request_too_large, VISUAL_MODEL_ERROR
 
 
 PROVIDERS = {
@@ -559,19 +560,15 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
         try:
             response = model.invoke(messages)
         except Exception as error:
-            status = (getattr(error, "status_code", None) or getattr(error, "code", None)
-                      or getattr(error.__cause__, "code", None))
+            status = provider_status(error)
             # Providers can count visual inputs differently. Never log a request or its evidence.
-            description = str(error).lower()
-            if status == 413 or (status in (None, 400, 422) and any(phrase in description for phrase in (
-                "context_length_exceeded", "maximum context", "context window", "input token count", "too many tokens",
-                "request too large", "payload too large", "payload size exceeds", "maximum file size",
-                "request entity too large",
-            ))):
+            if request_too_large(error):
                 raise ChatError(
                     f"This request is too large for the selected model on {name}. "
                     "Ask for a smaller page, row, or line range, select fewer files, or choose a model with more context."
                 ) from error
+            if media and rejected_feature(error, "media"):
+                raise ChatError(VISUAL_MODEL_ERROR) from error
             if status == 404:
                 raise ChatError(f"{name} could not find this model. Choose another model.") from error
             if status == 429:
@@ -585,7 +582,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
                     "Try again, or switch models if the error continues."
                 ) from error
             if status in (400, 422) and media:
-                raise ChatError(f"{name} rejected the media. Check the selected model's file input support.") from error
+                raise ChatError(f"{name} rejected the visual evidence. Check the file or change to a model that supports its input type, then retry.") from error
             if status == 400:
                 raise ChatError(f"{name} rejected the chat request.") from error
             print(f"{name} request failed ({type(error).__name__}).", file=sys.stderr)

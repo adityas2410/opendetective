@@ -73,6 +73,28 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(result["messages"][-1]["citations"][0]["id"], source["id"])
         run.assert_called_once()
 
+    def test_case_chat_recommends_model_change_for_rejected_csv_tools(self):
+        source = self.source("Accounts.csv", b"Amount\n12\n8\n")
+        self.model.bind_tools.return_value = self.model
+        self.model.invoke.side_effect = GoogleAPIError(code=400, response_json={"error": {
+            "message": "The selected model does not support tool calling", "status": "INVALID_ARGUMENT"}})
+        with self.assertRaisesRegex(chat.ChatError, "Change to a model that supports tool calling, then retry"):
+            chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
+                "method": "chat:send", "message": "Total @Accounts.csv", "provider": "gemini", "model": "gemini-test",
+                "mentions": [source["id"]], "catalog": self.catalog, "csvTools": True,
+            }, self.folder / ".env")
+
+    def test_case_chat_recommends_model_change_for_rejected_pdf_input(self):
+        pdf = PdfWriter()
+        pdf.add_blank_page(width=100, height=100)
+        content = BytesIO()
+        pdf.write(content)
+        source = self.source("Scanned.pdf", content.getvalue())
+        self.model.invoke.side_effect = GoogleAPIError(code=400, response_json={"error": {
+            "message": "PDF input is not supported by this model", "status": "INVALID_ARGUMENT"}})
+        with self.assertRaisesRegex(chat.ChatError, "Change to a model that supports images or PDFs.*retry"):
+            self.turn("chat:send", "Read @Scanned.pdf", [source["id"]])
+
     def test_added_providers_can_discover_models_and_send_through_case_chat(self):
         for provider, model, base in (
             ("anthropic", "claude-example", None),

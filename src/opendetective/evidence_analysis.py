@@ -9,6 +9,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from .chat import chat_model, provider_key, is_chat_model, parse_decision
 from .chat_sources import ChatError, location, read_excerpt
 from .csv_agent import csv_tool_loop
+from .model_errors import provider_status, rejected_feature, request_too_large, VISUAL_MODEL_ERROR
 
 
 ANALYSIS_PROMPT = """You are reviewing one piece of evidence in an investigation.
@@ -107,15 +108,19 @@ def invoke_analysis(model, messages: list, provider: str, media: bool):
         limit = {"max_output_tokens": 2500} if provider == "gemini" else {"max_tokens": 2500}
         return model.invoke(messages, **limit)
     except Exception as error:
-        status = getattr(error, "status_code", None) or getattr(error, "code", None) or getattr(error.__cause__, "code", None)
+        status = provider_status(error)
         if status == 429:
             message = "The model provider reported a rate limit or insufficient quota. Retry later."
         elif status in (401, 403):
             message = "The model provider denied access. Check the configured API key and model."
+        elif request_too_large(error):
+            message = "This evidence exceeds the selected model's input limit. Choose a model with a larger input limit and retry."
+        elif media and rejected_feature(error, "media"):
+            message = VISUAL_MODEL_ERROR
         elif status == 404:
             message = "The investigation model is unavailable. Choose another case model and retry."
-        elif status in (400, 413, 422) and media:
-            message = "The selected model rejected the visual evidence. Choose a compatible multimodal model and retry."
+        elif status in (400, 422) and media:
+            message = "The provider rejected the visual evidence. Check the file or change to a model that supports its input type, then retry."
         else:
             message = "The investigation model could not analyze this evidence. Check its connection and retry."
         raise ChatError(message) from error
