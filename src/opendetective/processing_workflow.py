@@ -26,7 +26,7 @@ def stage_workflow(directory: Path, request: dict, env_file: Path) -> object:
     if request.get("evidenceId") != evidence_id or not (directory / evidence_id).is_file():
         raise ChatError("Evidence is no longer available for processing.")
     if method == "processing:prepare":
-        identity = [method, evidence_id, request["embeddingModel"]]
+        identity = [method, evidence_id, request["embeddingModel"], request.get("preparationVersion", 1)]
 
         def run_stage(_state):
             return {"result": prepare_evidence(directory, source, request["embeddingModel"])}

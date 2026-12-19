@@ -73,3 +73,29 @@ test('canceling an active job preserves prepared chunks and rejects stale result
   assert.equal(store.claim().status, 'analyzing');
   assert.equal(store.nextChunk('a').id, chunk.id);
 });
+
+test('refresh older unapproved CSV preparation without reprocessing completed evidence', t => {
+  const { database, store, configuration, chunk } = setup(t);
+  database.exec("UPDATE evidence SET format = 'csv'");
+  store.enqueue('one', 'a', 'batch', configuration);
+  store.enqueue('two', 'b', 'batch', configuration);
+  store.claim();
+  store.savePrepared('a', [{ ...chunk, kind: 'csv' }, { ...chunk, id: 'a:1', index: 1, kind: 'csv' }]);
+  store.claim();
+  const second = { ...chunk, id: 'b:0', evidenceId: 'b', kind: 'csv' };
+  store.savePrepared('b', [second]);
+  store.approve('two', 'batch', ['b']);
+  store.claim();
+  store.saveAnalysis('b', second, { searchText: 'saved', findings: [] });
+  database.exec('UPDATE evidence_processing_jobs SET preparationVersion = 1');
+  const reopened = createProcessingStore(database);
+  assert.equal(reopened.get('a').status, 'queued');
+  assert.equal(reopened.get('a').approved, false);
+  assert.deepEqual(reopened.details('one', 'a'), []);
+  assert.equal(reopened.get('b').status, 'complete');
+  assert.equal(reopened.details('two', 'b')[0].searchText, 'saved');
+  reopened.claim();
+  reopened.savePrepared('a', [{ ...chunk, kind: 'csv' }]);
+  assert.equal(reopened.get('a').total, 1);
+  assert.equal(createProcessingStore(database).get('a').status, 'awaiting approval');
+});

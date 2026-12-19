@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { CaseProvider } from './cases.js';
-import type { ChunkAnalysis, EvidenceChunk, ProcessedChunk, ProcessingJob, ProcessingStatus } from './processing.js';
+import { preparationVersion, type ChunkAnalysis, type EvidenceChunk, type ProcessedChunk, type ProcessingJob, type ProcessingStatus } from './processing.js';
 
 interface JobConfiguration {
   provider: CaseProvider;
@@ -24,6 +24,7 @@ export function createProcessingStore(database: DatabaseSync) {
       status TEXT NOT NULL CHECK (status IN ('queued','preparing','awaiting approval','analyzing','complete','failed')),
       approved INTEGER NOT NULL CHECK (approved IN (0,1)),
       prepared INTEGER NOT NULL DEFAULT 0 CHECK (prepared IN (0,1)),
+      preparationVersion INTEGER NOT NULL DEFAULT 1,
       completed INTEGER NOT NULL DEFAULT 0,
       total INTEGER NOT NULL DEFAULT 0,
       error TEXT,
@@ -61,6 +62,27 @@ export function createProcessingStore(database: DatabaseSync) {
   if (!database.prepare('PRAGMA table_info(evidence_chunks)').all().some((row) => row.name === 'computations')) {
     database.exec("ALTER TABLE evidence_chunks ADD COLUMN computations TEXT NOT NULL DEFAULT '[]'");
   }
+  if (!database.prepare('PRAGMA table_info(evidence_processing_jobs)').all().some(row => row.name === 'preparationVersion')) {
+    database.exec('ALTER TABLE evidence_processing_jobs ADD COLUMN preparationVersion INTEGER NOT NULL DEFAULT 1');
+  }
+  // Refresh local-only preparations after a change to the analysis plan. Any approved or
+  // partially analyzed file retains its saved work and scope.
+  const pendingPreparations = database.prepare(`SELECT j.id, j.preparationVersion, e.format
+    FROM evidence_processing_jobs j JOIN evidence e ON e.id = j.id
+    WHERE j.status = 'awaiting approval' AND j.approved = 0 AND j.completed = 0 AND j.prepared = 1`).all();
+  const stalePreparations = pendingPreparations.filter(row => Number(row.preparationVersion) < preparationVersion(row.format as ProcessingJob['format']));
+  if (stalePreparations.length) {
+    const removeChunks = database.prepare('DELETE FROM evidence_chunks WHERE evidenceId = ?');
+    const reset = database.prepare("UPDATE evidence_processing_jobs SET prepared = 0, total = 0, status = 'queued', error = NULL WHERE id = ?");
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      for (const { id } of stalePreparations) { removeChunks.run(id); reset.run(id); }
+      database.exec('COMMIT');
+    } catch (failure) {
+      database.exec('ROLLBACK');
+      throw failure;
+    }
+  }
   const active = `j.id NOT IN (SELECT id FROM pending_evidence_removals)
     AND j.caseId NOT IN (SELECT caseId FROM pending_case_deletions)`;
   const selection = `SELECT j.id, j.caseId, j.batchId, e.name, e.format, j.provider, j.model, j.description,
@@ -74,7 +96,7 @@ export function createProcessingStore(database: DatabaseSync) {
     SELECT id, caseId, ?, ?, ?, ?, 'queued', ?, ?, ? FROM evidence WHERE id = ? AND caseId = ?`);
   const stage = database.prepare('UPDATE evidence_processing_jobs SET status = ?, error = ?, updatedAt = ? WHERE id = ?');
   const attempt = database.prepare('UPDATE evidence_processing_jobs SET attempts = attempts + 1 WHERE id = ?');
-  const setPrepared = database.prepare(`UPDATE evidence_processing_jobs SET prepared = 1, total = ?,
+  const setPrepared = database.prepare(`UPDATE evidence_processing_jobs SET prepared = 1, total = ?, preparationVersion = ?,
     status = CASE WHEN approved = 1 THEN 'queued' ELSE 'awaiting approval' END, updatedAt = ? WHERE id = ?`);
   const addChunk = database.prepare(`INSERT INTO evidence_chunks
     (id, evidenceId, chunkIndex, kind, text, start, end, sourceOffset) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -138,11 +160,12 @@ export function createProcessingStore(database: DatabaseSync) {
     },
     savePrepared(id: string, prepared: EvidenceChunk[]) {
       return transaction(() => {
-        if (get(id)?.status !== 'preparing') return false;
+        const job = get(id);
+        if (job?.status !== 'preparing') return false;
         if (!prepared.length || prepared.some((chunk) => chunk.evidenceId !== id)) throw new Error('Invalid prepared evidence.');
         for (const chunk of prepared) addChunk.run(chunk.id, id, chunk.index, chunk.kind, chunk.text,
           chunk.start, chunk.end, chunk.offset ?? null);
-        setPrepared.run(prepared.length, now(), id);
+        setPrepared.run(prepared.length, preparationVersion(job.format), now(), id);
         return true;
       });
     },

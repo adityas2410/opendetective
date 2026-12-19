@@ -49,6 +49,15 @@ class EvidencePreparationTests(unittest.TestCase):
         self.assertIn('"dataRecords": 2', chunks[0]["text"])
         self.assertNotIn("Long\nname", chunks[0]["text"])
 
+    def test_csv_profile_is_one_analysis_even_above_text_chunk_budget(self):
+        header = ','.join(f'column_{number}' for number in range(12))
+        source = self.source("csv", (header + '\n' + ','.join(['123'] * 12) + '\n').encode())
+        chunks = prepare_evidence(self.directory, source, "small", chunk_tokens=60)
+        self.assertEqual(len(chunks), 1)
+        self.assertGreater(estimated_tokens(chunks[0]["text"]), 60)
+        self.assertEqual((chunks[0]["start"], chunks[0]["end"]), (1, 2))
+        self.assertEqual(len(json.loads(chunks[0]["text"])["columns"]), 12)
+
     def test_pdf_media_pages_preserve_page_numbers(self):
         writer = PdfWriter()
         writer.add_blank_page(width=100, height=100)
@@ -76,6 +85,16 @@ class EvidencePreparationTests(unittest.TestCase):
         result = stage_workflow(self.directory, request, self.directory / ".env")
         with patch("opendetective.processing_workflow.prepare_evidence", side_effect=AssertionError("already prepared")):
             self.assertEqual(stage_workflow(self.directory, request, self.directory / ".env"), result)
+
+    def test_changed_preparation_version_ignores_old_checkpoint(self):
+        source = self.source("csv", b"Amount\n12\n8\n")
+        request = {"method": "processing:prepare", "source": source, "evidenceId": source["id"],
+                   "embeddingModel": "small", "preparationVersion": 1}
+        with patch("opendetective.processing_workflow.prepare_evidence", return_value=["old plan"]):
+            self.assertEqual(stage_workflow(self.directory, request, self.directory / ".env"), ["old plan"])
+        result = stage_workflow(self.directory, {**request, "preparationVersion": 2}, self.directory / ".env")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["kind"], "csv")
 
     def test_analysis_validates_locations_and_caches_result_without_credentials(self):
         source = self.source("txt", b"First line\nSecond line")

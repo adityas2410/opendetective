@@ -110,8 +110,9 @@ def prepare_evidence(directory: Path, source: Evidence, embedding_model: str, *,
                         append("media", "", number, number)
         elif format_ == "csv":
             profile, last_row = csv_profile(path)
-            for content, offset in splitter.split(profile):
-                append("csv", content, 1, last_row, offset)
+            # The CSV tools operate on the complete dataset. Analyze its profile once;
+            # searchable findings can be split later when the embedding index is built.
+            append("csv", profile, 1, last_row)
         elif format_ in ("png", "jpg", "jpeg", "webp"):
             with Image.open(path) as image:
                 image.verify()

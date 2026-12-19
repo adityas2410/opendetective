@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CaseProvider } from './cases.js';
-import type { ChunkAnalysis, EvidenceChunk, ProcessingJob } from './processing.js';
+import { preparationVersion, type ChunkAnalysis, type EvidenceChunk, type ProcessingJob } from './processing.js';
 import { startPythonWorker } from './python-worker.cjs';
 import type { createProcessingStore } from './processing-store.cjs';
 
@@ -31,7 +31,8 @@ export function createProcessingRunner(store: Store, projectDirectory: string, d
     const input = { caseId: job.caseId, evidenceId: job.id, source, embeddingModel: embeddingModel(job.caseId) };
     if (job.status === 'preparing') {
       worker ??= startPythonWorker(projectDirectory, dataDirectory);
-      const result = await worker('processing:prepare', input, source.format === 'csv' ? 900_000 : 180_000) as EvidenceChunk[];
+      const result = await worker('processing:prepare', { ...input, preparationVersion: preparationVersion(source.format) },
+        source.format === 'csv' ? 900_000 : 180_000) as EvidenceChunk[];
       if (canceled !== job.id && !stopped) store.savePrepared(job.id, result);
       return;
     }
