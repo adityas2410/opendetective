@@ -43,6 +43,7 @@ export function createProcessingStore(database: DatabaseSync) {
       sourceOffset INTEGER,
       analyzed INTEGER NOT NULL DEFAULT 0 CHECK (analyzed IN (0,1)),
       searchText TEXT NOT NULL DEFAULT '',
+      computations TEXT NOT NULL DEFAULT '[]',
       UNIQUE(evidenceId, chunkIndex)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS evidence_findings (
@@ -57,6 +58,9 @@ export function createProcessingStore(database: DatabaseSync) {
     UPDATE evidence_processing_jobs SET status = CASE WHEN prepared = 1 AND approved = 0 THEN 'awaiting approval'
       ELSE 'queued' END WHERE status IN ('preparing','analyzing');
   `);
+  if (!database.prepare('PRAGMA table_info(evidence_chunks)').all().some((row) => row.name === 'computations')) {
+    database.exec("ALTER TABLE evidence_chunks ADD COLUMN computations TEXT NOT NULL DEFAULT '[]'");
+  }
   const active = `j.id NOT IN (SELECT id FROM pending_evidence_removals)
     AND j.caseId NOT IN (SELECT caseId FROM pending_case_deletions)`;
   const selection = `SELECT j.id, j.caseId, j.batchId, e.name, e.format, j.provider, j.model, j.description,
@@ -75,12 +79,12 @@ export function createProcessingStore(database: DatabaseSync) {
   const addChunk = database.prepare(`INSERT INTO evidence_chunks
     (id, evidenceId, chunkIndex, kind, text, start, end, sourceOffset) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   const chunks = database.prepare(`SELECT id, evidenceId, chunkIndex AS 'index', kind, text, start, end,
-    sourceOffset AS offset, analyzed, searchText FROM evidence_chunks WHERE evidenceId = ? ORDER BY chunkIndex`);
+    sourceOffset AS offset, analyzed, searchText, computations FROM evidence_chunks WHERE evidenceId = ? ORDER BY chunkIndex`);
   const pendingChunk = database.prepare(`SELECT id, evidenceId, chunkIndex AS 'index', kind, text, start, end,
     sourceOffset AS offset FROM evidence_chunks WHERE evidenceId = ? AND analyzed = 0 ORDER BY chunkIndex LIMIT 1`);
   const chunkFindings = database.prepare('SELECT payload, provider, model FROM evidence_findings WHERE chunkId = ? ORDER BY ordinal');
   const addFinding = database.prepare('INSERT INTO evidence_findings VALUES (?, ?, ?, ?, ?, ?)');
-  const markAnalyzed = database.prepare('UPDATE evidence_chunks SET analyzed = 1, searchText = ? WHERE id = ? AND evidenceId = ? AND analyzed = 0');
+  const markAnalyzed = database.prepare('UPDATE evidence_chunks SET analyzed = 1, searchText = ?, computations = ? WHERE id = ? AND evidenceId = ? AND analyzed = 0');
   const increment = database.prepare(`UPDATE evidence_processing_jobs SET completed = completed + 1,
     status = CASE WHEN completed + 1 = total THEN 'complete' ELSE 'queued' END, updatedAt = ? WHERE id = ?`);
   const approveJob = database.prepare(`UPDATE evidence_processing_jobs SET approved = 1,
@@ -149,7 +153,7 @@ export function createProcessingStore(database: DatabaseSync) {
       return transaction(() => {
         const job = get(id);
         if (!job || job.status !== 'analyzing' || !job.approved) return false;
-        if (!markAnalyzed.run(analysis.searchText, chunk.id, id).changes) return false;
+        if (!markAnalyzed.run(analysis.searchText, JSON.stringify(analysis.computations ?? []), chunk.id, id).changes) return false;
         analysis.findings.forEach((finding, ordinal) => addFinding.run(`${chunk.id}:${ordinal}`, chunk.id,
           ordinal, JSON.stringify(finding), job.provider, job.model));
         increment.run(now(), id);
@@ -179,7 +183,7 @@ export function createProcessingStore(database: DatabaseSync) {
     },
     details(caseId: string, id: string): ProcessedChunk[] {
       if (get(id)?.caseId !== caseId) return [];
-      return chunks.all(id).map((row) => ({ ...row, analyzed: Boolean(row.analyzed),
+      return chunks.all(id).map((row) => ({ ...row, analyzed: Boolean(row.analyzed), computations: JSON.parse(row.computations as string),
         findings: chunkFindings.all(row.id).map((finding) => ({ ...JSON.parse(finding.payload as string),
           provider: finding.provider, model: finding.model })) })) as unknown as ProcessedChunk[];
     },

@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from .chat import chat_model, provider_key, is_chat_model, parse_decision
 from .chat_sources import ChatError, location, read_excerpt
+from .csv_agent import csv_tool_loop
 
 
 ANALYSIS_PROMPT = """You are reviewing one piece of evidence in an investigation.
@@ -28,7 +29,7 @@ def bounded_string(value: object, maximum: int, label: str, *, required=True) ->
     return value.strip()
 
 
-def validate_analysis(text: str, source: dict, chunk: dict) -> dict:
+def validate_analysis(text: str, source: dict, chunk: dict, computations: list | None = None) -> dict:
     data = parse_decision(text)
     summary = bounded_string(data.get("summary"), 5_000, "summary", required=chunk["kind"] != "text")
     findings = data.get("findings")
@@ -58,6 +59,12 @@ def validate_analysis(text: str, source: dict, chunk: dict) -> dict:
             if citation not in citations:
                 citations.append(citation)
         item["citations"] = citations
+        if computations:
+            matching = [computation["id"] for computation in computations if any(
+                ref["id"] == citation["id"] and ref["start"] <= citation["end"] and citation["start"] <= ref["end"]
+                for ref in computation["references"] for citation in citations)]
+            if matching:
+                item["computationIds"] = matching
         if finding["kind"] in ("entity", "relationship"):
             item["subject"] = bounded_string(finding.get("subject"), 300, "entity")
         if finding["kind"] == "relationship":
@@ -67,7 +74,7 @@ def validate_analysis(text: str, source: dict, chunk: dict) -> dict:
             item["uncertainty"] = bounded_string(finding["uncertainty"], 500, "uncertainty", required=False)
         validated.append(item)
     search_text = chunk["text"] if chunk["kind"] == "text" else "\n".join(part for part in (chunk["text"], summary) if part)
-    return {"searchText": search_text, "findings": validated}
+    return {"searchText": search_text, "findings": validated, **({"computations": computations} if computations else {})}
 
 
 def analysis_messages(directory: Path, request: dict) -> list:
@@ -118,6 +125,10 @@ def analyze_chunk(directory: Path, request: dict, env_file: Path) -> dict:
     key = request.get("apiKey") or provider_key(provider, env_file)
     model = chat_model(provider, model_id, key, media)
     messages = analysis_messages(directory, request)
+    if chunk["kind"] == "csv":
+        reply, computations, _ = csv_tool_loop(model, messages, directory, [request["source"]], env_file.parent,
+            lambda bound, current: invoke_analysis(bound, current, provider, False), require_computation=chunk["end"] > 1)
+        return validate_analysis(reply.text, request["source"], chunk, computations)
     for attempt in range(2):
         reply = invoke_analysis(model, messages, provider, media)
         try:

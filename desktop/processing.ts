@@ -39,17 +39,27 @@ export interface EvidenceFinding {
   predicate?: string;
   object?: string;
   uncertainty?: string;
+  computationIds?: string[];
+}
+
+export interface CsvComputation {
+  id: string;
+  code: string;
+  value: unknown;
+  references: { id: string; start: number; end: number }[];
 }
 
 export interface ChunkAnalysis {
   searchText: string;
   findings: EvidenceFinding[];
+  computations?: CsvComputation[];
 }
 
 export interface ProcessedChunk extends EvidenceChunk {
   analyzed: boolean;
   searchText: string;
   findings: (EvidenceFinding & { provider: CaseProvider; model: string })[];
+  computations: CsvComputation[];
 }
 
 export interface ProcessingApi {

@@ -55,6 +55,24 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(result["messages"][-1]["text"], "Hello.")
         self.assertNotIn(b"synthetic-app-key", path.read_bytes())
 
+    def test_case_chat_can_compute_csv_results_with_the_approved_tool(self):
+        source = self.source("Accounts.csv", b"Amount\n12\n8\n")
+        self.model.bind_tools.return_value = self.model
+        self.model.invoke.side_effect = [
+            AIMessage(content="", tool_calls=[{"name": "analyze_csv", "args": {"code": "result = {}"}, "id": "call1"}]),
+            decision("answer", "The total is 20 [[E1|rows 2–3]]."),
+        ]
+        computation = {"id": "calc", "code": "result = {}", "value": 20,
+                       "references": [{"id": source["id"], "start": 2, "end": 3}]}
+        with patch("opendetective.csv_agent.run_csv_analysis", return_value=computation) as run:
+            result = chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
+                "method": "chat:send", "message": "Total @Accounts.csv", "provider": "gemini", "model": "gemini-test",
+                "mentions": [source["id"]], "catalog": self.catalog, "csvTools": True,
+            }, self.folder / ".env")
+        self.assertIn("20", result["messages"][-1]["text"])
+        self.assertEqual(result["messages"][-1]["citations"][0]["id"], source["id"])
+        run.assert_called_once()
+
     def test_added_providers_can_discover_models_and_send_through_case_chat(self):
         for provider, model, base in (
             ("anthropic", "claude-example", None),

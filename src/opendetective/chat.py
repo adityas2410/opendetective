@@ -1,5 +1,6 @@
 """Case-scoped model chat with local LangGraph checkpoints."""
 
+import csv
 import json
 import os
 import re
@@ -7,7 +8,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from dotenv import dotenv_values
 from anthropic import Anthropic
@@ -673,6 +674,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
             messages = reading_messages(state)
             blocks = [{"type": "text", "text": state["read_question"]}]
             uploaded: list[Checked] = []
+            csv_sources = []
             problems = list(state["problems"])
             # Model-selected IDs must belong to this case. Skip ranges already read
             # before opening a file or building a provider payload.
@@ -683,6 +685,20 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
                     continue
                 distinct = read_requests([spec], catalog, [*state["checked"], *uploaded])
                 if not distinct:
+                    continue
+                if source["format"] == "csv" and request.get("csvTools"):
+                    from .evidence_processing import csv_profile
+                    try:
+                        profile, last = csv_profile(path.parent / str(UUID(source["id"])))
+                    except (OSError, UnicodeError, ValueError, csv.Error, ChatError):
+                        problems.append(f'Could not profile "{source["name"]}".')
+                        continue
+                    item = {"id": source["id"], "start": 1, "end": last, "name": source["name"], "format": "csv"}
+                    label = source_label(len(state["checked"]) + len(uploaded) + 1, item)
+                    blocks.extend(({"type": "text", "text": label}, {"type": "text", "text": profile[:12000]}))
+                    uploaded.append(item)
+                    if source not in csv_sources:
+                        csv_sources.append(source)
                     continue
                 try:
                     content = read_excerpt(path.parent, source, distinct[0])
@@ -700,10 +716,21 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
             checked = [*state["checked"], *uploaded]
             # Report only the case filenames whose contents are going into this model call.
             report({"stage": "checking", "files": list(dict.fromkeys(item["name"] for item in uploaded))})
-            text = invoke(state, [*messages, HumanMessage(content=blocks)],
-                          media=any(item["format"] in MEDIA_TYPES for item in uploaded))
+            media = any(item["format"] in MEDIA_TYPES for item in uploaded)
+            calls = 1
+            if csv_sources:
+                from .csv_agent import csv_tool_loop
+                from .evidence_analysis import invoke_analysis
+                provider = state["requested_provider"]
+                reply, _, calls = csv_tool_loop(adapter(state, media), [*messages, HumanMessage(content=blocks)],
+                    path.parent, csv_sources, env_file.parent,
+                    lambda bound, current: invoke_analysis(bound, current, provider, media),
+                    maximum_calls=min(4, MAX_CALLS - state["calls"]))
+                text = reply.text
+            else:
+                text = invoke(state, [*messages, HumanMessage(content=blocks)], media=media)
             return {
-                "checked": checked, "problems": problems, "calls": state["calls"] + 1,
+                "checked": checked, "problems": problems, "calls": state["calls"] + calls,
                 "requests": [], "source_search": [],
                 **decision_update(state, parse_decision(text), checked, allow_search=True),
             }
