@@ -111,7 +111,7 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
               <div className="processing-row">
                 <span title={job.name}>{job.name}</span>
                 <span className={`processing-status ${job.status === 'failed' ? 'processing-failed' : ''}`}>
-                  {statusLabel(job)}{job.total > 0 && job.status !== 'complete' ? ` · ${job.completed}/${job.total} chunks` : ''}
+                  {statusLabel(job)}{job.total > 0 && job.status !== 'complete' ? ` · ${job.completed}/${job.total} ${job.total === 1 ? 'step' : 'steps'}` : ''}
                 </span>
                 {job.prepared && <button className="secondary" type="button" aria-expanded={viewing === job.id}
                   onClick={() => { setDetails(undefined); setViewing(viewing === job.id ? undefined : job.id); }}>View analysis</button>}
@@ -124,9 +124,18 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
               {viewing === job.id && <div className="processing-details">
                 {!details ? <p className="muted">Loading analysis…</p> : details.map((chunk) => (
                   <details key={chunk.id} className="processing-chunk">
-                    <summary>{chunk.kind === 'media' ? 'Visual analysis' : chunk.kind === 'csv' ? 'CSV analysis' : 'Text chunk'} {chunk.index + 1}
-                      {' · '}{chunk.analyzed ? `${chunk.findings.length} findings` : 'Pending analysis'}</summary>
-                    {(chunk.searchText || chunk.text) && <pre>{chunk.searchText || chunk.text}</pre>}
+                    <summary>{stepLabel(job, chunk, details)} · {stepStatus(job, chunk, details)}</summary>
+                    {!chunk.analyzed && <p className="muted">{!job.approved
+                      ? 'Analysis will begin after you approve sharing this evidence.'
+                      : 'Findings will appear here when this step is complete.'}</p>}
+                    {chunk.kind === 'media' && <button type="button" className="secondary" onClick={() => onOpenCitation({
+                      id: job.id, name: job.name, start: chunk.start, end: chunk.end,
+                      location: job.format === 'pdf' ? `page ${chunk.start}` : null,
+                    })}>{job.format === 'pdf' ? `Open page ${chunk.start}` : 'Open original image'}</button>}
+                    {chunk.kind === 'text' && <><p className="muted">Extracted text</p><pre>{chunk.text}</pre></>}
+                    {chunk.kind === 'csv' && <DatasetPreview text={chunk.text} />}
+                    {chunk.analyzed && chunk.kind !== 'text' && <p>{chunk.searchText.startsWith(chunk.text)
+                      ? chunk.searchText.slice(chunk.text.length).trim() : chunk.searchText}</p>}
                     {chunk.findings.map((finding, index) => (
                       <p key={index}><strong>{finding.kind}</strong> · {finding.text}
                         {finding.uncertainty && <span className="muted"> ({finding.uncertainty})</span>}
@@ -135,7 +144,7 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
                       </p>
                     ))}
                     {chunk.computations.map((computation) => <details key={computation.id}>
-                      <summary>{computation.engine === 'duckdb' ? 'DuckDB query' : 'Python computation'}</summary>
+                      <summary>Calculation results</summary>
                       {computation.query && <pre>{computation.query}</pre>}<pre>{computation.code}</pre><pre>{JSON.stringify(computation.value, null, 2)}</pre>
                     </details>)}
                   </details>
@@ -157,6 +166,38 @@ function statusLabel(job: ProcessingJob) {
   const labels = { queued: 'Queued', preparing: 'Preparing', 'awaiting approval': 'Awaiting approval', analyzing: 'Analyzing',
     complete: 'Analyzed', failed: 'Failed' };
   return labels[job.status];
+}
+
+function stepLabel(job: ProcessingJob, chunk: ProcessedChunk, details: ProcessedChunk[]) {
+  const matching = details.filter(item => item.kind === chunk.kind && (job.format !== 'pdf' || item.start === chunk.start));
+  const part = matching.length > 1 ? ` · Part ${matching.indexOf(chunk) + 1} of ${matching.length}` : '';
+  if (chunk.kind === 'csv') return `Analyze CSV dataset${part}`;
+  if (job.format === 'pdf') return `Page ${chunk.start} · ${chunk.kind === 'media' ? 'Visual review' : 'Text review'}${part}`;
+  if (chunk.kind === 'media') return 'Review image';
+  return `Review text · ${chunk.start === chunk.end ? `Line ${chunk.start}` : `Lines ${chunk.start}–${chunk.end}`}`;
+}
+
+function stepStatus(job: ProcessingJob, chunk: ProcessedChunk, details: ProcessedChunk[]) {
+  if (chunk.analyzed) return `${chunk.findings.length} ${chunk.findings.length === 1 ? 'finding' : 'findings'} · Complete`;
+  if (!job.approved) return 'Awaiting approval';
+  const current = details.find(item => !item.analyzed) === chunk;
+  if (current && job.status === 'analyzing') return 'Analyzing…';
+  if (current && job.status === 'failed') return 'Failed';
+  return 'Waiting';
+}
+
+function DatasetPreview({ text }: { text: string }) {
+  let profile: { dataRecords: number; columns: { name: string; missing: number }[]; irregularRecords: number; extraColumns: string[] };
+  try { profile = JSON.parse(text); }
+  catch { return <><p className="muted">Dataset summary</p><pre>{text}</pre></>; }
+  if (!Array.isArray(profile.columns)) return <pre>{text}</pre>;
+  return <>
+    <p>Dataset overview · {profile.dataRecords.toLocaleString()} records · {profile.columns.length} columns</p>
+    <ul className="processing-columns">{profile.columns.map((column, index) => (
+      <li key={index}>{column.name || `Unnamed column ${index + 1}`}{column.missing > 0 && <span className="muted"> · {column.missing.toLocaleString()} missing values</span>}</li>
+    ))}</ul>
+    {profile.irregularRecords > 0 && <p>{profile.irregularRecords.toLocaleString()} records have an unexpected number of columns.</p>}
+  </>;
 }
 
 function errorMessage(failure: unknown) {

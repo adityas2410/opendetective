@@ -9,9 +9,10 @@ const profile = mkdtempSync(join(tmpdir(), 'opendetective-processing-'));
 app.setPath('userData', profile);
 app.setAppPath(root);
 app.commandLine.appendSwitch('disable-gpu');
-const files = ['sample.txt', 'totals.csv'].map(name => join(profile, name));
+const files = ['sample.txt', 'totals.csv', 'sample.png'].map(name => join(profile, name));
 writeFileSync(files[0], 'Synthetic inventory count: 17.\n');
 writeFileSync(files[1], 'Item,Count\nA,5\nB,12\n');
+writeFileSync(files[2], Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jp1sAAAAASUVORK5CYII=', 'base64'));
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files });
 let workerIndex = 0;
 let failed = false;
@@ -46,7 +47,9 @@ mock.startPythonWorker = () => {
     if (method === 'csv:page') return { page: params.page, total: 201, rows: Array.from({ length: params.page === 2 ? 1 : 100 }, (_, i) => [`Row ${params.page * 100 + i + 1}`]) };
     if (method === 'processing:prepare') {
       await wait(250);
-      return [{ id: randomUUID(), evidenceId: params.evidenceId, index: 0, kind: params.source.format === 'csv' ? 'csv' : 'text', text: 'Synthetic evidence excerpt', start: 1, end: 1 }];
+      const kind = params.source.format === 'csv' ? 'csv' : params.source.format === 'png' ? 'media' : 'text';
+      const text = kind === 'csv' ? JSON.stringify({ dataRecords: 2, columns: [{ name: 'Item', missing: 0 }, { name: 'Count', missing: 0 }], irregularRecords: 0, extraColumns: [] }) : kind === 'media' ? '' : 'Synthetic evidence excerpt';
+      return [{ id: randomUUID(), evidenceId: params.evidenceId, index: 0, kind, text, start: 1, end: 1 }];
     }
     if (method === 'processing:analyze') {
       await wait(350);
@@ -104,8 +107,20 @@ app.whenReady().then(async () => {
   window.setSize(1080, 700);
   await until(() => button('Import Evidence'), 'import button');
   const list = () => run(`window.evidenceProcessing.list(${JSON.stringify(record.id)})`);
-  await until(async () => (await list()).filter(j => j.status === 'awaiting approval').length === 2, 'local preparation');
+  await until(async () => (await list()).filter(j => j.status === 'awaiting approval').length === 3, 'local preparation');
   assert.equal(calls.filter(x => x.method === 'processing:analyze').length, 0);
+  const viewAnalysis = name => run(`(() => { const row = [...document.querySelectorAll('.processing-row')].find(row => row.innerText.includes(${JSON.stringify(name)})); const button = row && [...row.querySelectorAll('button')].find(button => button.textContent === 'View analysis'); if (button) button.click(); return !!button })()`);
+  const openStep = label => run(`(() => { const summary = [...document.querySelectorAll('.processing-chunk summary')].find(summary => summary.textContent.startsWith(${JSON.stringify(label)})); if (summary) summary.click(); return !!summary })()`);
+  await until(() => viewAnalysis('totals.csv'), 'CSV analysis details');
+  await until(() => openStep('Analyze CSV dataset'), 'CSV analysis step');
+  await until(async () => /Dataset overview · 2 records · 2 columns/.test(await body()), 'CSV dataset preview');
+  assert.match(await body(), /Analyze CSV dataset · Awaiting approval/);
+  assert.match(await body(), /0\/1 step/);
+  await until(() => viewAnalysis('sample.png'), 'image analysis details');
+  await until(() => openStep('Review image'), 'image analysis step');
+  await until(async () => /Analysis will begin after you approve sharing this evidence/.test(await body()), 'image pending explanation');
+  assert.match(await body(), /Open original image/);
+  assert(await viewAnalysis('sample.png'));
   await until(() => button('Review batch'), 'approval review');
   const scope = await run('document.querySelector("dialog[open]").innerText');
   assert.match(scope, /sample.txt/); assert.match(scope, /totals.csv/); assert.match(scope, /test-flash-lite/);
@@ -116,7 +131,7 @@ app.whenReady().then(async () => {
   await until(async () => (await list()).some(j => j.status === 'failed'), 'failed status');
   await until(() => button('Retry'), 'retry UI');
   await until(async () => (await list()).every(j => j.status === 'complete'), 'complete after retry');
-  await until(async () => /2 of 2 analyzed/.test(await body()), 'summary updated');
+  await until(async () => /3 of 3 analyzed/.test(await body()), 'summary updated');
   await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('totals.csv')); if (row) row.click(); return !!row })()`), 'open CSV');
   await until(async () => /Rows 1–100 of 201/.test(await body()), 'first CSV page');
   const previewLayout = await run(`(() => {
@@ -135,7 +150,7 @@ app.whenReady().then(async () => {
   await checkModelConfigurationScroll();
   window.setSize(1080, 700);
   assert(await button('Knowledge Graph'));
-  assert.match(await body(), /2 of 2 analyzed/);
+  assert.match(await body(), /3 of 3 analyzed/);
   const done = await list();
   const chunks = await run(`window.evidenceProcessing.details(${JSON.stringify(record.id)}, ${JSON.stringify(done[0].id)})`);
   assert.equal(chunks[0].findings[0].text, 'Inventory count verified');
@@ -148,7 +163,7 @@ app.whenReady().then(async () => {
   assert.equal(calls.filter(x => x.method === 'chat:send').length, 0);
   assert(await button('Send message'));
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
-  assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, 2);
+  assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, 3);
   assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'processing:analyze').worker);
   await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Cancel this calculation'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
   await until(() => button('Send'), 'send cancelable turn');
@@ -158,7 +173,7 @@ app.whenReady().then(async () => {
   await until(async () => /Request canceled/.test(await body()), 'canceled status');
   window.reload();
   await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'case reopen');
-  await until(async () => /2 of 2 analyzed/.test(await body()), 'retained status');
+  await until(async () => /3 of 3 analyzed/.test(await body()), 'retained status');
   const csv = done.find(job => job.format === 'csv');
   const derived = join(profile, 'evidence', record.id, `csv-${csv.id}`);
   mkdirSync(derived, { recursive: true });
