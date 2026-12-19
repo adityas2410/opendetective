@@ -5,9 +5,9 @@ import { createInterface } from 'node:readline';
 import { app } from 'electron';
 import type { ChatProgress } from './chat.js';
 
-type ProgressListener = (progress: ChatProgress) => void;
+type ProgressListener<T> = (progress: T) => void;
 
-export function startPythonWorker(projectDirectory: string, dataDirectory: string) {
+export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: string, dataDirectory: string) {
   const windows = process.platform === 'win32';
   const venvPython = join(projectDirectory, '.venv', ...(windows ? ['Scripts', 'python.exe'] : ['bin', 'python']));
   const python = existsSync(venvPython) ? venvPython : windows ? 'python' : 'python3';
@@ -20,12 +20,14 @@ export function startPythonWorker(projectDirectory: string, dataDirectory: strin
   const pending = new Map<number, {
     resolve: (result: unknown) => void;
     reject: (error: Error) => void;
-    onProgress?: ProgressListener;
+    onProgress?: ProgressListener<TProgress>;
   }>();
   let nextId = 0;
   let stopping = false;
+  const closed = new Promise<void>((resolve) => worker.once('close', () => resolve()));
 
   function stop() {
+    if (stopping) return;
     stopping = true;
     responses.close();
     worker.stdin.destroy();
@@ -65,7 +67,7 @@ export function startPythonWorker(projectDirectory: string, dataDirectory: strin
       fail(error);
     }
   });
-  function request(method: string, params = {}, timeoutMs = 60000, onProgress?: ProgressListener): Promise<unknown> {
+  function request(method: string, params = {}, timeoutMs = 60000, onProgress?: ProgressListener<TProgress>): Promise<unknown> {
     return new Promise((resolve, reject) => {
       if (stopping) {
         reject(new Error('The Python worker is unavailable. Restart OpenDetective to try again.'));
@@ -88,9 +90,10 @@ export function startPythonWorker(projectDirectory: string, dataDirectory: strin
 
   // The worker processes requests serially. Start each timeout when its request is sent.
   let queue: Promise<unknown> = Promise.resolve();
-  return (method: string, params = {}, timeoutMs?: number, onProgress?: ProgressListener) => {
+  const send = (method: string, params = {}, timeoutMs?: number, onProgress?: ProgressListener<TProgress>) => {
     const result = queue.then(() => request(method, params, timeoutMs, onProgress));
     queue = result.catch(() => undefined);
     return result;
   };
+  return Object.assign(send, { stop, closed });
 }

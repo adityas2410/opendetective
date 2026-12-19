@@ -2,6 +2,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from PIL import Image
@@ -9,6 +10,7 @@ from pypdf import PdfWriter
 
 from opendetective.chat_sources import ChatError
 from opendetective.evidence_processing import EvidenceTextSplitter, estimated_tokens, prepare_evidence
+from opendetective.processing_workflow import stage_workflow
 
 
 class EvidencePreparationTests(unittest.TestCase):
@@ -63,3 +65,10 @@ class EvidencePreparationTests(unittest.TestCase):
         bad = self.source("png", b"invalid")
         with self.assertRaisesRegex(ChatError, "Could not prepare"):
             prepare_evidence(self.directory, bad, "small")
+
+    def test_completed_preparation_checkpoint_is_reused(self):
+        source = self.source("txt", b"A synthetic note.")
+        request = {"method": "processing:prepare", "source": source, "evidenceId": source["id"], "embeddingModel": "small"}
+        result = stage_workflow(self.directory, request, self.directory / ".env")
+        with patch("opendetective.processing_workflow.prepare_evidence", side_effect=AssertionError("already prepared")):
+            self.assertEqual(stage_workflow(self.directory, request, self.directory / ".env"), result)
