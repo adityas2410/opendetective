@@ -4,6 +4,7 @@ import { remarkChatCitations } from './chat-markdown';
 import type { ChatApi, ChatModel, ChatProgress, Conversation } from '../chat';
 import type { EvidenceCitation, EvidenceRecord } from '../evidence';
 import { providers, type Provider } from '../providers';
+import { ConfirmationDialog } from './confirmation-dialog';
 
 interface Mention {
   id: string;
@@ -73,6 +74,8 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [activeOption, setActiveOption] = useState(0);
   const [outgoing, setOutgoing] = useState<{ message: SubmittedMessage; error?: string; progress?: ChatProgress }>();
+  const [sharing, setSharing] = useState<{ submitted: SubmittedMessage; scope: EvidenceRecord[]; clearDraft: boolean; provider: string; model: string }>();
+  const [checkingScope, setCheckingScope] = useState(false);
   const [error, setError] = useState('');
   const transcript = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -222,7 +225,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     }
   }
 
-  async function sendMessage(submitted: SubmittedMessage) {
+  async function sendMessage(submitted: SubmittedMessage, approvedEvidence?: string[]) {
     if (sendingRequest.current || !provider || !model) return;
     sendingRequest.current = true;
     stickToLatest.current = true;
@@ -231,7 +234,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     setError('');
     try {
       const ids = [...submitted.mentions].sort((a, b) => a.start - b.start).map(({ id }) => id);
-      setConversation(await window.investigationChat.send(caseId, chatId, provider, model, submitted.text, ids, submitted.id));
+      setConversation(await window.investigationChat.send(caseId, chatId, provider, model, submitted.text, ids, submitted.id, approvedEvidence));
       setOutgoing(undefined);
     } catch (failure) {
       setOutgoing({ message: submitted, error: chatError(failure) || 'Could not send the message.' });
@@ -241,13 +244,44 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     }
   }
 
-  function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!conversation || outgoing || sendingRequest.current || !provider || !model || !message.trim()) return;
-    void sendMessage({ id: crypto.randomUUID(), text: message, mentions });
+  function clearComposer() {
     setMessage('');
     setMentions([]);
     setMentionQuery(undefined);
+  }
+
+  async function requestSend(submitted: SubmittedMessage, clearDraft: boolean) {
+    if (checkingScope || sharing || sendingRequest.current || !provider || !model) return;
+    if (provider === 'ollama') {
+      if (clearDraft) clearComposer();
+      void sendMessage(submitted);
+      return;
+    }
+    setCheckingScope(true);
+    try {
+      const scope = await window.evidence.list(caseId);
+      setSharing({ submitted, scope, clearDraft, provider, model });
+    } catch (failure) { setError(chatError(failure)); }
+    finally { setCheckingScope(false); }
+  }
+
+  function approveSharing() {
+    if (!sharing) return;
+    const { submitted, scope, clearDraft } = sharing;
+    if (sharing.provider !== provider || sharing.model !== model) {
+      setSharing(undefined);
+      setError('The chat model changed. Review the sharing scope again.');
+      return;
+    }
+    setSharing(undefined);
+    if (clearDraft) clearComposer();
+    void sendMessage(submitted, scope.map(({ id }) => id));
+  }
+
+  function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!conversation || outgoing || sendingRequest.current || !provider || !model || !message.trim()) return;
+    void requestSend({ id: crypto.randomUUID(), text: message, mentions }, true);
   }
 
   function editMessage(submitted: SubmittedMessage) {
@@ -313,8 +347,8 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                   <li className="chat-turn-status">
                     <p role="alert">{outgoing.error}</p>
                     <div className="chat-turn-actions">
-                      <button type="button" className="secondary" disabled={!provider || !model}
-                        onClick={() => void sendMessage(outgoing.message)}>Retry</button>
+                      <button type="button" className="secondary" disabled={!provider || !model || checkingScope || Boolean(sharing)}
+                        onClick={() => void requestSend(outgoing.message, false)}>Retry</button>
                       <button type="button" className="secondary" onClick={() => editMessage(outgoing.message)}>Edit message</button>
                     </div>
                   </li>
@@ -380,7 +414,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
             placeholder="Ask a question or type @ to reference evidence"
             aria-controls={mentionQuery ? `${fieldId}-options` : undefined}
             aria-activedescendant={matches?.length ? `${fieldId}-option-${activeOption}` : undefined}
-            required disabled={Boolean(outgoing)}
+            required disabled={Boolean(outgoing) || checkingScope}
             onKeyDown={navigateMentions}
             onClick={({ currentTarget }) => updateMentionQuery(message, currentTarget.selectionStart, mentions)}
             onChange={({ currentTarget }) => changeDraft(currentTarget.value, currentTarget.selectionStart)} />
@@ -400,9 +434,12 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
             </div>
           )}
           {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={!!outgoing || !provider || !model || !message.trim()}>Send</button>
+          <button className="primary" disabled={!!outgoing || checkingScope || Boolean(sharing) || !provider || !model || !message.trim()}>Send</button>
         </form>
       )}
+      {active && sharing && <ConfirmationDialog title="Review model sharing"
+        description={`Provider: ${providers.find(({ id }) => id === sharing.provider)?.name ?? sharing.provider}\nModel: ${sharing.model}\n\nThe current message and prior chat context may be sent, along with the case file list and relevant material from:\n${sharing.scope.map(({ name }) => name).join('\n') || 'No files'}\n\nCSV computations run locally. Selected results may be sent to the model.`}
+        action="Send message" actionClass="primary" onCancel={() => setSharing(undefined)} onConfirm={approveSharing} />}
     </div>
   );
 }

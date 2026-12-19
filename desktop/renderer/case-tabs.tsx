@@ -1,13 +1,16 @@
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import type { EvidenceCitation } from '../evidence';
 import { EvidenceView } from './evidence-view';
+import { ProcessingPanel } from './processing-panel';
 
 const tabs = [
   { id: 'evidence', label: 'Evidence' },
   { id: 'knowledge-graph', label: 'Knowledge Graph' },
 ] as const;
 
-export function CaseTabs({ caseId, citation, importEnabled }: { caseId: string; citation?: EvidenceCitation; importEnabled: boolean }) {
+export function CaseTabs({ caseId, citation, importEnabled, onOpenCitation }: {
+  caseId: string; citation?: EvidenceCitation; importEnabled: boolean; onOpenCitation: (citation: EvidenceCitation) => void;
+}) {
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number]['id']>('evidence');
 
   useEffect(() => {
@@ -31,6 +34,7 @@ export function CaseTabs({ caseId, citation, importEnabled }: { caseId: string; 
 
   return (
     <>
+      <ProcessingPanel caseId={caseId} onOpenCitation={onOpenCitation} />
       <div className="case-tabs" role="tablist" aria-label="Case workspace" onKeyDown={navigate}>
         {tabs.map(({ id, label }) => (
           <button key={id} type="button" role="tab" id={`tab-${id}`}

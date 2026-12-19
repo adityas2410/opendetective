@@ -44,4 +44,11 @@ export interface EvidenceApi {
   import(caseId: string): Promise<{ files: EvidenceRecord[]; errors: string[] }>;
   read(caseId: string, evidenceId: string): Promise<Uint8Array>;
   remove(caseId: string, evidenceId: string): Promise<void>;
+  onChange(listener: (event: EvidenceChange) => void): () => void;
 }
+
+export type EvidenceChange =
+  | { caseId: string; kind: 'importing'; name: string; position: number; total: number }
+  | { caseId: string; kind: 'added'; file: EvidenceRecord }
+  | { caseId: string; kind: 'removed'; id: string }
+  | { caseId: string; kind: 'import finished' };

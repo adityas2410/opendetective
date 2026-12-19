@@ -9,6 +9,8 @@ import { registerEvidence } from './evidence-store.cjs';
 import { createChatStore } from './chat-store.cjs';
 import { startPythonWorker } from './python-worker.cjs';
 import { createProviderStore } from './provider-store.cjs';
+import { createProcessingStore } from './processing-store.cjs';
+import { createProcessingRunner } from './processing-runner.cjs';
 import { providers, type CustomEndpoint, type Provider, type ProviderSettings } from './providers.js';
 import type { ChatProgress, ChatProgressEvent, Conversation } from './chat.js';
 
@@ -131,7 +133,12 @@ void app.whenReady().then(() => {
   }
 
   registerEvidence(database, dataDirectory, (caseId) => [...chatRequests.values()].includes(caseId), notifyActivity,
-    requireImportConfiguration);
+    requireImportConfiguration, {
+      enqueue: (caseId, id, batchId, configuration) => processingStore.enqueue(caseId, id, batchId, configuration),
+      schedule: (caseId) => { notifyProcessing(caseId); processingRunner?.schedule(); },
+      cancel: async (caseId, id) => { await processingRunner?.cancel(caseId, id); },
+    });
+  const processingStore = createProcessingStore(database);
   const chatStore = createChatStore(database, dataDirectory);
   const availableCase = database.prepare(`
     SELECT id FROM cases WHERE id = ?
@@ -152,6 +159,27 @@ void app.whenReady().then(() => {
     return { custom, apiKey };
   }
 
+  function notifyProcessing(caseId: string) {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.webContents.isDestroyed()) window.webContents.send('processing:change', caseId);
+    }
+  }
+
+  function processingConfiguration(caseId: string) {
+    const record = findCase.get(caseId) as CaseRecord | undefined;
+    const configuration = record && caseModelConfiguration(record);
+    if (!configuration || !record?.description.trim()) throw new Error('Create a configured case before importing evidence.');
+    return { provider: configuration.provider, model: configuration.investigationModel, description: record.description };
+  }
+
+  const processingRunner = app.isPackaged ? undefined : createProcessingRunner(processingStore, app.getAppPath(), dataDirectory,
+    (caseId) => {
+      const record = findCase.get(caseId) as CaseRecord | undefined;
+      const configuration = record && caseModelConfiguration(record);
+      if (!configuration) throw new Error('The case model configuration is unavailable.');
+      return configuration.embeddingModel;
+    }, providerConnection, notifyProcessing);
+
   async function caseCatalog(provider: CaseProvider): Promise<CaseModelCatalog> {
     if (!requestPython) throw new Error('Model discovery is available in the development build.');
     const connection = await providerConnection(provider);
@@ -169,18 +197,12 @@ void app.whenReady().then(() => {
   }
 
   async function requireImportConfiguration(caseId: string) {
-    const record = findCase.get(caseId) as CaseRecord | undefined;
-    const configuration = record && caseModelConfiguration(record);
-    if (!configuration || !record?.description.trim()) {
-      throw new Error('Create a configured case before importing evidence.');
-    }
+    const configuration = processingConfiguration(caseId);
     const { provider } = configuration;
-    if (provider === 'ollama') return;
-    const connection = await providerConnection(provider);
-    if (!connection.apiKey && (!requestPython || !await requestPython('providers:environment-key', { provider }))) {
-      throw new Error('Connect the case provider in Settings → Model providers before importing evidence.');
-    }
+    if (!processingRunner) throw new Error('Evidence processing is available in the development build.');
+    if (provider !== 'ollama') await providerConnection(provider);
     if (providerStore.disabled(provider)) throw new Error('Connect the case provider in Settings → Model providers before importing evidence.');
+    return configuration;
   }
   ipcMain.handle('providers:status', async (): Promise<ProviderSettings> => {
     const sources = Object.fromEntries(providers.map(({ id }) => [id, providerStore.source(id)])) as ProviderSettings['sources'];
@@ -224,15 +246,43 @@ void app.whenReady().then(() => {
     if (typeof caseId !== 'string' || !availableCase.get(caseId)) throw new Error('Case not found.');
   }
 
+  ipcMain.handle('processing:list', (_event, caseId: unknown) => {
+    requireCase(caseId);
+    return processingStore.list(caseId);
+  });
+  ipcMain.handle('processing:details', (_event, caseId: unknown, id: unknown) => {
+    requireCase(caseId);
+    if (typeof id !== 'string') throw new Error('Evidence not found.');
+    return processingStore.details(caseId, id);
+  });
+  ipcMain.handle('processing:approve', (_event, caseId: unknown, batchId: unknown, ids: unknown) => {
+    requireCase(caseId);
+    if (typeof batchId !== 'string' || !Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === 'string')) {
+      throw new Error('Choose the evidence processing scope.');
+    }
+    processingStore.approve(caseId, batchId, ids);
+    notifyProcessing(caseId);
+    processingRunner?.schedule();
+  });
+  ipcMain.handle('processing:retry', async (_event, caseId: unknown, id: unknown) => {
+    requireCase(caseId);
+    if (typeof id !== 'string') throw new Error('Evidence not found.');
+    const configuration = await requireImportConfiguration(caseId);
+    processingStore.retry(caseId, id, configuration);
+    notifyProcessing(caseId);
+    processingRunner?.schedule();
+  });
+
   async function chat(method: string, caseId: unknown, chatId: unknown, params = {},
-    onProgress?: (progress: ChatProgress) => void) {
+    onProgress?: (progress: ChatProgress) => void, approvedEvidence?: readonly string[]) {
     requireCase(caseId);
     if (typeof chatId !== 'string' || !chatStore.has(caseId, chatId)) throw new Error('Chat not found in this case.');
     if (!requestPython) throw new Error('Chat is available in the development build.');
     if (chatRequests.has(chatId)) throw new Error('Wait for the current request in this chat to finish.');
     chatRequests.set(chatId, caseId);
     try {
-      const catalog = method === 'chat:load' ? undefined : chatEvidence.all(caseId);
+      const catalog = method === 'chat:load' ? undefined : chatEvidence.all(caseId)
+        .filter((file) => approvedEvidence === undefined || approvedEvidence.includes(file.id as string));
       // One send can now run the whole evidence loop, including up to 15 model calls.
       const result = await requestPython(method, { caseId, chatId, ...params, catalog },
         method === 'chat:send' ? 240_000 : undefined, onProgress) as Conversation;
@@ -274,7 +324,7 @@ void app.whenReady().then(() => {
     return requestPython('chat:models', { provider, ...await providerConnection(provider) });
   });
   ipcMain.handle('chat:send', async (event, caseId: unknown, chatId: unknown, provider: unknown, model: unknown,
-    message: unknown, mentions: unknown, turnId: unknown) => {
+    message: unknown, mentions: unknown, turnId: unknown, approvedEvidence: unknown) => {
     requireProvider(provider);
     if (!validModel(model)) {
       throw new Error('Choose a valid model.');
@@ -290,8 +340,14 @@ void app.whenReady().then(() => {
     if (typeof turnId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(turnId)) {
       throw new Error('Invalid chat message ID.');
     }
+    let approved: string[] | undefined;
+    if (provider !== 'ollama') {
+      if (!Array.isArray(approvedEvidence) || !approvedEvidence.every((id) => typeof id === 'string') ||
+          mentions.some((id) => !approvedEvidence.includes(id))) throw new Error('Review and approve the evidence sharing scope before sending.');
+      approved = approvedEvidence;
+    }
     const connection = await providerConnection(provider);
-    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId, ...connection }, (progress) => {
+    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId, csvTools: true, ...connection }, (progress) => {
       try {
         if (!event.sender.isDestroyed()) {
           event.sender.send('chat:progress', { caseId, chatId, turnId, progress } satisfies ChatProgressEvent);
@@ -299,7 +355,7 @@ void app.whenReady().then(() => {
       } catch {
         // Progress delivery must not interrupt a turn when its window has closed.
       }
-    });
+    }, approved);
   });
   const list = database.prepare(`SELECT ${caseColumns} FROM cases ORDER BY updatedAt DESC, createdAt DESC, id`);
   const insert = database.prepare(`INSERT INTO cases (${caseColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -359,8 +415,9 @@ void app.whenReady().then(() => {
     return record;
   });
 
-  app.once('will-quit', () => database.close());
+  app.once('will-quit', () => { void processingRunner?.stop(); database.close(); });
   openWindow();
+  processingRunner?.schedule();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openWindow();
   });

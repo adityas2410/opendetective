@@ -4,12 +4,27 @@ import { constants, rmSync } from 'node:fs';
 import { copyFile, mkdir, open, unlink } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { evidenceFormats, type EvidenceFormat, type EvidenceRecord } from './evidence.js';
+import { evidenceFormats, type EvidenceChange, type EvidenceFormat, type EvidenceRecord } from './evidence.js';
+import type { CaseProvider } from './cases.js';
 
 const previewLimit = 32 * 1024 * 1024;
 
+interface ImportConfiguration { provider: CaseProvider; model: string; description: string }
+interface ProcessingHooks {
+  enqueue(caseId: string, id: string, batchId: string, configuration: ImportConfiguration): void;
+  schedule(caseId: string): void;
+  cancel(caseId: string, id?: string): Promise<void>;
+}
+
+function publish(event: EvidenceChange) {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.webContents.isDestroyed()) window.webContents.send('evidence:change', event);
+  }
+}
+
 export function registerEvidence(database: DatabaseSync, dataDirectory: string, chatBusy: (caseId: string) => boolean,
-  notifyActivity: (caseId: string) => void, requireImportConfiguration: (caseId: string) => Promise<void>) {
+  notifyActivity: (caseId: string) => void, requireImportConfiguration: (caseId: string) => Promise<ImportConfiguration>,
+  processing: ProcessingHooks) {
   database.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS evidence (
@@ -82,6 +97,8 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
 
   function finishRemoval(caseId: string, id: string) {
     try {
+      const checkpoint = join(dataDirectory, 'evidence', caseId, `processing-${id}.sqlite`);
+      for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(checkpoint + suffix, { force: true });
       rmSync(join(dataDirectory, 'evidence', caseId, id), { force: true });
     } catch (error) {
       forgetRemoval.run(id);
@@ -129,23 +146,26 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
       });
       if (selection.canceled) return { files: [], errors: [] };
       requireCase(caseId);
-      await requireImportConfiguration(caseId);
-      const result = await importFiles(caseId, selection.filePaths);
+      const configuration = await requireImportConfiguration(caseId);
+      const result = await importFiles(caseId, selection.filePaths, configuration);
       if (result.files.length) notifyActivity(caseId);
       return result;
     } finally {
       importsInProgress.delete(caseId);
+      publish({ caseId, kind: 'import finished' });
     }
   });
 
-  async function importFiles(caseId: string, filePaths: string[]) {
+  async function importFiles(caseId: string, filePaths: string[], configuration: ImportConfiguration) {
     const files: EvidenceRecord[] = [];
     const errors: string[] = [];
     const directory = join(dataDirectory, 'evidence', caseId);
+    const batchId = randomUUID();
     await mkdir(directory, { recursive: true });
 
-    for (const source of filePaths) {
+    for (const [index, source] of filePaths.entries()) {
       const name = basename(source);
+      publish({ caseId, kind: 'importing', name, position: index + 1, total: filePaths.length });
       const extension = extname(name).slice(1).toLowerCase();
       if (!Object.hasOwn(evidenceFormats, extension)) {
         errors.push(`${name}: unsupported file type.`);
@@ -160,15 +180,26 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
       try {
         await copyFile(source, destination, constants.COPYFILE_EXCL);
         try {
-          insert.run(record.id, caseId, name, record.format, record.importedAt);
+          database.exec('BEGIN IMMEDIATE');
+          try {
+            insert.run(record.id, caseId, name, record.format, record.importedAt);
+            processing.enqueue(caseId, record.id, batchId, configuration);
+            database.exec('COMMIT');
+          } catch (error) {
+            database.exec('ROLLBACK');
+            throw error;
+          }
         } catch (error) {
           await unlink(destination).catch(console.error);
           throw error;
         }
-        files.push(record);
       } catch {
         errors.push(`${name}: could not save a local copy.`);
+        continue;
       }
+      files.push(record);
+      publish({ caseId, kind: 'added', file: record });
+      processing.schedule(caseId);
     }
     return { files, errors };
   }
@@ -194,17 +225,20 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     }
   });
 
-  ipcMain.handle('evidence:remove', (_event, caseId: unknown, id: unknown) => {
+  ipcMain.handle('evidence:remove', async (_event, caseId: unknown, id: unknown) => {
     requireCase(caseId);
     if (typeof id !== 'string') throw new Error('Evidence not found.');
     if (find.get(caseId, id)) {
       markForRemoval.run(id);
+      await processing.cancel(caseId, id);
       finishRemoval(caseId, id);
       notifyActivity(caseId);
+      publish({ caseId, kind: 'removed', id });
+      processing.schedule(caseId);
     }
   });
 
-  ipcMain.handle('cases:delete', (_event, caseId: unknown) => {
+  ipcMain.handle('cases:delete', async (_event, caseId: unknown) => {
     if (typeof caseId === 'string' && chatBusy(caseId)) {
       throw new Error('Wait for the chat request to finish, then try again.');
     }
@@ -212,6 +246,7 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     if (!findCase.get(caseId)) return;
     if (importsInProgress.has(caseId)) throw new Error('Wait for the evidence import to finish.');
     markCaseForDeletion.run(caseId);
+    await processing.cancel(caseId);
     finishCaseDeletion(caseId);
   });
 }

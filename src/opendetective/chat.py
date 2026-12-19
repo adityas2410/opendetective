@@ -146,6 +146,7 @@ class ChatState(MessagesState, total=False):
     requests: list[ReadRequest]
     source_search: list[str]
     checked: list[Checked]
+    csv_computations: list[dict]
     findings: list[str]
     problems: list[str]
     calls: int
@@ -595,7 +596,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
 
     def begin(state: ChatState) -> dict:
         return {
-            "checked": [], "findings": [], "problems": [],
+            "checked": [], "findings": [], "problems": [], "csv_computations": [],
             "read_question": state["draft"], "prior_findings": [], "source_search": [],
             "calls": 0,
             "answer": "", "stop": "", "error": "",
@@ -718,11 +719,12 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
             report({"stage": "checking", "files": list(dict.fromkeys(item["name"] for item in uploaded))})
             media = any(item["format"] in MEDIA_TYPES for item in uploaded)
             calls = 1
+            computations = []
             if csv_sources:
                 from .csv_agent import csv_tool_loop
                 from .evidence_analysis import invoke_analysis
                 provider = state["requested_provider"]
-                reply, _, calls = csv_tool_loop(adapter(state, media), [*messages, HumanMessage(content=blocks)],
+                reply, computations, calls = csv_tool_loop(adapter(state, media), [*messages, HumanMessage(content=blocks)],
                     path.parent, csv_sources, env_file.parent,
                     lambda bound, current: invoke_analysis(bound, current, provider, media),
                     maximum_calls=min(4, MAX_CALLS - state["calls"]))
@@ -731,6 +733,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
                 text = invoke(state, [*messages, HumanMessage(content=blocks)], media=media)
             return {
                 "checked": checked, "problems": problems, "calls": state["calls"] + calls,
+                "csv_computations": [*state.get("csv_computations", []), *computations],
                 "requests": [], "source_search": [],
                 **decision_update(state, parse_decision(text), checked, allow_search=True),
             }
@@ -762,7 +765,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
 
     def finish(state: ChatState) -> dict:
         cleared = {"draft": "", "read_question": "", "prior_findings": [], "source_search": [],
-                   "requests": [], "checked": [], "findings": [], "problems": []}
+                   "requests": [], "checked": [], "findings": [], "problems": [], "csv_computations": []}
         if state["error"]:
             return cleared
         text = state["answer"]
@@ -772,14 +775,16 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
             text += f"\n\n{state['stop']}"
         if state["problems"]:
             text += "\n\nCould not check: " + " ".join(dict.fromkeys(state["problems"]))
-        # Only the user's text and the cited reply are added to chat history.
+        reply = cited_reply(text, state["checked"], [citation for item in state["prior_findings"]
+                                                    for citation in item["citations"]])
+        if state.get("csv_computations"):
+            reply.additional_kwargs["csv_computations"] = state["csv_computations"]
         return {
             **cleared, "provider": state["requested_provider"], "model": state["requested_model"],
             "endpoint_url": (request.get("custom") or {}).get("url", ""),
             "messages": [
                 HumanMessage(content=state["draft"], id=state["turn_id"]),
-                cited_reply(text, state["checked"], [citation for item in state["prior_findings"]
-                                                     for citation in item["citations"]]),
+                reply,
             ],
         }
 

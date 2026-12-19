@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { CaseRecord, CasesApi } from './cases.js';
-import type { EvidenceApi } from './evidence.js';
+import type { EvidenceApi, EvidenceChange } from './evidence.js';
+import type { ProcessingApi } from './processing.js';
 import type { ChatApi, ChatProgressEvent } from './chat.js';
 import type { ProvidersApi } from './providers.js';
 
@@ -29,7 +30,24 @@ contextBridge.exposeInMainWorld('evidence', {
   import: (caseId) => ipcRenderer.invoke('evidence:import', caseId),
   read: (caseId, id) => ipcRenderer.invoke('evidence:read', caseId, id),
   remove: (caseId, id) => ipcRenderer.invoke('evidence:remove', caseId, id),
+  onChange: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, event: EvidenceChange) => listener(event);
+    ipcRenderer.on('evidence:change', receive);
+    return () => { ipcRenderer.removeListener('evidence:change', receive); };
+  },
 } satisfies EvidenceApi);
+
+contextBridge.exposeInMainWorld('evidenceProcessing', {
+  list: (caseId) => ipcRenderer.invoke('processing:list', caseId),
+  details: (caseId, id) => ipcRenderer.invoke('processing:details', caseId, id),
+  approve: (caseId, batchId, ids) => ipcRenderer.invoke('processing:approve', caseId, batchId, ids),
+  retry: (caseId, id) => ipcRenderer.invoke('processing:retry', caseId, id),
+  onChange: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, caseId: string) => listener(caseId);
+    ipcRenderer.on('processing:change', receive);
+    return () => { ipcRenderer.removeListener('processing:change', receive); };
+  },
+} satisfies ProcessingApi);
 
 contextBridge.exposeInMainWorld('investigationChat', {
   list: (caseId) => ipcRenderer.invoke('chat:list', caseId),
@@ -38,8 +56,8 @@ contextBridge.exposeInMainWorld('investigationChat', {
   delete: (caseId, chatId) => ipcRenderer.invoke('chat:delete', caseId, chatId),
   load: (caseId, chatId) => ipcRenderer.invoke('chat:load', caseId, chatId),
   models: (provider) => ipcRenderer.invoke('chat:models', provider),
-  send: (caseId, chatId, provider, model, message, mentions, turnId) =>
-    ipcRenderer.invoke('chat:send', caseId, chatId, provider, model, message, mentions, turnId),
+  send: (caseId, chatId, provider, model, message, mentions, turnId, approvedEvidence) =>
+    ipcRenderer.invoke('chat:send', caseId, chatId, provider, model, message, mentions, turnId, approvedEvidence),
   onProgress: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, progress: ChatProgressEvent) => listener(progress);
     ipcRenderer.on('chat:progress', receive);

@@ -39,6 +39,6 @@ export interface ChatApi {
   load(caseId: string, chatId: string): Promise<Conversation>;
   models(provider: string): Promise<ChatModel[]>;
   send(caseId: string, chatId: string, provider: string, model: string, message: string,
-    mentions: string[], turnId: string): Promise<Conversation>;
+    mentions: string[], turnId: string, approvedEvidence?: string[]): Promise<Conversation>;
   onProgress(listener: (event: ChatProgressEvent) => void): () => void;
 }

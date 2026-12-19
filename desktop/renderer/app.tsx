@@ -286,7 +286,8 @@ function App() {
                   <CaseModelForm initial={activeConfiguration} onSave={(configuration) => updateModels(activeCase.id, configuration)}
                     onCancel={() => setEditingModels(false)} onOpenProviders={setSettingsProvider} providerRevision={providerRevision} />
                 )}
-                <CaseTabs caseId={activeCase.id} importEnabled={Boolean(activeConfiguration && activeCase.description.trim())} citation={openCitation} />
+                <CaseTabs caseId={activeCase.id} importEnabled={Boolean(activeConfiguration && activeCase.description.trim())} citation={openCitation}
+                  onOpenCitation={(citation) => setOpenCitation({ ...citation })} />
                 </div>
               </div>
               <CaseChatSidebar caseId={activeCase.id} open={chatOpen} onClose={closeChat}

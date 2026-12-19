@@ -214,12 +214,20 @@ export function EvidenceView({ caseId, citation, visible, importEnabled }: {
 
   useEffect(() => {
     let mounted = true;
-    void window.evidence.list(caseId).then((result) => {
-      if (mounted) setFiles(result);
-    }).catch(() => {
-      if (mounted) setErrors(['Could not load the evidence list. Reopen the case to retry.']);
+    let revision = 0;
+    function refresh() {
+      const request = ++revision;
+      void window.evidence.list(caseId).then((result) => {
+        if (mounted && request === revision) setFiles(result);
+      }).catch(() => {
+        if (mounted && request === revision) setErrors(['Could not load the evidence list. Reopen the case to retry.']);
+      });
+    }
+    const unsubscribe = window.evidence.onChange((event) => {
+      if (event.caseId === caseId && (event.kind === 'added' || event.kind === 'removed')) refresh();
     });
-    return () => { mounted = false; };
+    refresh();
+    return () => { mounted = false; unsubscribe(); };
   }, [caseId]);
 
   useEffect(() => {
@@ -243,7 +251,7 @@ export function EvidenceView({ caseId, citation, visible, importEnabled }: {
     setErrors([]);
     try {
       const result = await window.evidence.import(caseId);
-      setFiles((current) => [...result.files].reverse().concat(current ?? []));
+      setFiles((current) => [...result.files].reverse().concat((current ?? []).filter((file) => !result.files.some(({ id }) => id === file.id))));
       if (result.files[0]) selectFile(result.files[0]);
       setErrors(result.errors);
     } catch (failure) {
