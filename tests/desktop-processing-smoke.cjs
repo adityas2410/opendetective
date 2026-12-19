@@ -84,6 +84,24 @@ app.whenReady().then(async () => {
   const record = await run(`window.cases.create({ title: 'Processing smoke test', description: 'Synthetic inventory check', provider: 'gemini', investigationModel: 'test-flash-lite', embeddingModel: 'test-embedding' })`);
   window.reload();
   await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'open case');
+  async function checkModelConfigurationScroll() {
+    assert(await run(`(() => { const control = document.querySelector('[aria-label="Case Actions"]'); if (!control) return false; control.click(); return true })()`));
+    await until(() => button('Model configuration'), 'open model configuration');
+    await until(() => run('Boolean(document.querySelector(".case-model-form"))'), 'model configuration form');
+    const layout = await run(`(() => {
+      const content = document.querySelector('.case-workspace-content');
+      const panel = document.querySelector('#panel-evidence');
+      content.scrollTop = content.scrollHeight;
+      const padding = parseFloat(getComputedStyle(document.querySelector('.case-workspace-inner')).paddingBottom);
+      return { canScroll: content.scrollHeight > content.clientHeight, bottomSpace: content.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom, padding };
+    })()`);
+    assert(layout.canScroll, JSON.stringify(layout));
+    assert(layout.bottomSpace >= layout.padding - 2, JSON.stringify(layout));
+    assert(await button('Cancel'));
+  }
+  window.setSize(800, 560);
+  await checkModelConfigurationScroll();
+  window.setSize(1080, 700);
   await until(() => button('Import Evidence'), 'import button');
   const list = () => run(`window.evidenceProcessing.list(${JSON.stringify(record.id)})`);
   await until(async () => (await list()).filter(j => j.status === 'awaiting approval').length === 2, 'local preparation');
@@ -101,10 +119,21 @@ app.whenReady().then(async () => {
   await until(async () => /2 of 2 analyzed/.test(await body()), 'summary updated');
   await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('totals.csv')); if (row) row.click(); return !!row })()`), 'open CSV');
   await until(async () => /Rows 1–100 of 201/.test(await body()), 'first CSV page');
+  const previewLayout = await run(`(() => {
+    const preview = document.querySelector('.evidence-preview-pane');
+    const panel = document.querySelector('#panel-evidence');
+    const content = document.querySelector('.case-workspace-content');
+    return { panelHeight: panel.clientHeight, workspaceHeight: content.clientHeight, previewScrolls: preview.scrollHeight > preview.clientHeight };
+  })()`);
+  assert(previewLayout.panelHeight <= previewLayout.workspaceHeight, JSON.stringify(previewLayout));
+  assert(previewLayout.previewScrolls, JSON.stringify(previewLayout));
   assert(await button('Next Rows'));
   await until(async () => /Rows 101–200 of 201/.test(await body()), 'second CSV page');
   assert(await button('Next Rows'));
   await until(async () => /Rows 201–201 of 201/.test(await body()), 'last CSV page');
+  window.setSize(800, 560);
+  await checkModelConfigurationScroll();
+  window.setSize(1080, 700);
   assert(await button('Knowledge Graph'));
   assert.match(await body(), /2 of 2 analyzed/);
   const done = await list();
