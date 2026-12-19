@@ -8,7 +8,7 @@ from uuid import UUID, uuid5
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from PIL import Image
-from pypdf import PdfReader
+from pypdf import PdfReader, Transformation
 
 from .chat_sources import ChatError, Evidence
 from .csv_store import csv_profile
@@ -62,14 +62,42 @@ class EvidenceTextSplitter:
 def visually_significant(page, text: str) -> bool:
     if not text.strip():
         return True
-    # Image and form XObjects, or paths painted by vector drawing operations,
-    # may carry findings that are missing from extracted PDF text.
-    resources = page.get("/Resources")
-    if resources and resources.get_object().get("/XObject"):
-        return True
     contents = page.get_contents()
-    return contents is not None and any(operator in (b"S", b"s", b"f", b"f*", b"B", b"B*", b"b", b"b*")
-                                        for _, operator in contents.operations)
+    if contents is None:
+        return False
+    box = page.cropbox
+    matrix = Transformation()
+    stack = []
+    path = []
+    for operands, operator in contents.operations:
+        if operator in (b"Do", b"INLINE IMAGE", b"sh"):
+            return True
+        if operator == b"q":
+            stack.append(matrix)
+        elif operator == b"Q" and stack:
+            matrix = stack.pop()
+        elif operator == b"cm":
+            matrix = Transformation(tuple(map(float, operands))).transform(matrix)
+        elif operator in (b"m", b"l"):
+            path.append((operator, matrix.apply_on(tuple(map(float, operands)))))
+        elif operator in (b"c", b"v", b"y", b"re", b"h"):
+            path.append((operator, None))
+        elif operator in (b"S", b"s"):
+            # A long, single horizontal stroke in the header or footer is
+            # normally a decorative rule. Keep other vector artwork for review.
+            if [operation for operation, _ in path] != [b"m", b"l"]:
+                return True
+            (x1, y1), (x2, y2) = path[0][1], path[1][1]
+            in_margin = min(abs(y1 - float(box.bottom)), abs(y1 - float(box.top))) <= float(box.height) * 0.12
+            if abs(y1 - y2) > 0.5 or abs(x1 - x2) < float(box.width) * 0.65 or not in_margin:
+                return True
+            path.clear()
+        elif operator in (b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*"):
+            if path:
+                return True
+        elif operator == b"n":
+            path.clear()
+    return False
 
 
 def prepare_evidence(directory: Path, source: Evidence, embedding_model: str, *, chunk_tokens: int | None = None) -> list[Chunk]:

@@ -4,7 +4,7 @@ import type { EvidenceCitation, EvidenceFormat } from './evidence.js';
 export type ProcessingStatus = 'queued' | 'preparing' | 'awaiting approval' | 'analyzing' | 'complete' | 'failed';
 
 export function preparationVersion(format: EvidenceFormat) {
-  return format === 'csv' ? 2 : 1;
+  return format === 'csv' || format === 'pdf' ? 2 : 1;
 }
 
 export interface ProcessingJob {

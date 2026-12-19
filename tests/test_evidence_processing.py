@@ -8,11 +8,12 @@ from uuid import uuid4
 
 from PIL import Image
 from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, NameObject
 from langchain_core.messages import AIMessage
 from langchain_google_genai.chat_models import GoogleAPIError
 
 from opendetective.chat_sources import ChatError
-from opendetective.evidence_processing import EvidenceTextSplitter, estimated_tokens, prepare_evidence
+from opendetective.evidence_processing import EvidenceTextSplitter, estimated_tokens, prepare_evidence, visually_significant
 from opendetective.processing_workflow import stage_workflow
 from opendetective.evidence_analysis import analyze_chunk
 
@@ -67,6 +68,26 @@ class EvidencePreparationTests(unittest.TestCase):
         source = self.source("pdf", data.getvalue())
         chunks = prepare_evidence(self.directory, source, "small")
         self.assertEqual([(chunk["kind"], chunk["start"]) for chunk in chunks], [("media", 1), ("media", 2)])
+
+    def test_pdf_header_and_footer_rules_do_not_require_visual_analysis(self):
+        for instructions in (b"54 43 m 558 43 l S", b"q 1 0 0 1 54 740 cm 0 0 m 504 0 l S Q"):
+            with self.subTest(instructions=instructions):
+                page = PdfWriter().add_blank_page(width=612, height=792)
+                stream = DecodedStreamObject()
+                stream.set_data(instructions)
+                page[NameObject("/Contents")] = stream
+                self.assertFalse(visually_significant(page, "A text document"))
+                self.assertTrue(visually_significant(page, ""))
+
+    def test_pdf_meaningful_graphics_still_require_visual_analysis(self):
+        for instructions in (b"54 43 m 558 43 l S 100 300 m 100 500 l S",
+                             b"100 200 50 60 re f", b"/Image1 Do", b"100 300 m 250 300 l S"):
+            with self.subTest(instructions=instructions):
+                page = PdfWriter().add_blank_page(width=612, height=792)
+                stream = DecodedStreamObject()
+                stream.set_data(instructions)
+                page[NameObject("/Contents")] = stream
+                self.assertTrue(visually_significant(page, "A text document"))
 
     def test_image_and_corrupted_file(self):
         data = io.BytesIO()
