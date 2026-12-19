@@ -48,7 +48,7 @@ Open a case and select **Open Chat**. The sidebar lists the case’s chats and l
 
 Select **Import Evidence** to add one or more TXT, PDF, CSV or image files. OpenDetective prepares each file in the background using the case configuration. For a hosted investigation model, select **Review batch** and approve the displayed sharing scope to start model analysis. Local Ollama analysis starts automatically. Follow each file's progress from **Evidence processing** while working elsewhere in the case. Select **View analysis** to inspect stored chunks, findings, computations and source citations. Failed jobs can be retried, and unfinished work resumes when the app restarts.
 
-For CSV analysis, install and start Docker Desktop with Linux containers (or a local Linux Docker engine). OpenDetective builds its isolated pandas image on first use. The sandbox receives read-only copies of the selected CSV files via local mounts and returns bounded computations with original row references. CSV queries are also available during Case Chat. Prepared chunks and analysis results are saved locally in SQLite for later indexing and investigation graph generation.
+CSV analysis uses the Pyodide and pandas runtime bundled with the desktop build. OpenDetective starts an isolated local Electron sandbox automatically for background analysis and Case Chat calculations. Only selected CSV data enters its temporary filesystem, and computations return bounded results with original row references. The sandbox limits each calculation to eight files totaling 32 MiB, 45 seconds, and 32 KiB of output, with a renderer memory watchdog. Docker is unnecessary for CSV analysis. Prepared chunks and analysis results are saved locally in SQLite for later indexing and investigation graph generation.
 
 The sections below describe the earlier terminal-first design.
 
@@ -184,4 +184,10 @@ uv run opendetective
 uv run pytest
 ```
 
-The background-processing smoke test uses invented evidence and mocked model responses. From the repository root, run `npm run build` followed by `npx electron tests/desktop-processing-smoke.cjs`. The Python tests exercise local preparation, source citations and CSV tool behavior. Set `OPENDETECTIVE_TEST_DOCKER=1` before running the Python suite to include the real Docker sandbox test.
+The build downloads checksum-verified pandas packages on first build and includes the runtime and packages in `dist/csv-sandbox`. They are loaded from those local assets when a calculation runs. The Python tests exercise preparation, source citations and CSV tool behavior. After `npm run build`, run the following Electron smoke tests using synthetic evidence and a fabricated local model endpoint:
+
+```sh
+npx electron tests/desktop-processing-smoke.cjs
+npx electron tests/pyodide-sandbox-smoke.cjs
+npx electron tests/pyodide-worker-smoke.cjs
+```

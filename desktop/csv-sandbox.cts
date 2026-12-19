@@ -16,7 +16,8 @@ export function workspaceWindows() {
 
 type CsvRequest = { code: string; files: { id: string; data: string }[] };
 
-export async function runCsvSandbox(request: CsvRequest, signal: AbortSignal, timeoutMs = 45_000): Promise<unknown> {
+export async function runCsvSandbox(request: CsvRequest, signal: AbortSignal, timeoutMs = 45_000,
+  maximumMemoryKB = memoryLimitKB): Promise<unknown> {
   if (signal.aborted) throw new Error('CSV analysis canceled.');
   if (typeof request?.code !== 'string' || !request.code.trim() || request.code.length > 12_000 ||
       !Array.isArray(request.files) || !request.files.length || request.files.length > 8 ||
@@ -66,7 +67,7 @@ export async function runCsvSandbox(request: CsvRequest, signal: AbortSignal, ti
   const monitor = setInterval(() => {
     if (contents.isDestroyed()) return;
     const memory = app.getAppMetrics().find(metric => metric.pid === contents.getOSProcessId())?.memory;
-    if (memory && Math.max(memory.workingSetSize, memory.privateBytes ?? 0) > memoryLimitKB) {
+    if (memory && Math.max(memory.workingSetSize, memory.privateBytes ?? 0) > maximumMemoryKB) {
       rejectLimit(new Error('CSV computation exceeded the memory limit. Try a smaller calculation.'));
     }
   }, 250);
