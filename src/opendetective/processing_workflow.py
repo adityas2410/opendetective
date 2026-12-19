@@ -11,6 +11,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .chat_sources import ChatError
 from .evidence_processing import prepare_evidence
+from .evidence_analysis import analyze_chunk
 
 
 class ProcessingState(TypedDict, total=False):
@@ -29,6 +30,11 @@ def stage_workflow(directory: Path, request: dict, env_file: Path) -> object:
 
         def run_stage(_state):
             return {"result": prepare_evidence(directory, source, request["embeddingModel"])}
+    elif method == "processing:analyze":
+        identity = [method, evidence_id, request["chunk"]["id"], request["provider"], request["model"], request["description"]]
+
+        def run_stage(_state):
+            return {"result": analyze_chunk(directory, request, env_file)}
     else:
         raise ChatError("Unknown evidence processing stage.")
 

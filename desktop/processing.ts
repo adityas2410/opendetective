@@ -38,6 +38,7 @@ export interface EvidenceFinding {
   subject?: string;
   predicate?: string;
   object?: string;
+  uncertainty?: string;
 }
 
 export interface ChunkAnalysis {

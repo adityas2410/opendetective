@@ -41,7 +41,7 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
     if method == "ping":
         return {"result": "pong"}
     if method not in ("chat:load", "chat:send", "chat:models", "cases:models", "providers:environment", "providers:environment-key",
-                      "processing:prepare"):
+                      "processing:prepare", "processing:analyze"):
         return {"error": "Unknown method"}
     try:
         from .chat import PROVIDERS, ChatError, case_chat, environment_key, list_models
@@ -59,7 +59,7 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
             from .model_catalog import list_case_models
             return {"result": list_case_models(request["provider"], env_file, request.get("apiKey"))}
         case_id = str(UUID(request["caseId"]))
-        if method == "processing:prepare":
+        if method in ("processing:prepare", "processing:analyze"):
             from .processing_workflow import stage_workflow
             directory = Path(sys.argv[1]) / "evidence" / case_id
             return {"result": stage_workflow(directory, request, env_file)}
