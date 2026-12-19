@@ -4,12 +4,13 @@
   "private": true,
   "main": "dist/main/main.cjs",
   "scripts": {
-    "build": "tsc -p tsconfig.main.json && tsc -p tsconfig.json && vite build --base ./ --outDir dist/renderer",
+    "build": "node scripts/build-csv-sandbox.mjs && tsc -p tsconfig.main.json && tsc -p tsconfig.json && vite build --base ./ --outDir dist/renderer",
     "start": "npm run build && electron ."
   },
   "dependencies": {
     "csv-parse": "^7.0.3",
     "pdfjs-dist": "^6.5.438",
+    "pyodide": "0.29.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0"
