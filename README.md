@@ -48,7 +48,9 @@ Open a case and select **Open Chat**. The sidebar lists the case’s chats and l
 
 Select **Import Evidence** to add one or more TXT, PDF, CSV or image files. OpenDetective prepares each file in the background using the case configuration. For a hosted investigation model, select **Review batch** and approve the displayed sharing scope to start model analysis. Local Ollama analysis starts automatically. Follow each file's progress from **Evidence processing** while working elsewhere in the case. Select **View analysis** to inspect stored chunks, findings, computations and source citations. Failed jobs can be retried, and unfinished work resumes when the app restarts.
 
-CSV analysis uses the Pyodide and pandas runtime bundled with the desktop build. OpenDetective starts an isolated local Electron sandbox automatically for background analysis and Case Chat calculations. Only selected CSV data enters its temporary filesystem, and computations return bounded results with original row references. The sandbox limits each calculation to eight files totaling 32 MiB, 45 seconds, and 32 KiB of output, with a renderer memory watchdog. Docker is unnecessary for CSV analysis. Prepared chunks and analysis results are saved locally in SQLite for later indexing and investigation graph generation.
+OpenDetective prepares CSV evidence in a local, case-scoped DuckDB analytical store while preserving the original file and record numbers. The evidence viewer loads pages of records from this store and can jump directly to a cited row. Background analysis and Case Chat choose DuckDB for full-dataset queries, joins and aggregations, and the bundled Pyodide/pandas sandbox for specialized Python computations. A DuckDB query can supply a bounded intermediate dataset to pandas automatically. Both run locally without additional software setup. Long operations can be canceled and retried.
+
+DuckDB reads disk-backed data and does not impose the former 32 MiB source-file limit. Python transfers remain bounded to 32 MiB and the model receives compact results. Large-file throughput depends on workstation resources and query complexity. Prepared chunks, analytical computations and citations are saved locally in SQLite for later indexing and graph construction.
 
 The sections below describe the earlier terminal-first design.
 
@@ -184,7 +186,7 @@ uv run opendetective
 uv run pytest
 ```
 
-The build downloads checksum-verified pandas packages on first build and includes the runtime and packages in `dist/csv-sandbox`. They are loaded from those local assets when a calculation runs. The Python tests exercise preparation, source citations and CSV tool behavior. After `npm run build`, run the following Electron smoke tests using synthetic evidence and a fabricated local model endpoint:
+The build downloads checksum-verified pandas packages on first build and includes the runtime and packages in `dist/csv-sandbox`. They are loaded from those local assets when a calculation runs. The Python tests exercise disk-backed ingestion, restricted DuckDB queries, tool selection, source citations and CSV tool behavior. After `npm run build`, run the following Electron smoke tests using synthetic evidence and a fabricated local model endpoint:
 
 ```sh
 npx electron tests/desktop-processing-smoke.cjs

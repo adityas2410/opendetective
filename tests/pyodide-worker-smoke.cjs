@@ -15,21 +15,30 @@ app.setPath('userData', profile);
 const folder = join(profile, 'evidence', caseId);
 mkdirSync(folder, { recursive: true });
 writeFileSync(join(folder, source.id), 'Amount\n12\n8\n');
-const code = `result = {'value': int(pd.to_numeric(df['Amount']).sum()), 'references': [{'id': '${source.id}', 'start': 2, 'end': 3}]}`;
+const code = "result = {'value': int(pd.to_numeric(df['Amount']).sum()), 'references': source_references}";
+const query = 'SELECT SUM(TRY_CAST(Amount AS INTEGER)) AS total FROM file_1';
+const intermediate = 'SELECT __source_id__, __source_row__, Amount FROM file_1';
 let receivedCalculation = false;
+let receivedQuery = false;
 const server = createServer((req, res) => {
   let body = '';
   req.on('data', chunk => body += chunk);
   req.on('end', () => {
     const request = JSON.parse(body);
+    const queried = request.messages.some(message => typeof message.content === 'string' && message.content.includes('"rows": [[20]]'));
     const calculated = request.messages.some(message => typeof message.content === 'string' && message.content.includes('"value": 20'));
+    receivedQuery ||= queried;
     receivedCalculation ||= calculated;
-    const result = request.model === 'gpt-4o-mini' ? { summary: 'The inventory totals 20.', findings: [{ kind: 'observation', text: 'Total is 20', citations: [{ start: 2, end: 3 }] }] }
+    const background = request.model === 'gpt-4o-mini';
+    const finished = calculated || (background && queried);
+    const result = background ? { summary: 'The inventory totals 20.', findings: [{ kind: 'observation', text: 'Total is 20', citations: [{ start: 2, end: 3 }] }] }
       : { action: 'answer', text: 'The total is 20 [[E1|rows 2–3]].' };
-    const message = calculated ? { role: 'assistant', content: JSON.stringify(result) }
-      : { role: 'assistant', content: null, tool_calls: [{ id: 'call1', type: 'function', function: { name: 'analyze_csv', arguments: JSON.stringify({ code }) } }] };
+    const method = queried ? { name: 'analyze_csv', arguments: JSON.stringify({ code, query: intermediate }) }
+      : { name: 'query_csv', arguments: JSON.stringify({ sql: query }) };
+    const message = finished ? { role: 'assistant', content: JSON.stringify(result) }
+      : { role: 'assistant', content: null, tool_calls: [{ id: queried ? 'call2' : 'call1', type: 'function', function: method }] };
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ id: 'completion', object: 'chat.completion', created: 1, model: 'test-model', choices: [{ index: 0, message, finish_reason: calculated ? 'stop' : 'tool_calls' }] }));
+    res.end(JSON.stringify({ id: 'completion', object: 'chat.completion', created: 1, model: 'test-model', choices: [{ index: 0, message, finish_reason: finished ? 'stop' : 'tool_calls' }] }));
   });
 });
 app.whenReady().then(async () => {
@@ -44,14 +53,18 @@ app.whenReady().then(async () => {
       custom: { url: endpoint, model: 'test-model' },
       message: 'Total @inventory.csv', mentions: [source.id], catalog: [source], csvTools: true, turnId: randomUUID() }, 120_000);
     assert(receivedCalculation, JSON.stringify(response));
+    assert(receivedQuery);
     assert.match(response.messages.at(-1).text, /20/);
     assert.equal(response.messages.at(-1).citations[0].id, source.id);
     const [chunk] = await worker('processing:prepare', { caseId, evidenceId: source.id, source, embeddingModel: 'test-embedding' });
     const analysis = await worker('processing:analyze', { caseId, evidenceId: source.id, source, chunk,
       provider: 'openai', model: 'gpt-4o-mini', apiKey: 'synthetic-local-test', description: 'Check inventory total' }, 120_000);
-    assert.equal(analysis.computations[0].value, 20);
+    assert.equal(analysis.computations[0].engine, 'duckdb');
+    assert.deepEqual(analysis.computations[0].value.rows, [[20]]);
     assert.equal(analysis.findings[0].citations[0].id, source.id);
-    console.log('PASS: real Python worker, LangGraph chat and background analysis, Pyodide execution, and cited calculation');
+    const page = await worker('csv:page', { caseId, evidenceId: source.id, page: 0 });
+    assert.deepEqual(page.rows, [['Amount'], ['12'], ['8']]);
+    console.log('PASS: real DuckDB and Pyodide workers, LangGraph chat and background analysis, citations and CSV preview');
   } finally {
     worker.stop();
     await worker.closed;

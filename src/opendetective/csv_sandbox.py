@@ -76,6 +76,9 @@ def run_csv_analysis(directory: Path, sources: list[dict], code: str, query: str
         selected = run_csv_query(directory, sources, query, intermediate=True)
         scoped = {reference["id"] for reference in selected["references"]}
         limits = {key: value for key, value in limits.items() if key in scoped}
+        query_ranges = {source_id: (min(ref["start"] for ref in selected["references"] if ref["id"] == source_id),
+                                   max(ref["end"] for ref in selected["references"] if ref["id"] == source_id))
+                        for source_id in scoped}
         payload = {"files": [], "code": code, "dataset": selected["value"], "sourceReferences": selected["references"]}
     else:
         payload = {"files": files, "code": code}
@@ -92,6 +95,8 @@ def run_csv_analysis(directory: Path, sources: list[dict], code: str, query: str
             source_id = names[source_id][0]
         if source_id not in limits or type(start) is not int or type(end) is not int or not 1 <= start <= end <= limits[source_id]:
             raise ChatError("A CSV computation cited rows outside the selected evidence.")
+        if query is not None and not query_ranges[source_id][0] <= start <= end <= query_ranges[source_id][1]:
+            raise ChatError("A CSV computation cited rows outside the query result's source range.")
         verified.append({"id": source_id, "start": start, "end": end})
     return {"id": str(uuid4()), "engine": "pandas", "code": code, "value": result["value"], "references": verified,
             **({"query": selected["code"]} if query is not None else {})}

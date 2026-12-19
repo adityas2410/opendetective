@@ -7,7 +7,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
 from .chat_sources import ChatError
-from .csv_sandbox import TOOL_DESCRIPTION, run_csv_analysis
+from .csv_sandbox import MAX_INPUT, TOOL_DESCRIPTION, run_csv_analysis
 from .csv_query import QUERY_DESCRIPTION, run_csv_query, table_mapping
 
 
@@ -27,10 +27,13 @@ def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict],
     except Exception as error:
         raise ChatError("The selected model cannot use the CSV analysis tool. Choose a tool-capable model.") from error
     scope = [{"id": item["id"], "name": item["name"], "alias": item["alias"], "columns": item["store"].columns,
-              "records": item["store"].total - 1} for item in table_mapping(directory, sources)]
+              "records": item["store"].total - 1, "sizeBytes": (directory / item["id"]).stat().st_size}
+             for item in table_mapping(directory, sources)]
+    large = len(scope) > 8 or sum(item["sizeBytes"] for item in scope) > MAX_INPUT
     initial = [*messages, HumanMessage(content="Use query_csv for full-dataset filtering, aggregation, joins and timelines. "
         "Use analyze_csv for specialized Python calculations, with an optional query to reduce a large dataset locally first. "
-        "Cite original row numbers from the tool result. The tool accepts Python code and requires assigning "
+        + ("The selected files exceed the Python transfer budget: use query_csv or supply a query to analyze_csv. " if large else "")
+        + "Cite original row numbers from the tool result. The Python tool accepts code and requires assigning "
         "a result dictionary, not printing a value. For one file, this is an example of valid code:\n"
         'result = {"value": len(df), "references": [{"id": str(df["__source_id__"].iloc[0]), '
         '"start": int(df["__source_row__"].min()), "end": int(df["__source_row__"].max())}]}\n'
