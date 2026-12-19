@@ -1,0 +1,60 @@
+import type { CaseProvider } from './cases.js';
+import type { EvidenceCitation, EvidenceFormat } from './evidence.js';
+
+export type ProcessingStatus = 'queued' | 'preparing' | 'awaiting approval' | 'analyzing' | 'complete' | 'failed';
+
+export interface ProcessingJob {
+  id: string;
+  caseId: string;
+  batchId: string;
+  name: string;
+  format: EvidenceFormat;
+  provider: CaseProvider;
+  model: string;
+  description: string;
+  status: ProcessingStatus;
+  approved: boolean;
+  prepared: boolean;
+  completed: number;
+  total: number;
+  error: string | null;
+}
+
+export interface EvidenceChunk {
+  id: string;
+  evidenceId: string;
+  index: number;
+  kind: 'text' | 'media' | 'csv';
+  text: string;
+  start: number;
+  end: number;
+  offset?: number;
+}
+
+export interface EvidenceFinding {
+  kind: 'observation' | 'entity' | 'relationship' | 'inference' | 'question';
+  text: string;
+  citations: EvidenceCitation[];
+  subject?: string;
+  predicate?: string;
+  object?: string;
+}
+
+export interface ChunkAnalysis {
+  searchText: string;
+  findings: EvidenceFinding[];
+}
+
+export interface ProcessedChunk extends EvidenceChunk {
+  analyzed: boolean;
+  searchText: string;
+  findings: (EvidenceFinding & { provider: CaseProvider; model: string })[];
+}
+
+export interface ProcessingApi {
+  list(caseId: string): Promise<ProcessingJob[]>;
+  details(caseId: string, evidenceId: string): Promise<ProcessedChunk[]>;
+  approve(caseId: string, batchId: string, jobIds: string[]): Promise<void>;
+  retry(caseId: string, evidenceId: string): Promise<void>;
+  onChange(listener: (caseId: string) => void): () => void;
+}

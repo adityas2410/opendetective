@@ -1,0 +1,187 @@
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { CaseProvider } from './cases.js';
+import type { ChunkAnalysis, EvidenceChunk, ProcessedChunk, ProcessingJob, ProcessingStatus } from './processing.js';
+
+interface JobConfiguration {
+  provider: CaseProvider;
+  model: string;
+  description: string;
+}
+
+type StoredJob = Omit<ProcessingJob, 'approved' | 'prepared'> & { approved: number; prepared: number };
+
+export function createProcessingStore(database: DatabaseSync) {
+  database.exec(`
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS evidence_processing_jobs (
+      id TEXT PRIMARY KEY NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+      caseId TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+      batchId TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      description TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('queued','preparing','awaiting approval','analyzing','complete','failed')),
+      approved INTEGER NOT NULL CHECK (approved IN (0,1)),
+      prepared INTEGER NOT NULL DEFAULT 0 CHECK (prepared IN (0,1)),
+      completed INTEGER NOT NULL DEFAULT 0,
+      total INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS processing_by_case ON evidence_processing_jobs(caseId, status);
+    CREATE TABLE IF NOT EXISTS evidence_chunks (
+      id TEXT PRIMARY KEY NOT NULL,
+      evidenceId TEXT NOT NULL REFERENCES evidence_processing_jobs(id) ON DELETE CASCADE,
+      chunkIndex INTEGER NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('text','media','csv')),
+      text TEXT NOT NULL,
+      start INTEGER NOT NULL,
+      end INTEGER NOT NULL,
+      sourceOffset INTEGER,
+      analyzed INTEGER NOT NULL DEFAULT 0 CHECK (analyzed IN (0,1)),
+      searchText TEXT NOT NULL DEFAULT '',
+      UNIQUE(evidenceId, chunkIndex)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS evidence_findings (
+      id TEXT PRIMARY KEY NOT NULL,
+      chunkId TEXT NOT NULL REFERENCES evidence_chunks(id) ON DELETE CASCADE,
+      ordinal INTEGER NOT NULL,
+      payload TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      UNIQUE(chunkId, ordinal)
+    ) STRICT;
+    UPDATE evidence_processing_jobs SET status = CASE WHEN prepared = 1 AND approved = 0 THEN 'awaiting approval'
+      ELSE 'queued' END WHERE status IN ('preparing','analyzing');
+  `);
+  const active = `j.id NOT IN (SELECT id FROM pending_evidence_removals)
+    AND j.caseId NOT IN (SELECT caseId FROM pending_case_deletions)`;
+  const selection = `SELECT j.id, j.caseId, j.batchId, e.name, e.format, j.provider, j.model, j.description,
+    j.status, j.approved, j.prepared, j.completed, j.total, j.error
+    FROM evidence_processing_jobs j JOIN evidence e ON e.id = j.id AND e.caseId = j.caseId`;
+  const find = database.prepare(`${selection} WHERE ${active} AND j.id = ?`);
+  const list = database.prepare(`${selection} WHERE ${active} AND j.caseId = ? ORDER BY j.createdAt, j.id`);
+  const next = database.prepare(`${selection} WHERE ${active} AND j.status = 'queued' ORDER BY j.createdAt, j.id LIMIT 1`);
+  const insert = database.prepare(`INSERT INTO evidence_processing_jobs
+    (id, caseId, batchId, provider, model, description, status, approved, createdAt, updatedAt)
+    SELECT id, caseId, ?, ?, ?, ?, 'queued', ?, ?, ? FROM evidence WHERE id = ? AND caseId = ?`);
+  const stage = database.prepare('UPDATE evidence_processing_jobs SET status = ?, error = ?, updatedAt = ? WHERE id = ?');
+  const attempt = database.prepare('UPDATE evidence_processing_jobs SET attempts = attempts + 1 WHERE id = ?');
+  const setPrepared = database.prepare(`UPDATE evidence_processing_jobs SET prepared = 1, total = ?,
+    status = CASE WHEN approved = 1 THEN 'queued' ELSE 'awaiting approval' END, updatedAt = ? WHERE id = ?`);
+  const addChunk = database.prepare(`INSERT INTO evidence_chunks
+    (id, evidenceId, chunkIndex, kind, text, start, end, sourceOffset) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  const chunks = database.prepare(`SELECT id, evidenceId, chunkIndex AS 'index', kind, text, start, end,
+    sourceOffset AS offset, analyzed, searchText FROM evidence_chunks WHERE evidenceId = ? ORDER BY chunkIndex`);
+  const pendingChunk = database.prepare(`SELECT id, evidenceId, chunkIndex AS 'index', kind, text, start, end,
+    sourceOffset AS offset FROM evidence_chunks WHERE evidenceId = ? AND analyzed = 0 ORDER BY chunkIndex LIMIT 1`);
+  const chunkFindings = database.prepare('SELECT payload, provider, model FROM evidence_findings WHERE chunkId = ? ORDER BY ordinal');
+  const addFinding = database.prepare('INSERT INTO evidence_findings VALUES (?, ?, ?, ?, ?, ?)');
+  const markAnalyzed = database.prepare('UPDATE evidence_chunks SET analyzed = 1, searchText = ? WHERE id = ? AND evidenceId = ? AND analyzed = 0');
+  const increment = database.prepare(`UPDATE evidence_processing_jobs SET completed = completed + 1,
+    status = CASE WHEN completed + 1 = total THEN 'complete' ELSE 'queued' END, updatedAt = ? WHERE id = ?`);
+  const approveJob = database.prepare(`UPDATE evidence_processing_jobs SET approved = 1,
+    status = CASE WHEN status = 'awaiting approval' THEN 'queued' ELSE status END, updatedAt = ?
+    WHERE id = ? AND caseId = ? AND batchId = ? AND status <> 'complete'`);
+  const retryJob = database.prepare(`UPDATE evidence_processing_jobs SET provider = ?, model = ?, description = ?,
+    batchId = ?, approved = ?, status = CASE WHEN prepared = 1 AND ? = 0 THEN 'awaiting approval' ELSE 'queued' END,
+    error = NULL, updatedAt = ? WHERE id = ? AND status = 'failed'`);
+
+  function transaction<T>(operation: () => T): T {
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      const result = operation();
+      database.exec('COMMIT');
+      return result;
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  function read(row: unknown): ProcessingJob | undefined {
+    if (!row) return;
+    const stored = row as StoredJob;
+    return { ...stored, approved: Boolean(stored.approved), prepared: Boolean(stored.prepared) };
+  }
+
+  function get(id: string) { return read(find.get(id)); }
+  const now = () => new Date().toISOString();
+
+  return {
+    enqueue(caseId: string, id: string, batchId: string, configuration: JobConfiguration) {
+      const timestamp = now();
+      const result = insert.run(batchId, configuration.provider, configuration.model, configuration.description,
+        Number(configuration.provider === 'ollama'), timestamp, timestamp, id, caseId);
+      if (!result.changes) throw new Error('Evidence not found for processing.');
+    },
+    get,
+    list(caseId: string) { return list.all(caseId).map((row) => read(row)!); },
+    claim() {
+      const job = read(next.get());
+      if (!job) return;
+      const status: ProcessingStatus = job.prepared ? 'analyzing' : 'preparing';
+      if (job.prepared && !job.approved) {
+        stage.run('awaiting approval', null, now(), job.id);
+        return;
+      }
+      stage.run(status, null, now(), job.id);
+      attempt.run(job.id);
+      return { ...job, status };
+    },
+    savePrepared(id: string, prepared: EvidenceChunk[]) {
+      return transaction(() => {
+        if (get(id)?.status !== 'preparing') return false;
+        if (!prepared.length || prepared.some((chunk) => chunk.evidenceId !== id)) throw new Error('Invalid prepared evidence.');
+        for (const chunk of prepared) addChunk.run(chunk.id, id, chunk.index, chunk.kind, chunk.text,
+          chunk.start, chunk.end, chunk.offset ?? null);
+        setPrepared.run(prepared.length, now(), id);
+        return true;
+      });
+    },
+    nextChunk(id: string) {
+      return pendingChunk.get(id) as unknown as EvidenceChunk | undefined;
+    },
+    saveAnalysis(id: string, chunk: EvidenceChunk, analysis: ChunkAnalysis) {
+      return transaction(() => {
+        const job = get(id);
+        if (!job || job.status !== 'analyzing' || !job.approved) return false;
+        if (!markAnalyzed.run(analysis.searchText, chunk.id, id).changes) return false;
+        analysis.findings.forEach((finding, ordinal) => addFinding.run(`${chunk.id}:${ordinal}`, chunk.id,
+          ordinal, JSON.stringify(finding), job.provider, job.model));
+        increment.run(now(), id);
+        return true;
+      });
+    },
+    fail(id: string, error: string) {
+      const job = get(id);
+      if (job && (job.status === 'preparing' || job.status === 'analyzing')) stage.run('failed', error, now(), id);
+    },
+    approve(caseId: string, batchId: string, ids: string[]) {
+      transaction(() => {
+        for (const id of new Set(ids)) {
+          const job = get(id);
+          if (!job || job.caseId !== caseId || job.batchId !== batchId) throw new Error('Processing scope changed. Review the batch again.');
+          approveJob.run(now(), id, caseId, batchId);
+        }
+      });
+    },
+    retry(caseId: string, id: string, configuration: JobConfiguration) {
+      const job = get(id);
+      if (!job || job.caseId !== caseId || job.status !== 'failed') throw new Error('This processing job cannot be retried.');
+      const changed = job.provider !== configuration.provider || job.model !== configuration.model || job.description !== configuration.description;
+      const approved = Number(configuration.provider === 'ollama' || (!changed && job.approved));
+      retryJob.run(configuration.provider, configuration.model, configuration.description,
+        changed ? randomUUID() : job.batchId, approved, approved, now(), id);
+    },
+    details(caseId: string, id: string): ProcessedChunk[] {
+      if (get(id)?.caseId !== caseId) return [];
+      return chunks.all(id).map((row) => ({ ...row, analyzed: Boolean(row.analyzed),
+        findings: chunkFindings.all(row.id).map((finding) => ({ ...JSON.parse(finding.payload as string),
+          provider: finding.provider, model: finding.model })) })) as unknown as ProcessedChunk[];
+    },
+  };
+}
