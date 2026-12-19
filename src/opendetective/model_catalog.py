@@ -17,6 +17,10 @@ CASE_PROVIDERS = {"gemini", "openai", "openrouter", "ollama"}
 # structured output. The model catalog endpoints do not publish these flags.
 DOCUMENTED_FULL_FEATURE_MODELS = {
     "gemini-3.1-flash-lite", "gemini-3.5-flash-lite",
+    # https://developers.openai.com/api/docs/models/gpt-5.4-mini
+    "gpt-5.4-mini", "gpt-5.4-mini-2026-03-17",
+    # https://developers.openai.com/api/docs/models/gpt-5.6-luna
+    "gpt-5.6-luna",
     "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra",
 }
 

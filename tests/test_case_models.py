@@ -26,14 +26,16 @@ class CaseModelCatalogTests(unittest.TestCase):
     def test_openai_distinguishes_chat_and_embedding_families(self):
         with patch.object(model_catalog, "OpenAI") as client:
             client.return_value.__enter__.return_value.models.list.return_value = [
-                SimpleNamespace(id=model) for model in ("gpt-6.1-terra", "text-embedding-3-small", "gpt-image-1")
+                SimpleNamespace(id=model) for model in ("gpt-6.1-terra", "gpt-5.6-luna", "gpt-5.4-mini", "gpt-5-unknown", "text-embedding-3-small", "gpt-image-1")
             ]
             result = model_catalog.list_case_models("openai", Path("unused"), "synthetic-key")
-        self.assertEqual([model["id"] for model in result["investigation"]], ["gpt-6.1-terra"])
+        self.assertEqual([model["id"] for model in result["investigation"]], ["gpt-5-unknown", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-6.1-terra"])
         self.assertEqual([model["id"] for model in result["embedding"]], ["text-embedding-3-small"])
-        self.assertTrue(result["investigation"][0]["imageInput"])
-        self.assertTrue(result["investigation"][0]["toolCalling"])
-        self.assertTrue(result["investigation"][0]["structuredOutput"])
+        self.assertEqual(result["investigation"][0], {"id": "gpt-5-unknown", "name": "gpt-5-unknown"})
+        for model in result["investigation"][1:]:
+            self.assertTrue(model["imageInput"])
+            self.assertTrue(model["toolCalling"])
+            self.assertTrue(model["structuredOutput"])
 
     def test_openrouter_uses_separate_embedding_catalog_and_capabilities(self):
         requests = []

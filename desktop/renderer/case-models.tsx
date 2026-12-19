@@ -10,8 +10,15 @@ function messageFor(failure: unknown, fallback: string) {
     : fallback;
 }
 
-function capability(value?: boolean) {
-  return value === undefined ? 'Not reported' : value ? 'Supported' : 'Unavailable';
+function knownCapabilities(model?: CaseModel) {
+  if (!model) return '';
+  const features = [
+    { label: 'Images', value: model.imageInput },
+    { label: 'Tool calling', value: model.toolCalling },
+    { label: 'Structured output', value: model.structuredOutput },
+  ];
+  return features.filter(({ value }) => typeof value === 'boolean')
+    .map(({ label, value }) => `${label}: ${value ? 'Supported' : 'Unavailable'}`).join(' · ');
 }
 
 export function CaseModelFields({ initial, disabled, providerRevision, onOpenProviders, onSelection }: {
@@ -61,6 +68,7 @@ export function CaseModelFields({ initial, disabled, providerRevision, onOpenPro
   }, [provider, providerRevision, refresh]);
 
   const investigation = catalog?.investigation.find(({ id }) => id === investigationModel);
+  const capabilities = knownCapabilities(investigation);
   const embeddingAvailable = catalog?.embedding.some(({ id }) => id === embeddingModel);
   const connected = provider === 'ollama' || Boolean(provider && settings && settings.sources[provider] !== 'none');
   useEffect(() => {
@@ -116,9 +124,7 @@ export function CaseModelFields({ initial, disabled, providerRevision, onOpenPro
         {investigationModel && !investigation && <option value={investigationModel}>{investigationModel} (saved)</option>}
         {catalog?.investigation.map((model) => <ModelOption key={model.id} model={model} />)}
       </select>
-      {investigation && <p className="muted case-model-capabilities">
-        Images: {capability(investigation.imageInput)} · Tool calling: {capability(investigation.toolCalling)} · Structured output: {capability(investigation.structuredOutput)}
-      </p>}
+      {capabilities && <p className="muted case-model-capabilities">{capabilities}</p>}
       <label htmlFor="case-embedding-model">Embedding model</label>
       {initial ? <input id="case-embedding-model" value={initial.embeddingModel} readOnly /> : (
         <select id="case-embedding-model" value={embeddingModel} required disabled={!provider || !catalog?.embedding.length}
