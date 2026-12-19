@@ -26,8 +26,23 @@ def main() -> None:
         def report(progress: ChatProgress) -> None:
             print(json.dumps({"id": request_id, "progress": progress}), flush=True)
 
+        def sandbox(payload: dict) -> dict:
+            print(json.dumps({"id": request_id, "sandbox": payload}), flush=True)
+            reply = json.loads(sys.stdin.readline())
+            if not isinstance(reply, dict) or reply.get("id") != request_id or "sandboxResult" not in reply:
+                raise ValueError("Invalid sandbox response")
+            return reply["sandboxResult"]
+
         try:
-            response = {"id": request_id, **dispatch(request, report)}
+            if isinstance(request, dict) and request.get("method") in ("chat:send", "processing:analyze"):
+                from .csv_sandbox import sandbox_executor
+                token = sandbox_executor.set(sandbox)
+                try:
+                    response = {"id": request_id, **dispatch(request, report)}
+                finally:
+                    sandbox_executor.reset(token)
+            else:
+                response = {"id": request_id, **dispatch(request, report)}
         except Exception:
             # Provider exceptions can contain request details. Keep them off the wire and logs.
             response = {"id": request_id, "error": "The local chat worker could not complete the request."}

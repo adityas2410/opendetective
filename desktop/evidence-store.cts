@@ -1,4 +1,5 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { workspaceWindows } from './csv-sandbox.cjs';
 import { randomUUID } from 'node:crypto';
 import { constants, rmSync } from 'node:fs';
 import { copyFile, mkdir, open, unlink } from 'node:fs/promises';
@@ -17,7 +18,7 @@ interface ProcessingHooks {
 }
 
 function publish(event: EvidenceChange) {
-  for (const window of BrowserWindow.getAllWindows()) {
+  for (const window of workspaceWindows()) {
     if (!window.webContents.isDestroyed()) window.webContents.send('evidence:change', event);
   }
 }

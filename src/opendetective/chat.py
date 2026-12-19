@@ -725,7 +725,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
                 from .evidence_analysis import invoke_analysis
                 provider = state["requested_provider"]
                 reply, computations, calls = csv_tool_loop(adapter(state, media), [*messages, HumanMessage(content=blocks)],
-                    path.parent, csv_sources, env_file.parent,
+                    path.parent, csv_sources,
                     lambda bound, current: invoke_analysis(bound, current, provider, media),
                     maximum_calls=min(4, MAX_CALLS - state["calls"]))
                 text = reply.text

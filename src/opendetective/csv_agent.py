@@ -10,10 +10,10 @@ from .chat_sources import ChatError
 from .csv_sandbox import TOOL_DESCRIPTION, run_csv_analysis
 
 
-def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict], project_directory: Path,
+def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict],
                   invoke, *, require_computation=False, maximum_calls=4):
     def analyze_csv(code: str) -> dict:
-        return run_csv_analysis(directory, sources, code, project_directory)
+        return run_csv_analysis(directory, sources, code)
 
     tool = StructuredTool.from_function(analyze_csv, name="analyze_csv", description=TOOL_DESCRIPTION)
     try:

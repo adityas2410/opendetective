@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { app } from 'electron';
+import { runCsvSandbox } from './csv-sandbox.cjs';
 import type { ChatProgress } from './chat.js';
 
 type ProgressListener<T> = (progress: T) => void;
@@ -21,6 +22,7 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
     resolve: (result: unknown) => void;
     reject: (error: Error) => void;
     onProgress?: ProgressListener<TProgress>;
+    sandbox?: AbortController;
   }>();
   let nextId = 0;
   let stopping = false;
@@ -32,7 +34,10 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
     responses.close();
     worker.stdin.destroy();
     worker.kill();
-    for (const request of pending.values()) request.reject(new Error('The Python worker stopped.'));
+    for (const request of pending.values()) {
+      request.sandbox?.abort();
+      request.reject(new Error('The Python worker stopped.'));
+    }
     pending.clear();
   }
 
@@ -55,6 +60,20 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
       const response = JSON.parse(line);
       const request = pending.get(response?.id);
       if (!request) return;
+      if (response.sandbox) {
+        if (request.sandbox) throw new Error('Overlapping CSV sandbox requests.');
+        const controller = new AbortController();
+        request.sandbox = controller;
+        void runCsvSandbox(response.sandbox, controller.signal).catch((error: unknown) => ({
+          error: error instanceof Error ? error.message : 'CSV computation failed.',
+        })).then(result => {
+          request.sandbox = undefined;
+          if (!stopping && pending.get(response.id) === request) {
+            worker.stdin.write(`${JSON.stringify({ id: response.id, sandboxResult: result })}\n`);
+          }
+        }).catch(fail);
+        return;
+      }
       // Progress is an extra line on the same request. Only the final reply settles it.
       if (response.progress) {
         request.onProgress?.(response.progress);

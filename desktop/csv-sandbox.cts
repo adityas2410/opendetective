@@ -8,6 +8,11 @@ const maxOutput = 32 * 1024;
 const memoryLimitKB = 768 * 1024;
 const mimeTypes: Record<string, string> = { html: 'text/html', js: 'text/javascript', wasm: 'application/wasm', json: 'application/json', py: 'text/plain' };
 const policy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const sandboxWindows = new WeakSet<BrowserWindow>();
+
+export function workspaceWindows() {
+  return BrowserWindow.getAllWindows().filter(window => !sandboxWindows.has(window));
+}
 
 type CsvRequest = { code: string; files: { id: string; data: string }[] };
 
@@ -46,6 +51,7 @@ export async function runCsvSandbox(request: CsvRequest, signal: AbortSignal, ti
     session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false,
     devTools: false, webSecurity: true, spellcheck: false,
   } });
+  sandboxWindows.add(window);
   const contents = window.webContents;
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', event => event.preventDefault());

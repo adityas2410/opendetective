@@ -130,7 +130,7 @@ def analyze_chunk(directory: Path, request: dict, env_file: Path) -> dict:
     model = chat_model(provider, model_id, key, media)
     messages = analysis_messages(directory, request)
     if chunk["kind"] == "csv":
-        reply, computations, _ = csv_tool_loop(model, messages, directory, [request["source"]], env_file.parent,
+        reply, computations, _ = csv_tool_loop(model, messages, directory, [request["source"]],
             lambda bound, current: invoke_analysis(bound, current, provider, False), require_computation=chunk["end"] > 1)
         return validate_analysis(reply.text, request["source"], chunk, computations)
     for attempt in range(2):

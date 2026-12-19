@@ -11,6 +11,7 @@ import { startPythonWorker } from './python-worker.cjs';
 import { createProviderStore } from './provider-store.cjs';
 import { createProcessingStore } from './processing-store.cjs';
 import { createProcessingRunner } from './processing-runner.cjs';
+import { workspaceWindows } from './csv-sandbox.cjs';
 import { providers, type CustomEndpoint, type Provider, type ProviderSettings } from './providers.js';
 import type { ChatProgress, ChatProgressEvent, Conversation } from './chat.js';
 
@@ -71,6 +72,9 @@ function openWindow() {
 
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.on('closed', () => {
+    if (process.platform !== 'darwin' && !workspaceWindows().length) app.quit();
+  });
   void window.loadFile(join(__dirname, '../renderer/index.html'));
 }
 
@@ -129,7 +133,7 @@ void app.whenReady().then(() => {
   function notifyActivity(caseId: string) {
     const record = findCase.get(caseId);
     if (!record) return;
-    for (const window of BrowserWindow.getAllWindows()) window.webContents.send('cases:activity', record);
+    for (const window of workspaceWindows()) window.webContents.send('cases:activity', record);
   }
 
   registerEvidence(database, dataDirectory, (caseId) => [...chatRequests.values()].includes(caseId), notifyActivity,
@@ -160,7 +164,7 @@ void app.whenReady().then(() => {
   }
 
   function notifyProcessing(caseId: string) {
-    for (const window of BrowserWindow.getAllWindows()) {
+    for (const window of workspaceWindows()) {
       if (!window.webContents.isDestroyed()) window.webContents.send('processing:change', caseId);
     }
   }
@@ -419,7 +423,7 @@ void app.whenReady().then(() => {
   openWindow();
   processingRunner?.schedule();
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) openWindow();
+    if (workspaceWindows().length === 0) openWindow();
   });
 });
 
