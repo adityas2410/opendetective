@@ -1,7 +1,5 @@
 """Prepare reusable evidence chunks with references to the imported file."""
 
-import csv
-import json
 import re
 from bisect import bisect_right
 from pathlib import Path
@@ -13,6 +11,7 @@ from PIL import Image
 from pypdf import PdfReader
 
 from .chat_sources import ChatError, Evidence
+from .csv_store import csv_profile
 
 
 class Chunk(TypedDict):
@@ -58,39 +57,6 @@ class EvidenceTextSplitter:
                 yield text[start:position], start
         if position != len(text):
             raise ChatError("Could not preserve the complete source while splitting evidence.")
-
-
-def csv_profile(path: Path) -> tuple[str, int]:
-    """Summarize the dataset locally without creating a chunk per record."""
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.reader(stream, strict=True)
-        header = next(reader, None)
-        if not header:
-            raise ChatError("The CSV has no header or data.")
-        missing = [0] * len(header)
-        types: list[set[str]] = [set() for _ in header]
-        count = 0
-        irregular = 0
-        for row in reader:
-            count += 1
-            if len(row) != len(header):
-                irregular += 1
-            for i in range(len(header)):
-                value = row[i].strip() if i < len(row) else ""
-                if not value:
-                    missing[i] += 1
-                elif re.fullmatch(r"[+-]?[0-9]+", value):
-                    types[i].add("integer")
-                elif re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value):
-                    types[i].add("number")
-                else:
-                    types[i].add("text")
-    profile = {
-        "dataRecords": count, "headerRow": 1, "irregularRecords": irregular,
-        "columns": [{"column": i + 1, "name": name, "missing": missing[i], "observedTypes": sorted(types[i])}
-                    for i, name in enumerate(header)],
-    }
-    return json.dumps(profile, ensure_ascii=False, indent=2), count + 1
 
 
 def visually_significant(page, text: str) -> bool:
