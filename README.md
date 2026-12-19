@@ -44,6 +44,12 @@ Select **Save changes**, then choose **Custom endpoint** in a new Case Chat. Ope
 
 Open a case and select **Open Chat**. The sidebar lists the case’s chats and lets you create, rename, or delete them. An existing conversation appears as **Chat 1**. Open a chat, select a provider, and choose a model. **Connect a model** opens the same provider settings from Case Chat. Each chat saves its own history locally, and its provider stays fixed after the first reply.
 
+### Import and analyze evidence
+
+Select **Import Evidence** to add one or more TXT, PDF, CSV or image files. OpenDetective prepares each file in the background using the case configuration. For a hosted investigation model, select **Review batch** and approve the displayed sharing scope to start model analysis. Local Ollama analysis starts automatically. Follow each file's progress from **Evidence processing** while working elsewhere in the case. Select **View analysis** to inspect stored chunks, findings, computations and source citations. Failed jobs can be retried, and unfinished work resumes when the app restarts.
+
+For CSV analysis, install and start Docker Desktop with Linux containers (or a local Linux Docker engine). OpenDetective builds its isolated pandas image on first use. The sandbox receives read-only copies of the selected CSV files via local mounts and returns bounded computations with original row references. CSV queries are also available during Case Chat. Prepared chunks and analysis results are saved locally in SQLite for later indexing and investigation graph generation.
+
 The sections below describe the earlier terminal-first design.
 
 ## What OpenDetective does
@@ -160,7 +166,7 @@ An inference does not silently become a fact. Findings identify their supporting
 
 ## Privacy and local operation
 
-Case files and chat history are stored locally. When you send a message to a hosted model, the provider can receive the message, recent chat history, case filenames, and the contents of evidence selected for that request. A single reply can involve multiple evidence reads. Review the provider’s data handling terms before using hosted Case Chat with sensitive material.
+Case files, prepared chunks, analysis results and chat history are stored locally. Review the provider, model and file scope before approving background evidence analysis or sending a hosted chat request. A hosted model can receive case context, messages, recent chat history, evidence excerpts, visual content and selected CSV computation results within the approved scope. Review the provider’s data handling terms before using hosted models with sensitive material.
 
 When you use a locally installed Ollama model, OpenDetective sends chat messages, case context, and selected evidence to Ollama on the same computer for local inference. This keeps those inputs on your device and allows Case Chat to run without internet access after setup. Image and PDF evidence support varies by selected model and endpoint.
 
@@ -177,3 +183,5 @@ uv sync
 uv run opendetective
 uv run pytest
 ```
+
+The background-processing smoke test uses invented evidence and mocked model responses. From the repository root, run `npm run build` followed by `npx electron tests/desktop-processing-smoke.cjs`. The Python tests exercise local preparation, source citations and CSV tool behavior. Set `OPENDETECTIVE_TEST_DOCKER=1` before running the Python suite to include the real Docker sandbox test.

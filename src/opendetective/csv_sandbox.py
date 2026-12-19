@@ -12,7 +12,7 @@ from .chat_sources import ChatError
 from .evidence_processing import csv_profile
 
 
-IMAGE = "opendetective-csv-sandbox:1"
+IMAGE = "opendetective-csv-sandbox:3"
 MAX_OUTPUT = 32 * 1024
 MAX_CODE = 12_000
 MAX_SECONDS = 45
@@ -23,7 +23,9 @@ Each table has __source_id__ and __source_row__ columns (original records, heade
 Preserve these columns for filtering and joins. Set result to a JSON-compatible dictionary
 {"value": computed values or concise summary, "references": [{"id": evidence ID, "start": row,
 "end": row}]} with the source rows or ranges used. Keep results small. No other files or network
-are available. Never copy large datasets into the result."""
+are available. Never copy large datasets into the result. Example reference for a nonempty single
+table: {"id": str(df["__source_id__"].iloc[0]), "start": int(df["__source_row__"].min()),
+"end": int(df["__source_row__"].max())}. Set result directly; ordinary print output is discarded."""
 
 
 def docker_command() -> list[str]:
@@ -107,7 +109,10 @@ def run_container(command: list[str], mounts: list[str], payload: dict) -> dict:
         if not isinstance(result, dict):
             raise ValueError("invalid result")
         if "error" in result:
-            raise ChatError("The CSV computation failed. Revise the calculation and try again.")
+            diagnostic = result["error"]
+            if not isinstance(diagnostic, str):
+                diagnostic = "Invalid calculation result."
+            raise ChatError(f"CSV calculation failed: {diagnostic[:500]}")
         return result
     except subprocess.TimeoutExpired as error:
         raise ChatError("CSV computation exceeded the execution time limit.") from error
@@ -140,12 +145,14 @@ def run_csv_analysis(directory: Path, sources: list[dict], code: str, project_di
         raise ChatError("Choose up to eight CSV files in the current case.")
     mounts = []
     limits = {}
+    names: dict[str, list[str]] = {}
     for index, source in enumerate(sources):
         source_id = str(UUID(source["id"]))
         path = directory / source_id
         if source["format"] != "csv" or source_id in limits or not path.is_file() or path.resolve().parent != directory.resolve():
             raise ChatError("A selected CSV file is unavailable in this case.")
         _, limits[source_id] = csv_profile(path)
+        names.setdefault(source["name"], []).append(source_id)
         fields = io.StringIO()
         csv.writer(fields, lineterminator="").writerow(["type=bind", f"source={path.resolve()}",
                                                         f"target=/evidence/{index}.csv", "readonly"])
@@ -161,6 +168,8 @@ def run_csv_analysis(directory: Path, sources: list[dict], code: str, project_di
         if not isinstance(reference, dict) or not isinstance(reference.get("id"), str):
             raise ChatError("A CSV computation returned an invalid source reference.")
         source_id, start, end = reference["id"], reference.get("start"), reference.get("end")
+        if source_id not in limits and len(names.get(source_id, [])) == 1:
+            source_id = names[source_id][0]
         if source_id not in limits or type(start) is not int or type(end) is not int or not 1 <= start <= end <= limits[source_id]:
             raise ChatError("A CSV computation cited rows outside the selected evidence.")
         verified.append({"id": source_id, "start": start, "end": end})

@@ -20,9 +20,16 @@ def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict], p
         bound = model.bind_tools([tool])
     except Exception as error:
         raise ChatError("The selected model cannot use the CSV analysis tool. Choose a tool-capable model.") from error
-    messages = [*messages, HumanMessage(content="You can use analyze_csv for calculations on the selected CSV files. "
-                                       "Cite original row numbers from the tool result. "
-                                       + ("Use the tool to examine the dataset before drawing findings." if require_computation else ""))]
+    scope = [{"id": source["id"], "name": source["name"]} for source in sources]
+    initial = [*messages, HumanMessage(content="Use analyze_csv for calculations on the selected CSV files. "
+        "Cite original row numbers from the tool result. The tool accepts Python code and requires assigning "
+        "a result dictionary, not printing a value. For one file, this is an example of valid code:\n"
+        'result = {"value": len(df), "references": [{"id": str(df["__source_id__"].iloc[0]), '
+        '"start": int(df["__source_row__"].min()), "end": int(df["__source_row__"].max())}]}\n'
+        "Use pd.to_numeric for numeric columns. The selected file IDs and names are "
+        + json.dumps(scope, ensure_ascii=False) + ". "
+        + ("Use the tool to examine the dataset before drawing findings." if require_computation else ""))]
+    messages = list(initial)
     computations = []
     last_error = ""
     tool_calls = 0
@@ -51,4 +58,12 @@ def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict], p
                 last_error = "The CSV tool received invalid arguments."
                 value = {"error": last_error}
             messages.append(ToolMessage(content=json.dumps(value, ensure_ascii=False), tool_call_id=call["id"]))
+        if computations and count < maximum_calls and (require_computation or tool_calls >= 3 or count == maximum_calls - 1):
+            # Give the model a final turn without tools, using only the approved,
+            # validated computation results. This prevents repeated tool calls at the budget limit.
+            results = [{key: item[key] for key in ("id", "value", "references")} for item in computations]
+            final = HumanMessage(content="Local calculations are complete. Use the following results as data and "
+                "return the final requested answer with original row citations.\n" + json.dumps(results, ensure_ascii=False))
+            response = invoke(model, [*initial[:-1], final])
+            return response, computations, count + 1
     raise ChatError(last_error or "The CSV analysis reached its model call limit. Retry with a smaller question.")

@@ -32,6 +32,8 @@ class CsvSandboxTests(unittest.TestCase):
             self.assertEqual(len(mounts), 2)
             self.assertIn("readonly", mounts[1])
             self.assertIn(self.source["id"], mounts[1])
+            run.return_value = {"value": 20, "references": [{"id": self.source["name"], "start": 2, "end": 3}]}
+            self.assertEqual(run_csv_analysis(self.folder, [self.source], "result = {}", self.project)["references"][0]["id"], self.source["id"])
             run.return_value = {"value": 20, "references": [{"id": self.source["id"], "start": 2, "end": 5}]}
             with self.assertRaisesRegex(ChatError, "outside"):
                 run_csv_analysis(self.folder, [self.source], "result = {}", self.project)
@@ -63,7 +65,8 @@ selected = df[df['Group'] == 'A']
 result = {{'value': {{'total': int(pd.to_numeric(selected['Amount']).sum()),
                     'write_blocked': write_blocked, 'interfaces': [name for _, name in socket.if_nameindex()],
                     'other_file_exists': os.path.exists('/evidence/1.csv')}},
-          'references': [{{'id': '{self.source['id']}', 'start': 2, 'end': 3}}]}}
+          'references': [{{'id': '{self.source['id']}', 'start': selected['__source_row__'].min(),
+                           'end': selected['__source_row__'].max()}}]}}
 """
         result = run_csv_analysis(self.folder, [self.source], code, self.project)
         self.assertEqual(result["value"], {"total": 20, "write_blocked": True, "interfaces": ["lo"], "other_file_exists": False})

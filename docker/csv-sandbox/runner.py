@@ -7,6 +7,7 @@ import os
 import sys
 
 import pandas as pd
+import numpy as np
 
 
 def load_table(path, source_id):
@@ -46,11 +47,14 @@ def main():
     result = namespace.get("result")
     if not isinstance(result, dict) or "value" not in result or "references" not in result:
         raise ValueError("Set result to a dictionary with value and references.")
-    print(json.dumps(result, default=str, allow_nan=False, ensure_ascii=False))
+    def json_value(value):
+        return value.item() if isinstance(value, np.generic) else str(value)
+
+    print(json.dumps(result, default=json_value, allow_nan=False, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        print(json.dumps({"error": f"The computation failed ({type(error).__name__}). Check the code and try again."}))
+        print(json.dumps({"error": f"{type(error).__name__}: {str(error)[:400]}"}))

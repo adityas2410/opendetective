@@ -1,0 +1,101 @@
+const assert = require('node:assert/strict');
+const { app, BrowserWindow, dialog } = require('electron');
+const { randomUUID } = require('node:crypto');
+const { mkdtempSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+const root = resolve(__dirname, '..');
+const profile = mkdtempSync(join(tmpdir(), 'opendetective-processing-'));
+app.setPath('userData', profile);
+app.setAppPath(root);
+app.commandLine.appendSwitch('disable-gpu');
+const files = ['sample.txt', 'totals.csv'].map(name => join(profile, name));
+writeFileSync(files[0], 'Synthetic inventory count: 17.\n');
+writeFileSync(files[1], 'Item,Count\nA,5\nB,12\n');
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files });
+let workerIndex = 0;
+let failed = false;
+const calls = [];
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const mock = require('../dist/main/python-worker.cjs');
+mock.startPythonWorker = () => {
+  const worker = ++workerIndex;
+  let close;
+  const closed = new Promise(resolve => { close = resolve; });
+  const request = async (method, params = {}) => {
+    calls.push({ worker, method, params });
+    if (method === 'providers:environment') return ['gemini'];
+    if (method === 'cases:models') return { investigation: [{id: 'test-flash-lite', name: 'Small test model'}], embedding: [{id: 'test-embedding', name: 'Test embedding'}] };
+    if (method === 'chat:load') return { provider: 'gemini', model: 'test-flash-lite', messages: [] };
+    if (method === 'chat:models') return [{ id: 'test-flash-lite', name: 'Small test model' }];
+    if (method === 'chat:send') return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai', text: 'Synthetic reply'}] };
+    if (method === 'processing:prepare') {
+      await wait(250);
+      return [{ id: randomUUID(), evidenceId: params.evidenceId, index: 0, kind: params.source.format === 'csv' ? 'csv' : 'text', text: 'Synthetic evidence excerpt', start: 1, end: 1 }];
+    }
+    if (method === 'processing:analyze') {
+      await wait(350);
+      if (params.source.format === 'csv' && !failed) { failed = true; throw new Error('Synthetic retryable failure'); }
+      return { searchText: 'Synthetic finding', findings: [{ kind: 'observation', text: 'Inventory count verified', citations: [{ id: params.evidenceId, name: params.source.name, location: params.source.format === 'csv' ? 'row 1' : 'line 1', start: 1, end: 1 }] }] };
+    }
+    throw new Error(`Unexpected request ${method}`);
+  };
+  return Object.assign(request, { stop: close, closed });
+};
+require('../dist/main/main.cjs');
+async function until(check, label) {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result) return result;
+    await wait(100);
+  }
+  throw new Error(`Timed out: ${label}`);
+}
+app.whenReady().then(async () => {
+  const window = await until(() => BrowserWindow.getAllWindows()[0], 'window');
+  const run = code => window.webContents.executeJavaScript(code);
+  const button = name => run(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.getClientRects().length && !b.disabled && b.textContent.trim() === ${JSON.stringify(name)}); if (b) b.click(); return !!b })()`);
+  const body = () => run('document.body.innerText');
+  await until(() => run('Boolean(window.cases && document.querySelector("#case-list-title"))').catch(() => false), 'renderer');
+  const record = await run(`window.cases.create({ title: 'Processing smoke test', description: 'Synthetic inventory check', provider: 'gemini', investigationModel: 'test-flash-lite', embeddingModel: 'test-embedding' })`);
+  window.reload();
+  await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'open case');
+  await until(() => button('Import Evidence'), 'import button');
+  const list = () => run(`window.evidenceProcessing.list(${JSON.stringify(record.id)})`);
+  await until(async () => (await list()).filter(j => j.status === 'awaiting approval').length === 2, 'local preparation');
+  assert.equal(calls.filter(x => x.method === 'processing:analyze').length, 0);
+  await until(() => button('Review batch'), 'approval review');
+  const scope = await run('document.querySelector("dialog[open]").innerText');
+  assert.match(scope, /sample.txt/); assert.match(scope, /totals.csv/); assert.match(scope, /test-flash-lite/);
+  await button('Later');
+  assert.equal(calls.filter(x => x.method === 'processing:analyze').length, 0);
+  await until(() => button('Review batch'), 'reopen approval');
+  assert(await button('Approve processing'));
+  await until(async () => (await list()).some(j => j.status === 'failed'), 'failed status');
+  await until(() => button('Retry'), 'retry UI');
+  await until(async () => (await list()).every(j => j.status === 'complete'), 'complete after retry');
+  await until(async () => /2 of 2 analyzed/.test(await body()), 'summary updated');
+  assert(await button('Knowledge Graph'));
+  assert.match(await body(), /2 of 2 analyzed/);
+  const done = await list();
+  const chunks = await run(`window.evidenceProcessing.details(${JSON.stringify(record.id)}, ${JSON.stringify(done[0].id)})`);
+  assert.equal(chunks[0].findings[0].text, 'Inventory count verified');
+  await until(() => button('Open Chat'), 'open chat');
+  await until(() => button('New Chat'), 'new chat');
+  await until(() => run('Boolean(document.querySelector(".chat-composer textarea"))'), 'chat composer');
+  await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Check the total'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+  await until(() => button('Send'), 'chat send');
+  await until(async () => /Review model sharing/.test(await body()), 'chat sharing');
+  assert.equal(calls.filter(x => x.method === 'chat:send').length, 0);
+  assert(await button('Send message'));
+  await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
+  assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, 2);
+  assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'processing:analyze').worker);
+  window.reload();
+  await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'case reopen');
+  await until(async () => /2 of 2 analyzed/.test(await body()), 'retained status');
+  console.log('PASS: import, approval, failure and retry, graph tab progress, saved analysis, hosted chat scope, separate worker and reopened case');
+  app.exit(0);
+}).catch(error => { console.error(error); app.exit(1); });
+setTimeout(() => { console.error('Smoke test timed out'); app.exit(1); }, 60000).unref();
