@@ -12,7 +12,7 @@ uv sync --locked --no-install-project
 npm start
 ```
 
-Choose **New case**, enter a title and investigation description, and select a connected provider, investigation model and embedding model. Select **Create case** to save the case locally. Open **Model configuration** from the case's three-dot menu to change the investigation model. The provider and embedding model are fixed for the lifetime of the case. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it. Use new cases for testing this workflow, since existing development cases without model configuration cannot import additional evidence.
+Open **Graph database** in the top bar and connect Neo4j using one of the options below. Choose **New case**, enter a title and investigation description, and select a connected provider, investigation model and embedding model. Select **Create case** to save the case locally. Open **Model configuration** from the case's three-dot menu to change the investigation model. The provider and embedding model are fixed for the lifetime of the case. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it. Use a fresh case to test the current evidence-to-graph workflow.
 
 ### Model providers
 
@@ -46,25 +46,22 @@ Open a case and select **Open Chat**. The sidebar lists the case’s chats and l
 
 ### Import and analyze evidence
 
-Select **Import Evidence** to add one or more TXT, PDF, CSV or image files. OpenDetective prepares each file in the background using the case configuration. For a hosted investigation model, select **Review batch** and approve the displayed sharing scope to start model analysis. Local Ollama analysis starts automatically. Follow each file's progress from **Evidence processing** while working elsewhere in the case. Select **View analysis** to inspect stored chunks, findings, computations and source citations. Failed jobs can be retried, and unfinished work resumes when the app restarts.
+Select **Import Evidence** to add one or more TXT, PDF, CSV or image files. OpenDetective prepares each file using the case configuration. For a hosted provider, select **Review batch** and approve the displayed investigation model, embedding model and sharing scope. Local Ollama processing starts automatically. The background LangGraph workflow saves the findings, embeds and indexes searchable evidence, retrieves related findings, generates graph JSON with the investigation model, validates it, and publishes the new Neo4j graph revision. Follow each stage from **Evidence processing** while working elsewhere in the app. Select **View analysis** to inspect stored chunks, findings, computations and source citations. Failed jobs can be retried, and unfinished work resumes from its saved stage when the app restarts.
 
 OpenDetective prepares CSV evidence in a local, case-scoped DuckDB analytical store while preserving the original file and record numbers. The evidence viewer loads pages of records from this store and can jump directly to a cited row. Background analysis and Case Chat choose DuckDB for full-dataset queries, joins and aggregations, and the bundled Pyodide/pandas sandbox for specialized Python computations. A DuckDB query can supply a bounded intermediate dataset to pandas automatically. Both run locally without additional software setup. Long operations can be canceled and retried.
 
 DuckDB reads disk-backed data and does not impose the former 32 MiB source-file limit. Python transfers remain bounded to 32 MiB and the model receives compact results. Large-file throughput depends on workstation resources and query complexity. Prepared chunks, analytical computations and citations are saved locally in SQLite for later indexing and graph construction.
 
-### Open the knowledge graph
+### Set up and use the knowledge graph
 
-Start the local Neo4j development database from the repository root. Docker Desktop or another Docker engine must be running.
+In **Graph database**, choose either **Managed local database** or **Connect an existing local Neo4j database**.
 
-```sh
-docker compose up -d neo4j
-```
+- Managed setup uses Docker Desktop or Docker Engine. If Docker Desktop is installed, the app attempts to start it automatically. It provisions an application-owned Neo4j Community container, selects an available loopback port, saves protected credentials, and keeps graph data in a persistent Docker volume. Subsequent launches reconnect to that container. The settings screen shows progress and connection errors.
+- Existing connection accepts a local Bolt URI, database name, username and password. Start the local server through its usual management tools and use **Connect database** to check it. Neo4j must support vector indexes. Changing to a different database after indexing case data requires transferring or removing the existing indexes first.
 
-The development configuration binds Neo4j to `127.0.0.1` and uses the credentials in `.env.example` by default. To use an existing local Neo4j installation, set `NEO4J_URI`, `NEO4J_USERNAME`, and `NEO4J_PASSWORD` in `.env`.
+After evidence processing, OpenDetective automatically updates the graph and shows a **Knowledge graph updated** notification, including when you are working elsewhere. The Knowledge Graph tab displays the already-saved revision and refreshes when a new one is published. Drag a node or its label to move it, pan or zoom, and select a node or relationship to follow citations. **Graph data** displays the case's readable `graph.json` and schema. **Refresh graph** rereads the saved JSON without model calls.
 
-Open a case with analyzed evidence and select **Knowledge Graph**. The app reads the saved SQLite findings, publishes the case's entities, relationships and citations to Neo4j, and displays the persisted graph. Drag a node or its label to move it, drag the background to pan, and scroll to zoom. Select a node or relationship to inspect its findings and follow citations to the original evidence. **Reset layout** automatically rearranges the nodes. **Graph data** displays the saved JSON and its schema. **Refresh graph** rebuilds the projection from saved findings and can retry an unavailable database.
-
-This initial graph uses the relationships extracted within each file. Embeddings and reconciliation between files are planned separately. Opening the graph makes no model requests and works with previously processed cases.
+All cases share a local SQLite database for analysis findings, prepared chunks and processing status. Each case has its own validated `graph.json` and a case-specific vector index in Neo4j. CSV profiles and analysis findings are embedded instead of every raw record. The vector index powers cross-evidence reconciliation and will also serve the subsequent automatic GraphRAG-in-Case-Chat milestone. Existing development cases are not backfilled into the new workflow.
 
 The sections below describe the earlier terminal-first design.
 
