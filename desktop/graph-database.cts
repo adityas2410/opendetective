@@ -45,6 +45,7 @@ export function createGraphDatabase(database: DatabaseSync, dataDirectory: strin
   let status: GraphDatabaseStatus = { state: 'unconfigured' };
   let running: Promise<GraphDatabaseStatus> | undefined;
   let current: GraphConnection | undefined;
+  let stopping = false;
 
   function update(next: GraphDatabaseStatus) { status = next; changed(status); }
   function publicDetails(record?: StoredConnection) {
@@ -71,11 +72,12 @@ export function createGraphDatabase(database: DatabaseSync, dataDirectory: strin
   }
   async function managedConnection(password: string) {
     await ensureEngine();
+    if (stopping) throw new Error('OpenDetective is closing.');
     const found = await docker(['container', 'ls', '-a', '--filter', `name=^/${name}$`, '--format', '{{.Names}}']);
     if (found === name) {
       const owner = await docker(['container', 'inspect', '--format', `{{index .Config.Labels "${ownerLabel}"}}`, name]);
       if (owner !== suffix) throw new Error('A different Docker container uses the application database name.');
-      if (await docker(['container', 'inspect', '--format', '{{.State.Running}}', name]) !== 'true') await docker(['container', 'start', name], 60_000);
+      if (!stopping && await docker(['container', 'inspect', '--format', '{{.State.Running}}', name]) !== 'true') await docker(['container', 'start', name], 60_000);
     } else {
       const volume = `${name}-data`;
       const volumes = await docker(['volume', 'ls', '--filter', `name=^${volume}$`, '--format', '{{.Name}}']);
@@ -83,6 +85,7 @@ export function createGraphDatabase(database: DatabaseSync, dataDirectory: strin
         const owner = await docker(['volume', 'inspect', '--format', `{{index .Labels "${ownerLabel}"}}`, volume]);
         if (owner !== suffix) throw new Error('A different Docker volume uses the application database name.');
       } else await docker(['volume', 'create', '--label', `${ownerLabel}=${suffix}`, volume]);
+      if (stopping) throw new Error('OpenDetective is closing.');
       update({ ...status, state: 'starting', message: 'Downloading and starting Neo4j…' });
       await docker(['run', '-d', '--name', name, '--label', `${ownerLabel}=${suffix}`, '--volume', `${volume}:/data`,
         '--publish', '127.0.0.1::7687', '--env', 'NEO4J_AUTH', '--env', 'NEO4J_dbms_usage__report_enabled=false', image],
@@ -97,14 +100,14 @@ export function createGraphDatabase(database: DatabaseSync, dataDirectory: strin
   async function ready(connection: GraphConnection, mode: 'managed' | 'existing', manualTest = false) {
     update({ state: 'starting', mode, uri: connection.uri, database: connection.database, username: connection.username, message: 'Checking Neo4j…' });
     const attempts = mode === 'managed' && !manualTest ? 15 : 1;
-    for (let attempt = 0; attempt < attempts; attempt++) {
+    for (let attempt = 0; attempt < attempts && !stopping; attempt++) {
       try {
         const result = await test(connection);
         current = connection;
         update({ ...status, state: 'ready', message: manualTest ? 'Connection test successful.' : undefined, version: result.version });
         return;
       } catch (error) {
-        if (attempt + 1 === attempts) throw new Error('Neo4j is unavailable or does not support vector indexes. Check the connection and retry.');
+        if (stopping || attempt + 1 === attempts) throw new Error('Neo4j is unavailable or does not support vector indexes. Check the connection and retry.');
         await new Promise(resolve => setTimeout(resolve, 2000));
       }
     }
@@ -146,6 +149,7 @@ export function createGraphDatabase(database: DatabaseSync, dataDirectory: strin
     return status;
   }
   function start(choice?: GraphDatabaseChoice) {
+    if (stopping) throw new Error('OpenDetective is closing.');
     if (running) return running;
     running = setup(choice).finally(() => { running = undefined; });
     return running;
@@ -166,16 +170,30 @@ export function createGraphDatabase(database: DatabaseSync, dataDirectory: strin
     status: () => status,
     configure: (value: unknown) => { if (running) throw new Error('Wait for the current database setup to finish.'); return start(readExisting(value)); },
     testConnection() {
+      if (stopping) throw new Error('OpenDetective is closing.');
       if (running) return running;
       running = check().finally(() => { running = undefined; });
       return running;
     },
     retry: () => start(),
+    async stop() {
+      stopping = true;
+      await running?.catch(() => undefined);
+      current = undefined;
+      // Only inspect an application-owned container if managed setup was attempted.
+      if (!getManaged.get()) return;
+      const found = await docker(['container', 'ls', '-a', '--filter', `name=^/${name}$`, '--format', '{{.Names}}']);
+      if (found !== name) return;
+      const [id, owner, active] = (await docker(['container', 'inspect', '--format', `{{.Id}}|{{index .Config.Labels "${ownerLabel}"}}|{{.State.Running}}`, name])).split('|');
+      if (owner === suffix && active === 'true') await docker(['container', 'stop', id], 60_000);
+    },
     unavailable(message: string) {
       if (!running) { current = undefined; update({ ...status, state: 'failed', message }); }
     },
     async connection() {
+      if (stopping) return undefined;
       if (running) await running;
+      if (stopping) return undefined;
       if (current) return current;
       const saved = stored();
       if (!saved || !saved.uri) return undefined;

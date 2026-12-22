@@ -174,6 +174,7 @@ void app.whenReady().then(() => {
 
   function graphRequest(method: 'graph:load' | 'graph:test', params: { caseId: string } | { graphDatabase: GraphConnection }) {
     const result = graphQueue.then(async () => {
+      if (shuttingDown) throw new Error('OpenDetective is closing.');
       if ('caseId' in params) requireCase(params.caseId);
       if (app.isPackaged) throw new Error('Knowledge Graph is available in the development build.');
       const worker = graphWorker ??= startPythonWorker(app.getAppPath(), dataDirectory);
@@ -539,7 +540,21 @@ void app.whenReady().then(() => {
     return record;
   });
 
-  app.once('will-quit', () => { shuttingDown = true; void processingRunner?.stop(); database.close(); });
+  let shutdownComplete = false;
+  app.on('before-quit', event => {
+    if (shutdownComplete) return;
+    event.preventDefault();
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const processingStopped = processingRunner?.stop();
+    graphWorker?.stop();
+    void Promise.allSettled([processingStopped, graphWorker?.closed, graphDatabase.stop()]).then(results => {
+      for (const result of results) if (result.status === 'rejected') console.warn('Shutdown:', result.reason?.message ?? result.reason);
+      shutdownComplete = true;
+      app.quit();
+    });
+  });
+  app.once('will-quit', () => database.close());
   openWindow();
   void graphDatabase.retry();
   processingRunner?.schedule();

@@ -42,11 +42,19 @@ app.whenReady().then(async()=>{
     assert.equal(tested.message,'Connection test successful.');
     assert.deepEqual(await service.connection(),first);
     assert.deepEqual(db.prepare('SELECT encrypted FROM graph_database_settings').get().encrypted,saved);
-    const restarted = await service.retry();
+    const containerId = (await docker('docker',['container','inspect','--format','{{.Id}}',container],{windowsHide:true})).stdout.trim();
+    await service.stop();
+    assert.equal((await docker('docker',['container','inspect','--format','{{.State.Running}}',container],{windowsHide:true})).stdout.trim(),'false');
+    assert.equal((await docker('docker',['volume','inspect','--format','{{.Name}}',volume],{windowsHide:true})).stdout.trim(),volume);
+    const reopened = createGraphDatabase(db,profile,async()=>true,
+      config=>worker('graph:test',{graphDatabase:config}), status=>events.push(status));
+    const restarted = await reopened.retry();
     assert.equal(restarted.state,'ready');
-    assert.equal(restarted.uri,ready.uri);
-    assert.equal((await service.connection()).password,first.password);
-    console.log('PASS: automatic local Neo4j setup, private local port, protected credentials and restart');
+    assert.equal((await docker('docker',['container','inspect','--format','{{.Id}}',container],{windowsHide:true})).stdout.trim(),containerId);
+    assert.equal((await reopened.connection()).password,first.password);
+    await reopened.stop();
+    assert.equal((await docker('docker',['container','inspect','--format','{{.State.Running}}',container],{windowsHide:true})).stdout.trim(),'false');
+    console.log('PASS: automatic local Neo4j setup, private local port, protected credentials, shutdown and restart');
   } finally {
     worker.stop(); await worker.closed;
     db.close();

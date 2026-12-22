@@ -309,6 +309,6 @@ app.whenReady().then(async () => {
   assert.equal(existsSync(derived), false);
   assert.equal(existsSync(files[1]), true);
   console.log('PASS: automatic graph publication and refresh, notification, approval, failure and retry, previews, graph citations, chat cancellation and reopened case');
-  app.exit(0);
+  app.quit();
 }).catch(error => { console.error(error); app.exit(1); });
 setTimeout(() => { console.error('Smoke test timed out'); app.exit(1); }, 60000).unref();

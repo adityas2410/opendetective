@@ -46,7 +46,7 @@ export function GraphDatabaseSettings({ status, onClose }: { status: GraphDataba
     </div>
     <form onSubmit={submit} className="provider-settings-form">
       <label className="graph-option"><input type="radio" name="graph-mode" checked={mode === 'managed'} disabled={busy} onChange={() => setMode('managed')} />
-        <span><strong>Managed local database</strong><br/><span className="muted">OpenDetective starts and manages Neo4j using Docker. Existing case data is kept in a local volume.</span></span></label>
+        <span><strong>Managed local database</strong><br/><span className="muted">OpenDetective starts Neo4j using Docker and stops it when the app closes. Case data is kept in a local volume.</span></span></label>
       <label className="graph-option"><input type="radio" name="graph-mode" checked={mode === 'existing'} disabled={busy} onChange={() => setMode('existing')} />
         <span><strong>Connect an existing local Neo4j database</strong><br/><span className="muted">Use a running instance from Neo4j Desktop or another local installation.</span></span></label>
       {mode === 'managed' && status.state !== 'ready' && <button className="secondary" type="button" onClick={() => void window.graphDatabase.openInstallationGuide()}>Docker installation guide</button>}

@@ -113,6 +113,6 @@ export function createProcessingRunner(store: Store, projectDirectory: string, d
       }
     },
     resume() { paused = Math.max(0, paused - 1); schedule(); },
-    stop() { stopped = true; worker?.stop(); return idle; },
+    async stop() { stopped = true; await Promise.all([stopWorker(), idle]); },
   };
 }
