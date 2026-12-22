@@ -1,5 +1,7 @@
 """Classify model errors without exposing provider payloads to investigators."""
 
+import re
+
 
 def _causes(error: BaseException):
     for _ in range(5):
@@ -44,6 +46,34 @@ def rejected_feature(error: BaseException, feature: str) -> bool:
     rejection = ("not support", "not currently support", "doesn't support", "doesn't currently support", "unsupported",
                  "not available", "not enabled", "not allowed", "no endpoints found", "only supports", "cannot use")
     return any(term in description for term in terms) and any(phrase in description for phrase in rejection)
+
+
+def csv_request_error(error: BaseException, *, after_tool: bool) -> str | None:
+    status = provider_status(error)
+    if request_too_large(error):
+        return None
+    description = _description(error)
+    if status in (400, 422) and any(phrase in description for phrase in (
+        "invalid schema", "invalid function parameters", "invalid tool schema", "invalid tool definition",
+        "invalid function definition", "invalid_function_parameters",
+    )):
+        message = "The provider rejected the CSV calculation tool definition."
+    elif status in (400, 422) and any(phrase in description for phrase in (
+        "function_call_output", "tool_call_id", "tool calls must", "reasoning item", "no tool output found",
+        "following tool calls", "function call output",
+    )):
+        message = "The provider rejected the conversation containing the CSV calculation results."
+    elif rejected_feature(error, "tools"):
+        return CSV_MODEL_ERROR
+    elif status in (400, 422):
+        stage = "while returning calculation results" if after_tool else "before running a calculation"
+        message = f"The provider rejected the CSV analysis request {stage} (HTTP {status})."
+    else:
+        return None
+    request_id = next((value for cause in _causes(error)
+                       if isinstance(value := getattr(cause, "request_id", None), str)
+                       and re.fullmatch(r"req_[a-zA-Z0-9_-]{1,80}", value)), None)
+    return f"{message} Retry the file. If it happens again, report this error." + (f" Request ID: {request_id}." if request_id else "")
 
 
 VISUAL_MODEL_ERROR = "The selected model does not support this visual evidence. Change to a model that supports images or PDFs as required, then retry."

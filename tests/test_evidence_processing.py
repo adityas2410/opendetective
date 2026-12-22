@@ -190,3 +190,17 @@ class EvidencePreparationTests(unittest.TestCase):
             model.invoke.return_value = AIMessage(content='{"summary":"No tool used","findings":[]}')
             with self.assertRaisesRegex(ChatError, "did not call the tools.*Change to a model.*retry"):
                 analyze_chunk(self.directory, request, self.directory / ".env")
+
+    def test_csv_invalid_tool_request_does_not_blame_model_support(self):
+        source = self.source("csv", b"Amount\n12\n8\n")
+        chunk = prepare_evidence(self.directory, source, "small")[0]
+        request = {"source": source, "chunk": chunk, "provider": "gemini", "model": "gemini-small",
+                   "description": "Check the total", "apiKey": "synthetic"}
+        model = Mock()
+        model.bind_tools.return_value = model
+        model.invoke.side_effect = GoogleAPIError(code=400, response_json={"error": {"message": "Invalid schema for function analyze_csv: private payload", "status": "INVALID_ARGUMENT"}})
+        with patch("opendetective.evidence_analysis.chat_model", return_value=model):
+            with self.assertRaisesRegex(ChatError, "rejected the CSV calculation tool definition") as caught:
+                analyze_chunk(self.directory, request, self.directory / ".env")
+        self.assertNotIn("private payload", str(caught.exception))
+        self.assertNotIn("Change to a model", str(caught.exception))

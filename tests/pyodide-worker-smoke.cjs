@@ -25,8 +25,10 @@ const server = createServer((req, res) => {
   req.on('data', chunk => body += chunk);
   req.on('end', () => {
     const request = JSON.parse(body);
-    const queried = request.messages.some(message => typeof message.content === 'string' && message.content.includes('"rows": [[20]]'));
-    const calculated = request.messages.some(message => typeof message.content === 'string' && message.content.includes('"value": 20'));
+    const responses = req.url.endsWith('/responses');
+    const contents = responses ? request.input.map(item => item.output ?? item.content) : request.messages.map(message => message.content);
+    const queried = contents.some(content => typeof content === 'string' && content.includes('"rows": [[20]]'));
+    const calculated = contents.some(content => typeof content === 'string' && content.includes('"value": 20'));
     receivedQuery ||= queried;
     receivedCalculation ||= calculated;
     const background = request.model === 'gpt-4o-mini';
@@ -38,6 +40,13 @@ const server = createServer((req, res) => {
     const message = finished ? { role: 'assistant', content: JSON.stringify(result) }
       : { role: 'assistant', content: null, tool_calls: [{ id: queried ? 'call2' : 'call1', type: 'function', function: method }] };
     res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (responses) {
+      assert.equal(request.store, false);
+      if (queried) assert(request.input.some(item => item.type === 'reasoning' && item.encrypted_content === 'synthetic-reasoning'));
+      const output = finished ? [{ type: 'message', id: 'msg_test', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: JSON.stringify(result), annotations: [] }] }]
+        : [{ type: 'reasoning', id: 'rs_test', summary: [], encrypted_content: 'synthetic-reasoning' }, { type: 'function_call', id: 'fc_test', call_id: 'call1', name: method.name, arguments: method.arguments, status: 'completed' }];
+      return res.end(JSON.stringify({ id: 'resp_test', object: 'response', created_at: 1, model: 'gpt-4o-mini', status: 'completed', output, error: null, incomplete_details: null, usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } }));
+    }
     res.end(JSON.stringify({ id: 'completion', object: 'chat.completion', created: 1, model: 'test-model', choices: [{ index: 0, message, finish_reason: finished ? 'stop' : 'tool_calls' }] }));
   });
 });

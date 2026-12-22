@@ -196,9 +196,12 @@ def endpoint_client(key: str):
     return DefaultHttpxClient(trust_env=False, follow_redirects=False, event_hooks={"request": [remove_placeholder]})
 
 
-def chat_model(provider: str, model: str, key: str, media: bool = False, custom: dict | None = None):
+def chat_model(provider: str, model: str, key: str, media: bool = False, custom: dict | None = None, *, tools: bool = False):
     args = {"model": model, "api_key": key, "timeout": 12, "max_retries": 0}
     if provider == "openai":
+        if tools:
+            return ChatOpenAI(**args, store=False, use_responses_api=True, output_version="responses/v1",
+                              include=["reasoning.encrypted_content"])
         return ChatOpenAI(**args, store=False, use_responses_api=True if media else None)
     if provider == "gemini":
         return ChatGoogleGenerativeAI(**args, vertexai=False)
@@ -488,13 +491,14 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
         if on_progress is not None:
             on_progress(progress)
 
-    def adapter(state: ChatState, media: bool = False):
+    def adapter(state: ChatState, media: bool = False, *, tools: bool = False):
         provider = state["requested_provider"]
-        if media not in adapters:
+        mode = (media, tools)
+        if mode not in adapters:
             # Credentials stay in the worker request and never enter the checkpointed graph state.
             key = request.get("apiKey") or provider_key(provider, env_file)
-            adapters[media] = chat_model(provider, state["requested_model"], key, media, request.get("custom"))
-        return adapters[media]
+            adapters[mode] = chat_model(provider, state["requested_model"], key, media, request.get("custom"), tools=tools)
+        return adapters[mode]
 
     def catalog_section(search_text: str) -> str:
         search_text = search_text.lower()
@@ -721,7 +725,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
                 from .csv_agent import csv_tool_loop
                 from .evidence_analysis import invoke_analysis
                 provider = state["requested_provider"]
-                reply, computations, calls = csv_tool_loop(adapter(state, media), [*messages, HumanMessage(content=blocks)],
+                reply, computations, calls = csv_tool_loop(adapter(state, media, tools=True), [*messages, HumanMessage(content=blocks)],
                     path.parent, csv_sources,
                     lambda bound, current: invoke_analysis(bound, current, provider, media),
                     maximum_calls=min(4, MAX_CALLS - state["calls"]))
