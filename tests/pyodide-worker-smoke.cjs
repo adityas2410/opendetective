@@ -72,7 +72,9 @@ app.whenReady().then(async () => {
     assert.deepEqual(analysis.computations[0].value.rows, [[20]]);
     assert.equal(analysis.findings[0].citations[0].id, source.id);
     const page = await worker('csv:page', { caseId, evidenceId: source.id, page: 0 });
-    assert.deepEqual(page.rows, [['Amount'], ['12'], ['8']]);
+    assert.deepEqual(page.header, ['Amount']);
+    assert.equal(page.total, 2);
+    assert.deepEqual(page.rows, [['12'], ['8']]);
     console.log('PASS: real DuckDB and Pyodide workers, LangGraph chat and background analysis, citations and CSV preview');
   } finally {
     worker.stop();

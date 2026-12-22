@@ -15,9 +15,13 @@ type Preview =
   | { kind: 'txt'; text: string }
   | { kind: 'image'; url: string };
 
+function csvPageForRow(sourceRow: number) {
+  return Math.floor(Math.max(0, sourceRow - 2) / 100);
+}
+
 function CsvPreview({ caseId, fileId, citation, visible }: { caseId: string; fileId: string; citation?: EvidenceCitation; visible: boolean }) {
   const target = citation ? citationPosition('csv', citation) : undefined;
-  const [page, setPage] = useState(() => Math.floor(((target ?? 1) - 1) / 100));
+  const [page, setPage] = useState(() => csvPageForRow(target ?? 1));
   const [result, setResult] = useState<Exclude<CsvPage, { pending: true }>>();
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -27,7 +31,7 @@ function CsvPreview({ caseId, fileId, citation, visible }: { caseId: string; fil
   const highlighted = selectedRow ?? target;
 
   useEffect(() => {
-    if (target !== undefined) { setSelectedRow(undefined); setPage(Math.floor((target - 1) / 100)); }
+    if (target !== undefined) { setSelectedRow(undefined); setPage(csvPageForRow(target)); }
   }, [target]);
 
   useEffect(() => {
@@ -56,34 +60,41 @@ function CsvPreview({ caseId, fileId, citation, visible }: { caseId: string; fil
   if (!result) return <p role="status">Preparing CSV rows…</p>;
   const start = result.page * 100;
   const end = start + result.rows.length;
+  const lastSourceRow = result.total + 1;
   return (
     <>
-      {target !== undefined && target > result.total && <p role="status">The cited row is outside this file.</p>}
+      {target !== undefined && target > lastSourceRow && <p role="status">The cited row is outside this file.</p>}
       <div className="preview-controls">
         <button className="secondary" disabled={result.page === 0} onClick={() => setPage(result.page - 1)}>Previous Rows</button>
-        <span>Rows {start + 1}–{end} of {result.total.toLocaleString()}</span>
+        <span>{result.total ? `Records ${start + 1}–${end} of ${result.total.toLocaleString()}` : 'No data records'}</span>
         <button className="secondary" disabled={end >= result.total} onClick={() => setPage(result.page + 1)}>Next Rows</button>
         <form className="csv-row-jump" onSubmit={event => {
           event.preventDefault();
           const row = Number(rowInput);
-          if (Number.isSafeInteger(row) && row >= 1 && row <= result.total) {
+          if (Number.isSafeInteger(row) && row >= 1 && row <= lastSourceRow) {
             setSelectedRow(row);
-            setPage(Math.floor((row - 1) / 100));
+            setPage(csvPageForRow(row));
           }
         }}>
-          <input aria-label="Go to CSV row" type="number" min="1" max={result.total} required value={rowInput}
+          <input aria-label="Go to CSV source row" placeholder="Source row" type="number" min="1" max={lastSourceRow} required value={rowInput}
             onChange={event => setRowInput(event.target.value)} />
           <button className="secondary" type="submit">Go to row</button>
         </form>
       </div>
       <div className="table-scroll">
         <table aria-label="CSV contents">
+          <thead>
+            <tr ref={highlighted === 1 ? citedRow : undefined} className={highlighted === 1 ? 'cited-row' : undefined}>
+              <th scope="col">Source row</th>
+              {result.header.map((name, index) => <th key={index} scope="col">{name || `Unnamed column ${index + 1}`}</th>)}
+            </tr>
+          </thead>
           <tbody>
             {result.rows.map((row, index) => (
-              <tr key={start + index} ref={start + index + 1 === highlighted ? citedRow : undefined}
-                className={start + index + 1 === highlighted ? 'cited-row' : undefined}>
-                <th scope="row">{start + index + 1}</th>
-                {row.map((cell, column) => <td key={column}>{cell}</td>)}
+              <tr key={start + index} ref={start + index + 2 === highlighted ? citedRow : undefined}
+                className={start + index + 2 === highlighted ? 'cited-row' : undefined}>
+                <th scope="row">{start + index + 2}</th>
+                {result.header.map((_, column) => <td key={column}>{row[column] ?? ''}</td>)}
               </tr>
             ))}
           </tbody>

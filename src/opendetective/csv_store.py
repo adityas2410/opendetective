@@ -150,11 +150,16 @@ def csv_page(path: Path, page: int, size: int = 100, *, build: bool = True) -> d
     if not build and not (path.parent / f"csv-{str(UUID(path.name))}" / "data.duckdb").is_file():
         return {"pending": True}
     store = ensure_csv_store(path)
-    page = min(page, max(0, (store.total - 1) // size))
-    start = page * size + 1
+    total = store.total - 1
+    page = min(page, max(0, (total - 1) // size))
+    start = page * size + 2
     with _connect(store.path, read_only=True) as db:
-        rows = db.execute("SELECT row_number, cells FROM source_rows WHERE row_number >= ? AND row_number < ? "
+        header, = db.execute("SELECT cells FROM source_rows WHERE row_number = 1").fetchone()
+        rows = db.execute("SELECT cells FROM source_rows WHERE row_number >= ? AND row_number < ? "
                           "ORDER BY row_number", [start, start + size]).fetchall()
     # Limit the display of unusually long individual cells while retaining the original data in the store.
-    return {"page": page, "total": store.total, "rows": [[cell if len(cell) <= 4000 else cell[:4000] + "…"
-             for cell in cells] for _, cells in rows]}
+    def display(cells):
+        return [cell if len(cell) <= 4000 else cell[:4000] + "…" for cell in cells]
+
+    header += [""] * (len(store.columns) - len(header))
+    return {"page": page, "total": total, "header": display(header), "rows": [display(cells) for cells, in rows]}

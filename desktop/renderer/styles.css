@@ -188,6 +188,8 @@ textarea { display: block; resize: vertical; }
 .table-scroll { overflow-x: auto; }
 .table-scroll table { border-collapse: collapse; width: 100%; }
 .table-scroll td, .table-scroll th { border: 1px solid #39464d; padding: 6px 10px; white-space: pre-wrap; }
+.table-scroll thead th { background: #253239; color: #ecf0f3; font-weight: 700; text-align: left; white-space: pre; overflow-wrap: normal; }
+.table-scroll thead .cited-row th { background: #29483f; }
 #root:has(.workspace-main) { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .workspace-main { width: 100%; margin: 0; min-height: 0; }
 .case-workspace-body {

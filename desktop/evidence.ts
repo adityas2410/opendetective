@@ -48,7 +48,7 @@ export interface EvidenceApi {
   onChange(listener: (event: EvidenceChange) => void): () => void;
 }
 
-export type CsvPage = { pending: true } | { page: number; total: number; rows: string[][] };
+export type CsvPage = { pending: true } | { page: number; total: number; header: string[]; rows: string[][] };
 
 export type EvidenceChange =
   | { caseId: string; kind: 'importing'; name: string; position: number; total: number }

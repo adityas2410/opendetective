@@ -17,7 +17,20 @@ class CsvStoreTests(unittest.TestCase):
             self.assertEqual(store.columns, ['ID', 'Note', 'ID_2', 'extra_column_4'])
             self.assertEqual(store.total, 153)
             self.assertEqual(json.loads(store.profile)['irregularRecords'], 1)
-            self.assertEqual(csv_page(path, 0)['rows'][1], ['0001', 'first\nline', '0002'])
-            self.assertEqual(csv_page(path, 1)['rows'][-1], ['0005', 'last', '0006', 'extra'])
+            first = csv_page(path, 0)
+            second = csv_page(path, 1)
+            self.assertEqual(first['header'], ['ID', 'Note', 'ID', ''])
+            self.assertEqual(second['header'], first['header'])
+            self.assertEqual(first['total'], 152)
+            self.assertEqual(len(first['rows']), 100)
+            self.assertEqual(len(second['rows']), 52)
+            self.assertEqual(first['rows'][0], ['0001', 'first\nline', '0002'])
+            self.assertEqual(second['rows'][-1], ['0005', 'last', '0006', 'extra'])
             self.assertEqual(ensure_csv_store(path), store)
             self.assertEqual(path.read_bytes(), original.encode('utf-8'))
+
+    def test_header_only_csv_has_no_data_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / str(uuid4())
+            path.write_text('ID,Name\n', encoding='utf-8')
+            self.assertEqual(csv_page(path, 2), {'page': 0, 'total': 0, 'header': ['ID', 'Name'], 'rows': []})

@@ -46,7 +46,7 @@ mock.startPythonWorker = () => {
       }
       return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai', text: 'Synthetic reply'}] };
     }
-    if (method === 'csv:page') return { page: params.page, total: 201, rows: Array.from({ length: params.page === 2 ? 1 : 100 }, (_, i) => [`Row ${params.page * 100 + i + 1}`]) };
+    if (method === 'csv:page') return { page: params.page, total: 201, header: ['Item', 'Count'], rows: Array.from({ length: params.page === 2 ? 1 : 100 }, (_, i) => [`Row ${params.page * 100 + i + 2}`, '1']) };
     if (method === 'processing:prepare') {
       await wait(250);
       const kind = params.source.format === 'csv' ? 'csv' : ['png', 'pdf'].includes(params.source.format) ? 'media' : 'text';
@@ -139,7 +139,12 @@ app.whenReady().then(async () => {
   await until(async () => (await list()).every(j => j.status === 'complete'), 'complete after retry');
   await until(async () => /4 of 4 analyzed/.test(await body()), 'summary updated');
   await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('totals.csv')); if (row) row.click(); return !!row })()`), 'open CSV');
-  await until(async () => /Rows 1–100 of 201/.test(await body()), 'first CSV page');
+  await until(async () => /Records 1–100 of 201/.test(await body()), 'first CSV page');
+  const firstTable = await run(`(() => {
+    const table = document.querySelector('[aria-label="CSV contents"]');
+    return { header: [...table.querySelectorAll('thead th')].map(th => th.textContent), first: table.querySelector('tbody tr th').textContent, count: table.tBodies[0].rows.length, bold: getComputedStyle(table.querySelector('thead th')).fontWeight };
+  })()`);
+  assert.deepEqual(firstTable, { header: ['Source row', 'Item', 'Count'], first: '2', count: 100, bold: '700' });
   const previewLayout = await run(`(() => {
     const preview = document.querySelector('.evidence-preview-pane');
     const content = document.querySelector('.case-workspace-content');
@@ -148,9 +153,20 @@ app.whenReady().then(async () => {
   assert(previewLayout.previewHeight >= previewLayout.workspaceHeight * .65, JSON.stringify(previewLayout));
   assert(previewLayout.previewScrolls, JSON.stringify(previewLayout));
   assert(await button('Next Rows'));
-  await until(async () => /Rows 101–200 of 201/.test(await body()), 'second CSV page');
+  await until(async () => /Records 101–200 of 201/.test(await body()), 'second CSV page');
+  assert.equal(await run(`document.querySelector('[aria-label="CSV contents"] tbody tr th').textContent`), '102');
+  assert.equal(await run(`document.querySelector('[aria-label="CSV contents"] thead th:nth-child(2)').textContent`), 'Item');
   assert(await button('Next Rows'));
-  await until(async () => /Rows 201–201 of 201/.test(await body()), 'last CSV page');
+  await until(async () => /Records 201–201 of 201/.test(await body()), 'last CSV page');
+  assert.equal(await run(`document.querySelector('[aria-label="CSV contents"] tbody tr th').textContent`), '202');
+  async function jumpToSourceRow(row) {
+    await run(`(() => { const field = document.querySelector('[aria-label="Go to CSV source row"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(String(row))}); field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    assert(await button('Go to row'));
+  }
+  await jumpToSourceRow(101);
+  await until(() => run(`document.querySelector('tbody .cited-row th')?.textContent === '101'`), 'source row at first page boundary');
+  await jumpToSourceRow(1);
+  await until(() => run(`Boolean(document.querySelector('thead .cited-row'))`), 'source header row');
   await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('sample.pdf')); if (row) row.click(); return !!row })()`), 'open PDF');
   await until(() => run('Boolean(document.querySelector(".pdf-page-frame canvas"))'), 'PDF rendered');
   const pdfLayout = await run(`(() => {
