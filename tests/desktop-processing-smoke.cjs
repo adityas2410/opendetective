@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const { app, BrowserWindow, dialog } = require('electron');
 const { randomUUID } = require('node:crypto');
-const { mkdtempSync, mkdirSync, writeFileSync, existsSync } = require('node:fs');
+const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } = require('node:fs');
+const { DatabaseSync } = require('node:sqlite');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const root = resolve(__dirname, '..');
@@ -27,7 +28,7 @@ mock.startPythonWorker = () => {
   let close;
   let rejectActive;
   const closed = new Promise(resolve => { close = resolve; });
-  const request = async (method, params = {}) => {
+  const request = async (method, params = {}, _timeout, onProgress = () => {}) => {
     calls.push({ worker, method, params });
     if (method === 'providers:environment') return ['gemini', 'openai'];
     if (method === 'cases:models') {
@@ -47,25 +48,60 @@ mock.startPythonWorker = () => {
       return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai', text: 'Synthetic reply'}] };
     }
     if (method === 'csv:page') return { page: params.page, total: 201, header: ['Item', 'Count'], rows: Array.from({ length: params.page === 2 ? 1 : 100 }, (_, i) => [`Row ${params.page * 100 + i + 2}`, '1']) };
-    if (method === 'processing:prepare') {
-      await wait(250);
-      const kind = params.source.format === 'csv' ? 'csv' : ['png', 'pdf'].includes(params.source.format) ? 'media' : 'text';
-      const text = kind === 'csv' ? JSON.stringify({ dataRecords: 2, columns: [{ name: 'Item', missing: 0 }, { name: 'Count', missing: 0 }], irregularRecords: 0, extraColumns: [] }) : kind === 'media' ? '' : 'Synthetic evidence excerpt';
-      return [{ id: randomUUID(), evidenceId: params.evidenceId, index: 0, kind, text, start: 1, end: 1 }];
-    }
-    if (method === 'processing:analyze') {
-      await wait(350);
-      if (params.source.format === 'csv' && !failed) { failed = true; throw new Error('Synthetic retryable failure'); }
-      return { searchText: 'Synthetic finding', findings: [{ kind: 'observation', text: 'Inventory count verified', citations: [{ id: params.evidenceId, name: params.source.name, location: params.source.format === 'csv' ? 'row 1' : 'line 1', start: 1, end: 1 }] }] };
+    if (method === 'graph:test') return { version: '5.26' };
+    if (method === 'processing:run' || method === 'graph:cleanup') {
+      const db = new DatabaseSync(join(profile, 'opendetective.sqlite'));
+      try {
+        if (method === 'processing:run') {
+          const job = db.prepare('SELECT j.*,e.name,e.format FROM evidence_processing_jobs j JOIN evidence e USING(id) WHERE j.id=?').get(params.evidenceId);
+          if (!job.prepared) {
+            await wait(250);
+            const kind = job.format === 'csv' ? 'csv' : ['png', 'pdf'].includes(job.format) ? 'media' : 'text';
+            const text = kind === 'csv' ? JSON.stringify({ dataRecords: 2, columns: [{ name: 'Item', missing: 0 }, { name: 'Count', missing: 0 }], irregularRecords: 0, extraColumns: [] }) : kind === 'media' ? '' : 'Synthetic evidence excerpt';
+            db.prepare('INSERT INTO evidence_chunks(id,evidenceId,chunkIndex,kind,text,start,end) VALUES (?,?,0,?,?,1,1)').run(`${job.id}:0`, job.id, kind, text);
+            db.prepare('UPDATE evidence_processing_jobs SET prepared=1,total=1 WHERE id=?').run(job.id);
+          }
+          if (!job.approved) {
+            db.prepare("UPDATE evidence_processing_jobs SET status='awaiting approval' WHERE id=?").run(job.id);
+            onProgress({ stage: 'awaiting approval' });
+            return { status: 'awaiting approval' };
+          }
+          if (!job.completed) {
+            calls.push({ worker, method: 'analysis', params });
+            db.prepare("UPDATE evidence_processing_jobs SET phase='analyzing' WHERE id=?").run(job.id);
+            onProgress({ stage: 'analyzing' }); await wait(350);
+            const finding = { kind: 'entity', subject: 'Inventory', text: 'Inventory count verified', citations: [{ id: job.id, name: job.name, location: job.format === 'csv' ? 'row 1' : 'line 1', start: 1, end: 1 }] };
+            db.prepare('INSERT INTO evidence_findings VALUES (?, ?, 0, ?, ?, ?)').run(`${job.id}:0:0`, `${job.id}:0`, JSON.stringify(finding), job.provider, job.model);
+            db.prepare("UPDATE evidence_chunks SET analyzed=1,searchText='Synthetic finding' WHERE evidenceId=?").run(job.id);
+            db.prepare('UPDATE evidence_processing_jobs SET completed=1 WHERE id=?').run(job.id);
+          }
+          for (const phase of ['embedding','indexing','cross-referencing','generating graph','publishing graph']) {
+            db.prepare('UPDATE evidence_processing_jobs SET phase=? WHERE id=?').run(phase, job.id);
+            onProgress({ stage: phase }); await wait(90);
+            if (phase === 'indexing' && job.format === 'csv' && !failed) { failed = true; throw new Error('Synthetic retryable failure'); }
+          }
+          db.prepare("UPDATE evidence_processing_jobs SET status='complete',phase='complete' WHERE id=?").run(job.id);
+        } else db.prepare('DELETE FROM graph_cleanup WHERE caseId=?').run(params.caseId);
+        const path = join(profile,'evidence',params.caseId,'graph.json');
+        const revision = existsSync(path) ? JSON.parse(readFileSync(path)).revision + 1 : 1;
+        const findings = db.prepare("SELECT f.* FROM evidence_findings f JOIN evidence_chunks c ON c.id=f.chunkId JOIN evidence_processing_jobs j ON j.id=c.evidenceId WHERE j.caseId=? AND j.status='complete'").all(params.caseId)
+          .map(row => ({ ...JSON.parse(row.payload), id: row.id, provider: row.provider, model: row.model }));
+        const nodes = [{ id:'inventory-node', kind:'entity', label:'Inventory', findings }];
+        const relationships = [];
+        for (const finding of findings) {
+          const citation = finding.citations[0];
+          nodes.push({ id:`evidence:${citation.id}`, kind:'evidence', label:citation.name, findings:[finding] });
+          relationships.push({ id:`citation:${citation.id}`, kind:'citation', label:'Cited in', source:'inventory-node', target:`evidence:${citation.id}`, findings:[finding] });
+        }
+        writeFileSync(path, JSON.stringify({ caseId:params.caseId, schemaVersion:2, revision, nodes, relationships }));
+        db.prepare('INSERT INTO graph_publications(caseId,revision) VALUES (?,?) ON CONFLICT(caseId) DO UPDATE SET revision=excluded.revision').run(params.caseId, revision);
+        onProgress({ stage:'complete', graphUpdated:{caseId:params.caseId,revision,nodes:nodes.length,relationships:relationships.length} });
+        return {status:'complete'};
+      } finally { db.close(); }
     }
     if (method === 'graph:load') {
-      const source = calls.find(call => call.method === 'processing:analyze' && call.params.source.format === 'txt').params.source;
-      const finding = { id: 'synthetic-finding', kind: 'entity', text: 'Inventory count verified', subject: 'Inventory',
-        provider: 'gemini', model: 'test-flash-lite', citations: [{ id: source.id, name: source.name, location: 'line 1', start: 1, end: 1 }] };
-      return { graph: { caseId: params.caseId, schemaVersion: 1, nodes: [
-        { id: 'inventory-node', kind: 'entity', label: 'Inventory', findings: [finding] },
-        { id: 'evidence-node', kind: 'evidence', label: source.name, findings: [finding] },
-      ], relationships: [{ id: 'citation-edge', kind: 'citation', label: 'Cited in', source: 'inventory-node', target: 'evidence-node', findings: [finding] }] }, schema: { type: 'object' } };
+      const path = join(profile,'evidence',params.caseId,'graph.json');
+      return { graph: existsSync(path) ? JSON.parse(readFileSync(path)) : {caseId:params.caseId,schemaVersion:2,revision:0,nodes:[],relationships:[]}, schema:{type:'object'} };
     }
     throw new Error(`Unexpected request ${method}`);
   };
@@ -89,6 +125,10 @@ app.whenReady().then(async () => {
   const button = name => run(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.getClientRects().length && !b.disabled && b.textContent.trim() === ${JSON.stringify(name)}); if (b) b.click(); return !!b })()`);
   const body = () => run('document.body.innerText');
   await until(() => run('Boolean(window.cases && document.querySelector("#case-list-title"))').catch(() => false), 'renderer');
+  await until(() => button('Graph database · Set up'), 'graph database setup');
+  await run(`window.graphDatabase.configure({mode:'existing',uri:'bolt://127.0.0.1:7687',database:'neo4j',username:'neo4j',password:'synthetic-password'})`);
+  await until(async () => /Connected · Neo4j 5.26/.test(await body()), 'graph connection ready');
+  await run(`document.querySelector('[aria-label="Close graph settings"]').click()`);
   await until(() => button('New Case'), 'new case form');
   const select = (id, value) => run(`(() => { const field = document.getElementById(${JSON.stringify(id)}); const option = field && [...field.options].find(o => o.value === ${JSON.stringify(value)} && !o.disabled); if (!option) return false; field.value = option.value; field.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
   await until(() => select('case-provider', 'openai'), 'OpenAI provider');
@@ -121,7 +161,7 @@ app.whenReady().then(async () => {
   await until(() => button('Import Evidence'), 'import button');
   const list = () => run(`window.evidenceProcessing.list(${JSON.stringify(record.id)})`);
   await until(async () => (await list()).filter(j => j.status === 'awaiting approval').length === files.length, 'local preparation');
-  assert.equal(calls.filter(x => x.method === 'processing:analyze').length, 0);
+  assert.equal(calls.filter(x => x.method === 'analysis').length, 0);
   const viewAnalysis = name => run(`(() => { const row = [...document.querySelectorAll('.processing-row')].find(row => row.innerText.includes(${JSON.stringify(name)})); const button = row && [...row.querySelectorAll('button')].find(button => button.textContent === 'View analysis'); if (button) button.click(); return !!button })()`);
   const openStep = label => run(`(() => { const summary = [...document.querySelectorAll('.processing-chunk summary')].find(summary => summary.textContent.startsWith(${JSON.stringify(label)})); if (summary) summary.click(); return !!summary })()`);
   await until(() => viewAnalysis('totals.csv'), 'CSV analysis details');
@@ -138,15 +178,25 @@ app.whenReady().then(async () => {
   const scope = await run('document.querySelector("dialog[open]").innerText');
   assert.match(scope, /sample.txt/); assert.match(scope, /totals.csv/); assert.match(scope, /test-flash-lite/);
   await button('Later');
-  assert.equal(calls.filter(x => x.method === 'processing:analyze').length, 0);
+  assert.equal(calls.filter(x => x.method === 'analysis').length, 0);
   await until(() => button('Review batch'), 'reopen approval');
   assert(await button('Approve processing'));
   await until(async () => /Analyzing.*(?:Review text|Analyze CSV dataset|Review image)/.test(await body()), 'visible active analysis step');
   assert(await run('Boolean(document.querySelector(".processing-progress"))'));
   await until(async () => (await list()).some(j => j.status === 'failed'), 'failed status');
+  await until(async () => (await list()).some(j => j.status === 'complete'), 'first graph published in the background');
+  assert(existsSync(join(profile,'evidence',record.id,'graph.json')));
+  assert.equal(calls.filter(x => x.method === 'graph:load').length, 0);
+  assert(await run('document.querySelector("#tab-knowledge-graph").click(); true'));
+  await until(() => run('Boolean(document.querySelector(".graph-canvas canvas"))'), 'initial published graph without a model request on open');
   await until(() => button('Retry'), 'retry UI');
   await until(async () => (await list()).every(j => j.status === 'complete'), 'complete after retry');
-  await until(async () => /4 of 4 analyzed/.test(await body()), 'summary updated');
+  await until(async () => /4 of 4 complete/.test(await body()), 'summary updated');
+  assert(existsSync(join(profile,'evidence',record.id,'graph.json')));
+  assert.equal(calls.filter(x => x.method === 'analysis').length, 4);
+  await until(async () => /Knowledge graph updated/.test(await body()), 'graph completed notification');
+  await until(() => run(`document.querySelector('.graph-toolbar')?.innerText.includes('Revision 4')`), 'open graph automatically refreshes to the latest revision');
+  assert(await button('Evidence'));
   await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('totals.csv')); if (row) row.click(); return !!row })()`), 'open CSV');
   await until(async () => /Records 1–100 of 201/.test(await body()), 'first CSV page');
   const firstTable = await run(`(() => {
@@ -197,8 +247,8 @@ app.whenReady().then(async () => {
   window.setSize(800, 560);
   await checkModelConfigurationScroll();
   window.setSize(1080, 700);
-  assert(await button('Knowledge Graph'));
-  assert.match(await body(), /4 of 4 analyzed/);
+  assert(await run('document.querySelector("#tab-knowledge-graph").click(); true'));
+  assert.match(await body(), /4 of 4 complete/);
   await until(() => run('Boolean(document.querySelector(".graph-canvas canvas"))'), 'knowledge graph rendered');
   await until(() => select('graph-item-picker', 'inventory-node'), 'select graph entity');
   await until(async () => /Inventory count verified/.test(await body()), 'graph finding details');
@@ -219,7 +269,7 @@ app.whenReady().then(async () => {
   assert(await button('Send message'));
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
   assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, files.length);
-  assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'processing:analyze').worker);
+  assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'analysis').worker);
   await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Cancel this calculation'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
   await until(() => button('Send'), 'send cancelable turn');
   await until(() => button('Send message'), 'approve cancelable turn');
@@ -228,7 +278,7 @@ app.whenReady().then(async () => {
   await until(async () => /Request canceled/.test(await body()), 'canceled status');
   window.reload();
   await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'case reopen');
-  await until(async () => /4 of 4 analyzed/.test(await body()), 'retained status');
+  await until(async () => /4 of 4 complete/.test(await body()), 'retained status');
   const csv = done.find(job => job.format === 'csv');
   const derived = join(profile, 'evidence', record.id, `csv-${csv.id}`);
   mkdirSync(derived, { recursive: true });
@@ -236,7 +286,7 @@ app.whenReady().then(async () => {
   await run(`window.evidence.remove(${JSON.stringify(record.id)}, ${JSON.stringify(csv.id)})`);
   assert.equal(existsSync(derived), false);
   assert.equal(existsSync(files[1]), true);
-  console.log('PASS: import, approval, failure and retry, paginated CSV preview, graph details and citations, chat cancellation, saved analysis, derived store removal and reopened case');
+  console.log('PASS: automatic graph publication and refresh, notification, approval, failure and retry, previews, graph citations, chat cancellation and reopened case');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); });
 setTimeout(() => { console.error('Smoke test timed out'); app.exit(1); }, 60000).unref();

@@ -8,6 +8,8 @@ import { ConfirmationDialog } from './confirmation-dialog';
 import { CaseChatSidebar } from './case-chat-sidebar';
 import { CaseModelFields } from './case-models';
 import { ProviderSettingsDialog } from './provider-settings';
+import { GraphDatabaseSettings } from './graph-database-settings';
+import type { GraphDatabaseStatus, GraphUpdate } from '../graph';
 import type { Provider } from '../providers';
 import './styles.css';
 
@@ -129,6 +131,10 @@ function App() {
   const [openCitation, setOpenCitation] = useState<EvidenceCitation>();
   const [settingsProvider, setSettingsProvider] = useState<Provider>();
   const [providerRevision, setProviderRevision] = useState(0);
+  const [graphSettings, setGraphSettings] = useState(false);
+  const [graphStatus, setGraphStatus] = useState<GraphDatabaseStatus>({ state: 'unconfigured' });
+  const [graphNotice, setGraphNotice] = useState<GraphUpdate>();
+  const [graphTarget, setGraphTarget] = useState<{ caseId: string; request: number }>();
   const chatToggle = useRef<HTMLButtonElement>(null);
   const caseActionsButton = useRef<HTMLButtonElement>(null);
   const caseActions = useRef<HTMLDivElement>(null);
@@ -162,6 +168,23 @@ function App() {
       setCases((previous) => previous.map((entry) => entry.id === record.id ? record : entry));
     });
   }, []);
+
+  useEffect(() => {
+    let current = true;
+    void window.graphDatabase.status().then(status => { if (current) setGraphStatus(status); });
+    const status = window.graphDatabase.onChange(setGraphStatus);
+    const updates = window.knowledgeGraph.onUpdate(setGraphNotice);
+    return () => { current = false; status(); updates(); };
+  }, []);
+
+  function openGraph(caseId: string) {
+    const record = cases.find(item => item.id === caseId);
+    if (!record) return;
+    setActiveCase(record); setOpenCitation(undefined); setGraphNotice(undefined);
+    setGraphTarget({ caseId, request: Date.now() });
+  }
+
+  useEffect(() => window.knowledgeGraph.onOpen(openGraph), [cases]);
 
   async function createCase(details: CaseDetails, configuration?: CaseModelConfiguration) {
     if (!configuration) throw new Error('Choose the case provider and models.');
@@ -220,6 +243,10 @@ function App() {
     <>
       <header className="topbar">
         <span>OpenDetective</span>
+        <div className="topbar-actions">
+        <button className="secondary graph-db-button" type="button" onClick={() => setGraphSettings(true)}>
+          <i className={`graph-db-indicator ${graphStatus.state}`} />Graph database · {graphStatus.state === 'ready' ? 'Connected' : graphStatus.state === 'starting' ? 'Connecting' : graphStatus.state === 'failed' ? 'Unavailable' : 'Set up'}
+        </button>
         {activeCase ? (
           <button ref={chatToggle} className="secondary chat-toggle" type="button"
             aria-expanded={chatOpen} aria-controls="case-chat"
@@ -234,6 +261,7 @@ function App() {
             {chatOpen ? 'Close Chat' : 'Open Chat'}
           </button>
         ) : <button className="secondary" type="button" onClick={() => setSettingsProvider('gemini')}>Settings</button>}
+        </div>
       </header>
       <main className={activeCase ? 'workspace-main' : undefined}>
         {activeCase ? (
@@ -286,7 +314,10 @@ function App() {
                   <CaseModelForm initial={activeConfiguration} onSave={(configuration) => updateModels(activeCase.id, configuration)}
                     onCancel={() => setEditingModels(false)} onOpenProviders={setSettingsProvider} providerRevision={providerRevision} />
                 )}
-                <CaseTabs caseId={activeCase.id} importEnabled={Boolean(activeConfiguration && activeCase.description.trim())} citation={openCitation}
+                {graphStatus.state !== 'ready' && <div className="graph-setup-banner"><span>Connect a local graph database to import and index evidence.</span>
+                  <button className="secondary" type="button" onClick={() => setGraphSettings(true)}>Graph database settings</button></div>}
+                <CaseTabs caseId={activeCase.id} importEnabled={Boolean(activeConfiguration && activeCase.description.trim() && graphStatus.state === 'ready')} citation={openCitation}
+                  openGraphRequest={graphTarget?.caseId === activeCase.id ? graphTarget.request : undefined}
                   onOpenCitation={(citation) => setOpenCitation({ ...citation })} />
                 </div>
               </div>
@@ -337,6 +368,11 @@ function App() {
       </main>
       {settingsProvider && <ProviderSettingsDialog initialProvider={settingsProvider}
         onClose={() => setSettingsProvider(undefined)} onChange={() => setProviderRevision((revision) => revision + 1)} />}
+      {graphSettings && <GraphDatabaseSettings status={graphStatus} onClose={() => setGraphSettings(false)} />}
+      {graphNotice && <div className="graph-notification" role="status"><div><strong>Knowledge graph updated</strong>
+        <p>{graphNotice.title ?? 'Case'} · Revision {graphNotice.revision}</p></div>
+        <button className="secondary" onClick={() => openGraph(graphNotice.caseId)}>View graph</button>
+        <button className="secondary" aria-label="Dismiss graph notification" onClick={() => setGraphNotice(undefined)}>×</button></div>}
     </>
   );
 }

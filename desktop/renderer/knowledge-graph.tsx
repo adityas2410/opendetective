@@ -20,11 +20,13 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
   const [snapshot, setSnapshot] = useState<GraphSnapshot>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [changedItems, setChangedItems] = useState<Set<string>>(new Set());
   const [refresh, setRefresh] = useState(0);
   const [selection, setSelection] = useState('');
   const [dataView, setDataView] = useState<'graph' | 'schema'>();
   const container = useRef<HTMLDivElement>(null);
   const instance = useRef<Core | undefined>(undefined);
+  const loaded = useRef<GraphSnapshot | undefined>(undefined);
   const savedLayout = useRef<{ positions: Map<string, Position>; zoom: number; pan: Position } | undefined>(undefined);
   const graph = snapshot?.graph;
   const selected = graph?.nodes.find(item => item.id === selection) ?? graph?.relationships.find(item => item.id === selection);
@@ -35,7 +37,16 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
     setLoading(true);
     setError('');
     void window.knowledgeGraph.load(caseId).then(result => {
-      if (active) setSnapshot(previous => JSON.stringify(previous?.graph) === JSON.stringify(result.graph) ? previous : result);
+      if (active) {
+        const previous = loaded.current;
+        if (previous && previous.graph.revision === result.graph.revision && previous.cleanupError === result.cleanupError && previous.cleanupPending === result.cleanupPending) return;
+        if (previous && previous.graph.revision !== result.graph.revision) {
+          const old = new Map([...previous.graph.nodes, ...previous.graph.relationships].map(item => [item.id, JSON.stringify(item)]));
+          setChangedItems(new Set([...result.graph.nodes, ...result.graph.relationships].filter(item => old.get(item.id) !== JSON.stringify(item)).map(item => item.id)));
+        }
+        loaded.current = result;
+        setSnapshot(result);
+      }
     }).catch((failure: unknown) => {
       if (active) setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'Unable to load the knowledge graph.');
     }).finally(() => { if (active) setLoading(false); });
@@ -44,14 +55,12 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
 
   useEffect(() => {
     if (!visible) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function schedule() {
-      clearTimeout(timer);
-      timer = setTimeout(() => setRefresh(value => value + 1), 500);
-    }
-    const processing = window.evidenceProcessing.onChange(changedCase => { if (changedCase === caseId) schedule(); });
-    const evidence = window.evidence.onChange(event => { if (event.caseId === caseId && event.kind === 'removed') schedule(); });
-    return () => { clearTimeout(timer); processing(); evidence(); };
+    const graphUpdates = window.knowledgeGraph.onUpdate(update => { if (update.caseId === caseId) setRefresh(value => value + 1); });
+    const removals = window.evidence.onChange(event => { if (event.caseId === caseId && event.kind === 'removed') setRefresh(value => value + 1); });
+    const processing = window.evidenceProcessing.onChange(changedCase => {
+      if (changedCase === caseId && loaded.current?.cleanupPending) setRefresh(value => value + 1);
+    });
+    return () => { graphUpdates(); removals(); processing(); };
   }, [caseId, visible]);
 
   useEffect(() => {
@@ -60,9 +69,9 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
     const cy = cytoscape({
       container: canvas,
       elements: [
-        ...graph.nodes.map(node => ({ grabbable: true, locked: false,
+        ...graph.nodes.map(node => ({ grabbable: true, locked: false, classes: changedItems.has(node.id) ? 'recent' : '',
           data: { id: node.id, kind: node.kind, label: node.label, color: colors[node.kind] } })),
-        ...graph.relationships.map(relationship => ({ data: { id: relationship.id, kind: relationship.kind,
+        ...graph.relationships.map(relationship => ({ classes: changedItems.has(relationship.id) ? 'recent' : '', data: { id: relationship.id, kind: relationship.kind,
           source: relationship.source, target: relationship.target, label: relationship.kind === 'relationship' ? relationship.label : '' } })),
       ],
       style: [
@@ -80,6 +89,8 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
         { selector: 'edge[kind = "citation"]', style: { 'line-style': 'dashed', 'target-arrow-shape': 'none' } },
         { selector: 'node:selected', style: { 'border-color': '#fff', 'border-width': 3 } },
         { selector: 'node:grabbed', style: { 'border-color': '#fff', 'border-width': 3 } },
+        { selector: 'node.recent', style: { 'border-color': '#f4c873', 'border-width': 3 } },
+        { selector: 'edge.recent', style: { 'line-color': '#f4c873', 'target-arrow-color': '#f4c873' } },
         { selector: 'edge:selected', style: { 'line-color': '#fff', 'target-arrow-color': '#fff', width: 3 } },
       ],
       layout: automaticLayout,
@@ -109,7 +120,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
       cy.destroy();
       instance.current = undefined;
     };
-  }, [graph]);
+  }, [graph, changedItems]);
 
   useEffect(() => {
     if (visible) instance.current?.resize();
@@ -133,16 +144,18 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
     <div className="graph-toolbar">
       <div>
         <strong>Knowledge Graph</strong>
-        {graph?.nodes.length ? <p className="muted">{graph.nodes.length} nodes · {actualRelationships} relationships · Neo4j</p> : null}
+        {graph?.revision ? <p className="muted">{graph.nodes.length} nodes · {actualRelationships} relationships · Revision {graph.revision}</p> : null}
       </div>
       <div className="graph-actions">
         <button className="secondary" type="button" disabled={loading} onClick={() => setRefresh(value => value + 1)}>Refresh graph</button>
-        {graph?.nodes.length ? <button className="secondary" type="button" onClick={() => setDataView(value => value ? undefined : 'graph')}
+        {graph?.revision ? <button className="secondary" type="button" onClick={() => setDataView(value => value ? undefined : 'graph')}
           aria-expanded={Boolean(dataView)}>Graph data</button> : null}
       </div>
     </div>
-    {loading && <p className="muted" role="status">Loading saved findings into the local graph…</p>}
+    {loading && <p className="muted" role="status">Loading saved graph…</p>}
     {error && <p role="alert" className="graph-error">{error}</p>}
+    {snapshot?.cleanupError && <p role="alert">Graph cleanup pending. {snapshot.cleanupError} <button className="secondary" onClick={() => void window.knowledgeGraph.retryCleanup(caseId)}>Retry update</button></p>}
+    {snapshot?.cleanupPending && !snapshot.cleanupError && <p className="muted" role="status">Updating the graph after evidence removal…</p>}
     {!loading && !error && !graph?.nodes.length && <div className="workspace-empty"><p>No analyzed findings yet. The graph will appear as evidence is analyzed.</p></div>}
     {graph && graph.nodes.length > 0 && <>
       <div className="graph-legend" aria-label="Graph legend">{Object.entries(colors).map(([kind, color]) =>
@@ -169,6 +182,8 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
           {selected ? <>
             <h3>{selected.label}</h3>
             <p className="muted graph-kind">{selected.kind}</p>
+            {selected.inferred && <p className="muted">Inferred connection</p>}
+            {selected.uncertainty && <p className="muted">Uncertainty – {selected.uncertainty}</p>}
             {selected.findings.map(finding => <article key={finding.id} className="graph-finding">
               <p>{finding.text}</p>
               {finding.uncertainty && <p className="muted">Uncertainty – {finding.uncertainty}</p>}
@@ -178,13 +193,13 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
           </> : <p className="muted">Select a node or relationship to inspect its saved findings and source citations.</p>}
         </aside>
       </div>
-      {dataView && <div className="graph-data">
+    </>}
+    {graph && dataView && <div className="graph-data">
         <div className="graph-actions">
           <button className="secondary" type="button" aria-pressed={dataView === 'graph'} onClick={() => setDataView('graph')}>JSON</button>
           <button className="secondary" type="button" aria-pressed={dataView === 'schema'} onClick={() => setDataView('schema')}>JSON Schema</button>
         </div>
         <pre>{JSON.stringify(dataView === 'graph' ? graph : snapshot?.schema, null, 2)}</pre>
       </div>}
-    </>}
   </section>;
 }

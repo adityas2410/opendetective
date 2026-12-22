@@ -124,6 +124,23 @@ textarea { display: block; resize: vertical; }
 .graph-canvas { position: absolute; inset: 0; cursor: grab; touch-action: none; }
 .graph-canvas:active { cursor: grabbing; }
 .graph-gestures { margin: 0 0 10px; font-size: .8rem; }
+.topbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+.graph-db-button { display: flex; align-items: center; gap: 8px; font-size: .85rem; }
+.graph-db-indicator { width: 9px; height: 9px; border-radius: 50%; background: #edbd72; }
+.graph-db-indicator.ready { background: #9ce8d2; }
+.graph-db-indicator.failed { background: #f5a6a0; }
+.graph-db-status { border: 1px solid #39464d; padding: 12px; border-radius: 8px; }
+.graph-db-status p { margin: 5px 0 0; overflow-wrap: anywhere; }
+.graph-db-status.failed { border-color: #a25e56; }
+.graph-db-status.ready { border-color: #478c7c; }
+.graph-option { display: flex; align-items: flex-start; gap: 10px; padding: 12px 8px; font-size: .9rem; }
+.graph-option input { width: auto; margin-top: 4px; }
+.graph-connection-fields { border: 0; margin: 0; padding: 0; }
+.graph-connection-fields input { margin-top: 5px; }
+.graph-setup-banner { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; padding: 12px; border: 1px solid #6d5a36; border-radius: 8px; margin: 12px 0; }
+.graph-notification { position: fixed; right: 24px; bottom: 24px; z-index: 10; background: #233238; border: 1px solid #599e8d; border-radius: 10px; box-shadow: 0 6px 32px #0009; display: flex; gap: 12px; align-items: center; padding: 14px; max-width: calc(100% - 48px); }
+.graph-notification p { margin: 4px 0 0; color: #acb8c0; font-size: .85rem; }
+.graph-tab-update { color: #f4c873; font-weight: 700; }
 .graph-controls { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 5px; }
 .graph-controls button { padding: 6px 10px; }
 .graph-details { min-width: 0; max-height: clamp(400px, 65vh, 720px); overflow: auto; border: 1px solid #39464d; border-radius: 10px; padding: 13px; background: #172026; overflow-wrap: anywhere; }

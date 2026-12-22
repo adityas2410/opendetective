@@ -95,12 +95,12 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
       <button type="button" className="processing-toggle secondary" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>
         <span>Evidence processing</span>
-        <span className="muted">{complete} of {jobs.length} analyzed{failed > 0 && ` · ${failed} failed`} {expanded ? '▴' : '▾'}</span>
+        <span className="muted">{complete} of {jobs.length} complete{failed > 0 && ` · ${failed} failed`} {expanded ? '▴' : '▾'}</span>
       </button>
-      {jobs.length > 0 && <progress className="processing-progress" value={complete} max={jobs.length} aria-label="Evidence files analyzed" />}
+      {jobs.length > 0 && <progress className="processing-progress" value={complete} max={jobs.length} aria-label="Evidence files complete" />}
       {active && <p className="processing-active" role="status"><span className="processing-spinner" aria-hidden="true" />
-        {active.status === 'preparing' ? 'Preparing' : 'Analyzing'} {active.name}
-        {active.nextStep && active.status === 'analyzing' && ` · ${stepSource(active, active.nextStep)}`}
+        {statusLabel(active)} {active.name}
+        {active.nextStep && active.phase === 'analyzing' && ` · ${stepSource(active, active.nextStep)}`}
       </p>}
       {importing && <p role="status">Importing {importing.position} of {importing.total} · {importing.name}</p>}
       {error && <p role="alert">{error}</p>}
@@ -165,7 +165,7 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
         </ul>
       </div>}
       {approval?.length ? <ConfirmationDialog title="Approve evidence processing"
-        description={`Provider: ${providers.find(({ id }) => id === approval[0].provider)?.name ?? approval[0].provider}\nModel: ${approval[0].model}\nCase description: ${approval[0].description}\n\nFiles in scope:\n${approval.map(({ name, format }) => `${name} (${format === 'csv' ? 'dataset profile and computation results' : 'text excerpts or visual content'})`).join('\n')}\n\nThe selected model may receive the displayed case description and relevant material from these files for analysis.`}
+        description={`Provider: ${providers.find(({ id }) => id === approval[0].provider)?.name ?? approval[0].provider}\nInvestigation model: ${approval[0].model}\nEmbedding model: ${approval[0].embeddingModel}\nCase description: ${approval[0].description}\n\nFiles in scope:\n${approval.map(({ name, format }) => `${name} (${format === 'csv' ? 'dataset profile and computation results' : 'text excerpts or visual content'})`).join('\n')}\n\nPreviously approved case evidence eligible for cross-referencing:\n${jobs.filter(job => job.approved && !approval.some(item => item.id === job.id)).map(job => job.name).join('\n') || 'None'}\n\nThe provider may receive the case description, relevant evidence, saved findings and graph context for analysis, embeddings and graph generation. Cross-referencing may include other evidence after its own batch approval. Graph and vector data stay in your local Neo4j database.`}
         action="Approve processing" actionClass="primary" cancelLabel="Later" onCancel={() => setApproval(undefined)}
         onConfirm={() => void approve()} /> : null}
     </section>
@@ -173,8 +173,11 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
 }
 
 function statusLabel(job: ProcessingJob) {
+  if (job.status === 'analyzing') return { preparing: 'Preparing', analyzing: 'Analyzing', embedding: 'Embedding', indexing: 'Indexing',
+    'cross-referencing': 'Cross-referencing', 'generating graph': 'Generating graph', 'publishing graph': 'Publishing graph', complete: 'Complete' }[job.phase];
+  if (job.status === 'failed') return `Failed · ${job.phase}`;
   const labels = { queued: 'Queued', preparing: 'Preparing', 'awaiting approval': 'Awaiting approval', analyzing: 'Analyzing',
-    complete: 'Analyzed', failed: 'Failed' };
+    complete: 'Complete', failed: 'Failed' };
   return labels[job.status];
 }
 

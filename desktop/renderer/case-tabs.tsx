@@ -9,14 +9,23 @@ const tabs = [
   { id: 'knowledge-graph', label: 'Knowledge Graph' },
 ] as const;
 
-export function CaseTabs({ caseId, citation, importEnabled, onOpenCitation }: {
-  caseId: string; citation?: EvidenceCitation; importEnabled: boolean; onOpenCitation: (citation: EvidenceCitation) => void;
+export function CaseTabs({ caseId, citation, importEnabled, onOpenCitation, openGraphRequest }: {
+  caseId: string; citation?: EvidenceCitation; importEnabled: boolean; openGraphRequest?: number; onOpenCitation: (citation: EvidenceCitation) => void;
 }) {
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number]['id']>('evidence');
+  const [unseen, setUnseen] = useState(false);
 
   useEffect(() => {
     if (citation) setActiveTab('evidence');
   }, [citation]);
+
+  useEffect(() => { if (openGraphRequest !== undefined) setActiveTab('knowledge-graph'); }, [openGraphRequest]);
+  useEffect(() => {
+    if (activeTab === 'knowledge-graph') setUnseen(false);
+    return window.knowledgeGraph.onUpdate(update => {
+      if (update.caseId === caseId && activeTab !== 'knowledge-graph') setUnseen(true);
+    });
+  }, [caseId, activeTab]);
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     const current = tabs.findIndex(({ id }) => id === activeTab);
@@ -41,7 +50,7 @@ export function CaseTabs({ caseId, citation, importEnabled, onOpenCitation }: {
           <button key={id} type="button" role="tab" id={`tab-${id}`}
             aria-selected={activeTab === id} aria-controls={`panel-${id}`}
             tabIndex={activeTab === id ? 0 : -1} onClick={() => setActiveTab(id)}>
-            {label}
+            {label}{id === 'knowledge-graph' && unseen && <span className="graph-tab-update" aria-label="Graph updated"> •</span>}
           </button>
         ))}
       </div>
