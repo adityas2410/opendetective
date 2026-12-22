@@ -121,7 +121,9 @@ textarea { display: block; resize: vertical; }
 .graph-legend .graph-citation-line { width: 16px; height: 0; border-top: 1px dashed #85929a; }
 .graph-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 27%); gap: 12px; }
 .graph-stage { position: relative; min-width: 0; height: clamp(400px, 65vh, 720px); border: 1px solid #39464d; border-radius: 10px; overflow: hidden; background: #141c21; }
-.graph-canvas { position: absolute; inset: 0; }
+.graph-canvas { position: absolute; inset: 0; cursor: grab; touch-action: none; }
+.graph-canvas:active { cursor: grabbing; }
+.graph-gestures { margin: 0 0 10px; font-size: .8rem; }
 .graph-controls { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 5px; }
 .graph-controls button { padding: 6px 10px; }
 .graph-details { min-width: 0; max-height: clamp(400px, 65vh, 720px); overflow: auto; border: 1px solid #39464d; border-radius: 10px; padding: 13px; background: #172026; overflow-wrap: anywhere; }

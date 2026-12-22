@@ -62,7 +62,7 @@ docker compose up -d neo4j
 
 The development configuration binds Neo4j to `127.0.0.1` and uses the credentials in `.env.example` by default. To use an existing local Neo4j installation, set `NEO4J_URI`, `NEO4J_USERNAME`, and `NEO4J_PASSWORD` in `.env`.
 
-Open a case with analyzed evidence and select **Knowledge Graph**. The app reads the saved SQLite findings, publishes the case's entities, relationships and citations to Neo4j, and displays the persisted graph. Select a node or relationship to inspect its findings and follow citations to the original evidence. **Graph data** displays the saved JSON and its schema. **Refresh graph** rebuilds the projection from saved findings and can retry an unavailable database.
+Open a case with analyzed evidence and select **Knowledge Graph**. The app reads the saved SQLite findings, publishes the case's entities, relationships and citations to Neo4j, and displays the persisted graph. Drag a node or its label to move it, drag the background to pan, and scroll to zoom. Select a node or relationship to inspect its findings and follow citations to the original evidence. **Reset layout** automatically rearranges the nodes. **Graph data** displays the saved JSON and its schema. **Refresh graph** rebuilds the projection from saved findings and can retry an unavailable database.
 
 This initial graph uses the relationships extracted within each file. Embeddings and reconciliation between files are planned separately. Opening the graph makes no model requests and works with previously processed cases.
 
