@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld('knowledgeGraph', {
 contextBridge.exposeInMainWorld('graphDatabase', {
   status: () => ipcRenderer.invoke('graph-db:status'),
   configure: (choice) => ipcRenderer.invoke('graph-db:configure', choice),
+  testConnection: () => ipcRenderer.invoke('graph-db:test'),
   retry: () => ipcRenderer.invoke('graph-db:retry'),
   openInstallationGuide: () => ipcRenderer.invoke('graph-db:install-guide'),
   onChange: (listener) => {

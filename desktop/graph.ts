@@ -69,6 +69,7 @@ export interface GraphDatabaseStatus {
 export interface GraphDatabaseApi {
   status(): Promise<GraphDatabaseStatus>;
   configure(choice: GraphDatabaseChoice): Promise<GraphDatabaseStatus>;
+  testConnection(): Promise<GraphDatabaseStatus>;
   retry(): Promise<GraphDatabaseStatus>;
   openInstallationGuide(): Promise<void>;
   onChange(listener: (status: GraphDatabaseStatus) => void): () => void;

@@ -349,6 +349,7 @@ void app.whenReady().then(() => {
     return graphDatabase.configure(value);
   });
   ipcMain.handle('graph-db:retry', () => graphDatabase.retry());
+  ipcMain.handle('graph-db:test', () => graphDatabase.testConnection());
   ipcMain.handle('graph-db:install-guide', () => shell.openExternal('https://docs.docker.com/get-docker/'));
   ipcMain.handle('processing:details', (_event, caseId: unknown, id: unknown) => {
     requireCase(caseId);

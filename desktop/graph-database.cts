@@ -94,14 +94,14 @@ export function createGraphDatabase(database: DatabaseSync, dataDirectory: strin
     if (!port || !/^\d+$/.test(port)) throw new Error('The managed database could not obtain a local port.');
     return { uri: `bolt://127.0.0.1:${port}`, database: 'neo4j', username: 'neo4j', password };
   }
-  async function ready(connection: GraphConnection, mode: 'managed' | 'existing') {
+  async function ready(connection: GraphConnection, mode: 'managed' | 'existing', manualTest = false) {
     update({ state: 'starting', mode, uri: connection.uri, database: connection.database, username: connection.username, message: 'Checking Neo4j…' });
-    const attempts = mode === 'managed' ? 15 : 1;
+    const attempts = mode === 'managed' && !manualTest ? 15 : 1;
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         const result = await test(connection);
         current = connection;
-        update({ ...status, state: 'ready', message: undefined, version: result.version });
+        update({ ...status, state: 'ready', message: manualTest ? 'Connection test successful.' : undefined, version: result.version });
         return;
       } catch (error) {
         if (attempt + 1 === attempts) throw new Error('Neo4j is unavailable or does not support vector indexes. Check the connection and retry.');
@@ -150,9 +150,26 @@ export function createGraphDatabase(database: DatabaseSync, dataDirectory: strin
     running = setup(choice).finally(() => { running = undefined; });
     return running;
   }
+  async function check() {
+    const saved = stored();
+    if (!saved?.uri) throw new Error('Set up a graph database first.');
+    try {
+      const connection = current ?? { uri: saved.uri, database: saved.databaseName, username: saved.username, password: await decrypt(saved.encrypted) };
+      await ready(connection, saved.mode, true);
+    } catch (error) {
+      current = undefined;
+      update({ ...publicDetails(saved), state: 'failed', message: error instanceof Error ? error.message : 'Could not test the database connection.' });
+    }
+    return status;
+  }
   return {
     status: () => status,
     configure: (value: unknown) => { if (running) throw new Error('Wait for the current database setup to finish.'); return start(readExisting(value)); },
+    testConnection() {
+      if (running) return running;
+      running = check().finally(() => { running = undefined; });
+      return running;
+    },
     retry: () => start(),
     unavailable(message: string) {
       if (!running) { current = undefined; update({ ...status, state: 'failed', message }); }

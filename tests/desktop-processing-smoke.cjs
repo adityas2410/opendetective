@@ -136,8 +136,17 @@ app.whenReady().then(async () => {
   await until(() => run('Boolean(document.querySelector("dialog[open] #graph-settings-title"))'), 'graph settings dialog');
   const graphTheme = await run(`(() => { const style = getComputedStyle(document.querySelector('dialog[open]')); return [style.backgroundColor, style.borderColor, style.borderRadius, style.padding] })()`);
   assert.deepEqual(graphTheme, providerTheme);
+  assert.equal(await run('document.querySelector("dialog[open] button.primary").textContent'), 'Set up local database');
   await run(`window.graphDatabase.configure({mode:'existing',uri:'bolt://127.0.0.1:7687',database:'neo4j',username:'neo4j',password:'synthetic-password'})`);
   await until(async () => /Connected · Neo4j 5.26/.test(await body()), 'graph connection ready');
+  await run(`document.querySelector('[aria-label="Close graph settings"]').click()`);
+  assert(await button('Settings'));
+  await until(() => run(`document.querySelector('#settings-menu[popover]')?.matches(':popover-open') && (() => { document.querySelector('#settings-menu [aria-label="Graph database"]').click(); return true })()`), 'connected graph database settings');
+  const checksBefore = calls.filter(call => call.method === 'graph:test').length;
+  await until(() => button('Test connection'), 'test configured graph connection');
+  await until(async () => /Connection test successful/.test(await body()), 'graph connection test result');
+  assert.equal(calls.filter(call => call.method === 'graph:test').length, checksBefore + 1);
+  assert.equal(await run('document.querySelector("dialog[open] button.primary").textContent'), 'Test connection');
   await run(`document.querySelector('[aria-label="Close graph settings"]').click()`);
   await until(() => button('New Case'), 'new case form');
   const select = (id, value) => run(`(() => { const field = document.getElementById(${JSON.stringify(id)}); const option = field && [...field.options].find(o => o.value === ${JSON.stringify(value)} && !o.disabled); if (!option) return false; field.value = option.value; field.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);

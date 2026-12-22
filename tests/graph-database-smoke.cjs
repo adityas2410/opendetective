@@ -36,6 +36,12 @@ app.whenReady().then(async()=>{
     assert.notEqual(first.password,'change-me');
     const saved = db.prepare('SELECT encrypted FROM graph_database_settings').get().encrypted;
     assert(!Buffer.from(saved).includes(Buffer.from(first.password)));
+    const tested = await service.testConnection();
+    assert.equal(tested.state,'ready');
+    assert.equal(tested.uri,ready.uri);
+    assert.equal(tested.message,'Connection test successful.');
+    assert.deepEqual(await service.connection(),first);
+    assert.deepEqual(db.prepare('SELECT encrypted FROM graph_database_settings').get().encrypted,saved);
     const restarted = await service.retry();
     assert.equal(restarted.state,'ready');
     assert.equal(restarted.uri,ready.uri);

@@ -11,21 +11,29 @@ export function GraphDatabaseSettings({ status, onClose }: { status: GraphDataba
   const [username, setUsername] = useState(status.username ?? 'neo4j');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const busy = saving || status.state === 'starting';
+  const [saving, setSaving] = useState<'setup' | 'test' | 'retry' | null>(null);
+  const busy = saving !== null || status.state === 'starting';
+  const sameConnection = status.mode === mode && (mode === 'managed' ||
+    (uri === status.uri && database === status.database && username === status.username && !password));
+  const action = sameConnection && status.state === 'ready' ? 'test' :
+    sameConnection && status.state === 'failed' && status.uri ? 'retry' : 'setup';
+  const activeAction = saving ?? action;
+  const actionLabel = busy ? activeAction === 'test' ? 'Testing connection…' : activeAction === 'retry' ? 'Connecting…' : 'Setting up…' :
+    action === 'test' ? 'Test connection' : action === 'retry' ? 'Retry connection' : mode === 'managed' ? 'Set up local database' : 'Connect database';
 
   useLayoutEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close(); }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    setSaving(true); setError('');
+    setSaving(action); setError('');
     const choice: GraphDatabaseChoice = mode === 'managed' ? { mode } : { mode, uri, database, username, password };
     try {
-      const result = await window.graphDatabase.configure(choice);
+      const result = action === 'test' ? await window.graphDatabase.testConnection() :
+        action === 'retry' ? await window.graphDatabase.retry() : await window.graphDatabase.configure(choice);
       if (result.state === 'ready') setPassword('');
-    } catch (failure) { setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : 'Could not configure Neo4j.'); }
-    finally { setSaving(false); }
+    } catch (failure) { setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : 'Could not connect to Neo4j.'); }
+    finally { setSaving(null); }
   }
 
   return <dialog ref={dialog} className="remove-dialog provider-dialog graph-settings" onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="graph-settings-title">
@@ -46,12 +54,12 @@ export function GraphDatabaseSettings({ status, onClose }: { status: GraphDataba
         <label>Connection URI<input value={uri} onChange={event => setUri(event.target.value)} required /></label>
         <label>Database name<input value={database} onChange={event => setDatabase(event.target.value)} required /></label>
         <label>Username<input value={username} onChange={event => setUsername(event.target.value)} required /></label>
-        <label>Password<input value={password} onChange={event => setPassword(event.target.value)} type="password" autoComplete="off" required /></label>
+        <label>Password<input value={password} onChange={event => setPassword(event.target.value)} type="password" autoComplete="off" required={action === 'setup'} /></label>
       </fieldset>}
       {error && <p role="alert">{error}</p>}
       <div className="actions">
-        {status.mode && (status.state === 'failed' || Boolean(status.pendingCleanup)) && <button type="button" className="secondary" disabled={busy} onClick={() => void window.graphDatabase.retry()}>Retry connection and cleanup</button>}
-        <button className="primary" type="submit" disabled={busy}>{busy ? 'Setting up…' : mode === 'managed' ? 'Set up local database' : 'Connect database'}</button>
+        {status.mode && action !== 'retry' && (status.state === 'failed' || Boolean(status.pendingCleanup)) && <button type="button" className="secondary" disabled={busy} onClick={() => void window.graphDatabase.retry()}>Retry connection and cleanup</button>}
+        <button className="primary" type="submit" disabled={busy}>{actionLabel}</button>
       </div>
     </form>
   </dialog>;
