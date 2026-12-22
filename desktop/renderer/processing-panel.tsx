@@ -82,6 +82,8 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
 
   if (!jobs.length && !importing && !error) return null;
   const complete = jobs.filter(({ status }) => status === 'complete').length;
+  const failed = jobs.filter(({ status }) => status === 'failed').length;
+  const active = jobs.find(({ status }) => status === 'analyzing' || status === 'preparing');
   const awaiting = new Map<string, ProcessingJob[]>();
   for (const job of jobs) {
     if (!job.approved && job.status !== 'failed' && job.status !== 'complete') {
@@ -93,8 +95,13 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
       <button type="button" className="processing-toggle secondary" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>
         <span>Evidence processing</span>
-        <span className="muted">{complete} of {jobs.length} analyzed {expanded ? '▴' : '▾'}</span>
+        <span className="muted">{complete} of {jobs.length} analyzed{failed > 0 && ` · ${failed} failed`} {expanded ? '▴' : '▾'}</span>
       </button>
+      {jobs.length > 0 && <progress className="processing-progress" value={complete} max={jobs.length} aria-label="Evidence files analyzed" />}
+      {active && <p className="processing-active" role="status"><span className="processing-spinner" aria-hidden="true" />
+        {active.status === 'preparing' ? 'Preparing' : 'Analyzing'} {active.name}
+        {active.nextStep && active.status === 'analyzing' && ` · ${stepSource(active, active.nextStep)}`}
+      </p>}
       {importing && <p role="status">Importing {importing.position} of {importing.total} · {importing.name}</p>}
       {error && <p role="alert">{error}</p>}
       {expanded && <div className="processing-content">
@@ -111,7 +118,7 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
               <div className="processing-row">
                 <span title={job.name}>{job.name}</span>
                 <span className={`processing-status ${job.status === 'failed' ? 'processing-failed' : ''}`}>
-                  {statusLabel(job)}{job.total > 0 && job.status !== 'complete' ? ` · ${job.completed}/${job.total} ${job.total === 1 ? 'step' : 'steps'}` : ''}
+                  {statusLabel(job)}{job.total > 0 ? ` · ${job.completed}/${job.total} ${job.total === 1 ? 'step' : 'steps'}` : ''}
                 </span>
                 {job.prepared && <button className="secondary" type="button" aria-expanded={viewing === job.id}
                   onClick={() => { setDetails(undefined); setViewing(viewing === job.id ? undefined : job.id); }}>View analysis</button>}
@@ -120,6 +127,9 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
                 {['queued', 'preparing', 'analyzing'].includes(job.status) && <button className="secondary" type="button" disabled={saving}
                   onClick={() => void cancel(job.id)}>Cancel</button>}
               </div>
+              {job.nextStep && (job.status === 'analyzing' || job.status === 'failed') && <p className="muted processing-current-step">
+                {job.status === 'failed' ? 'Failed step' : 'Current step'} · {stepSource(job, job.nextStep)}
+              </p>}
               {job.error && <p className="processing-failed">{job.error}</p>}
               {viewing === job.id && <div className="processing-details">
                 {!details ? <p className="muted">Loading analysis…</p> : details.map((chunk) => (
@@ -171,8 +181,12 @@ function statusLabel(job: ProcessingJob) {
 function stepLabel(job: ProcessingJob, chunk: ProcessedChunk, details: ProcessedChunk[]) {
   const matching = details.filter(item => item.kind === chunk.kind && (job.format !== 'pdf' || item.start === chunk.start));
   const part = matching.length > 1 ? ` · Part ${matching.indexOf(chunk) + 1} of ${matching.length}` : '';
-  if (chunk.kind === 'csv') return `Analyze CSV dataset${part}`;
-  if (job.format === 'pdf') return `Page ${chunk.start} · ${chunk.kind === 'media' ? 'Visual review' : 'Text review'}${part}`;
+  return `${stepSource(job, chunk)}${part}`;
+}
+
+function stepSource(job: ProcessingJob, chunk: NonNullable<ProcessingJob['nextStep']>) {
+  if (chunk.kind === 'csv') return 'Analyze CSV dataset';
+  if (job.format === 'pdf') return `Page ${chunk.start} · ${chunk.kind === 'media' ? 'Visual review' : 'Text review'}`;
   if (chunk.kind === 'media') return 'Review image';
   return `Review text · ${chunk.start === chunk.end ? `Line ${chunk.start}` : `Lines ${chunk.start}–${chunk.end}`}`;
 }

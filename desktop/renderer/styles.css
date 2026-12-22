@@ -61,6 +61,12 @@ textarea { display: block; resize: vertical; }
 .processing-panel { margin: 12px 0 4px; padding: 10px; border: 1px solid #39464d; border-radius: 8px; }
 .processing-toggle { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; }
 .processing-panel > p { margin: 8px 3px 0; }
+.processing-progress { display: block; width: 100%; height: 6px; margin-top: 10px; accent-color: #9ce6d5; }
+.processing-active { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.processing-spinner { flex: 0 0 12px; width: 12px; height: 12px; border: 2px solid #52636c; border-top-color: #9ce6d5; border-radius: 50%; animation: processing-spin 1s linear infinite; }
+@keyframes processing-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .processing-spinner { animation: none; } }
+.processing-current-step { font-size: .85rem; }
 .processing-content { max-height: 260px; overflow-y: auto; margin-top: 8px; }
 .processing-approval, .processing-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .processing-approval { padding: 8px; border: 1px solid #52636c; border-radius: 6px; justify-content: space-between; margin-bottom: 8px; }

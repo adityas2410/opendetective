@@ -104,6 +104,8 @@ export function createProcessingStore(database: DatabaseSync) {
     sourceOffset AS offset, analyzed, searchText, computations FROM evidence_chunks WHERE evidenceId = ? ORDER BY chunkIndex`);
   const pendingChunk = database.prepare(`SELECT id, evidenceId, chunkIndex AS 'index', kind, text, start, end,
     sourceOffset AS offset FROM evidence_chunks WHERE evidenceId = ? AND analyzed = 0 ORDER BY chunkIndex LIMIT 1`);
+  const pendingStep = database.prepare(`SELECT kind, start, end FROM evidence_chunks
+    WHERE evidenceId = ? AND analyzed = 0 ORDER BY chunkIndex LIMIT 1`);
   const chunkFindings = database.prepare('SELECT payload, provider, model FROM evidence_findings WHERE chunkId = ? ORDER BY ordinal');
   const addFinding = database.prepare('INSERT INTO evidence_findings VALUES (?, ?, ?, ?, ?, ?)');
   const markAnalyzed = database.prepare('UPDATE evidence_chunks SET analyzed = 1, searchText = ?, computations = ? WHERE id = ? AND evidenceId = ? AND analyzed = 0');
@@ -145,7 +147,13 @@ export function createProcessingStore(database: DatabaseSync) {
       if (!result.changes) throw new Error('Evidence not found for processing.');
     },
     get,
-    list(caseId: string) { return list.all(caseId).map((row) => read(row)!); },
+    list(caseId: string) {
+      return list.all(caseId).map(row => {
+        const job = read(row)!;
+        const nextStep = pendingStep.get(job.id) as ProcessingJob['nextStep'];
+        return { ...job, nextStep };
+      });
+    },
     claim() {
       const job = read(next.get());
       if (!job) return;

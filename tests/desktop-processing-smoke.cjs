@@ -128,6 +128,8 @@ app.whenReady().then(async () => {
   assert.equal(calls.filter(x => x.method === 'processing:analyze').length, 0);
   await until(() => button('Review batch'), 'reopen approval');
   assert(await button('Approve processing'));
+  await until(async () => /Analyzing.*(?:Review text|Analyze CSV dataset|Review image)/.test(await body()), 'visible active analysis step');
+  assert(await run('Boolean(document.querySelector(".processing-progress"))'));
   await until(async () => (await list()).some(j => j.status === 'failed'), 'failed status');
   await until(() => button('Retry'), 'retry UI');
   await until(async () => (await list()).every(j => j.status === 'complete'), 'complete after retry');

@@ -22,6 +22,7 @@ export interface ProcessingJob {
   completed: number;
   total: number;
   error: string | null;
+  nextStep?: Pick<EvidenceChunk, 'kind' | 'start' | 'end'>;
 }
 
 export interface EvidenceChunk {
