@@ -92,7 +92,7 @@ export function ProviderSettingsDialog({ initialProvider, onClose, onChange }: {
           requestClose();
         }}>
         <div className="heading">
-          <h2 id="provider-title">Model providers</h2>
+          <h2 id="provider-title">API providers</h2>
           <button className="secondary provider-close" type="button" aria-label="Close settings" title="Close settings"
             onClick={requestClose} disabled={pending}>×</button>
         </div>

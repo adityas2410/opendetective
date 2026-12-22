@@ -28,11 +28,11 @@ export function GraphDatabaseSettings({ status, onClose }: { status: GraphDataba
     finally { setSaving(false); }
   }
 
-  return <dialog ref={dialog} className="provider-dialog graph-settings" onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="graph-settings-title">
-    <div className="heading"><h2 id="graph-settings-title">Graph database</h2><button className="secondary" aria-label="Close graph settings" onClick={onClose}>×</button></div>
+  return <dialog ref={dialog} className="remove-dialog provider-dialog graph-settings" onCancel={event => { event.preventDefault(); onClose(); }} aria-labelledby="graph-settings-title">
+    <div className="heading"><h2 id="graph-settings-title">Graph database</h2><button className="secondary provider-close" type="button" aria-label="Close graph settings" title="Close settings" onClick={onClose}>×</button></div>
     <p className="muted">OpenDetective uses Neo4j for local knowledge graphs and evidence search.</p>
     <div className={`graph-db-status ${status.state}`} role="status">
-      <strong>{status.state === 'ready' ? `Connected · Neo4j ${status.version ?? ''}` : status.state === 'starting' ? 'Connecting…' : status.state === 'failed' ? 'Connection unavailable' : 'Setup required'}</strong>
+      <strong><i className={`graph-db-indicator ${status.state}`} aria-hidden="true" />{status.state === 'ready' ? `Connected · Neo4j ${status.version ?? ''}` : status.state === 'starting' ? 'Connecting…' : status.state === 'failed' ? 'Connection unavailable' : 'Setup required'}</strong>
       {status.uri && <p>{status.uri}</p>}{status.message && <p>{status.message}</p>}
       {Boolean(status.pendingCleanup) && <p>{status.pendingCleanup} pending graph cleanup {status.pendingCleanup === 1 ? 'job' : 'jobs'}</p>}
     </div>

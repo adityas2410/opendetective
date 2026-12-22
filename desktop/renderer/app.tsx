@@ -138,10 +138,18 @@ function App() {
   const chatToggle = useRef<HTMLButtonElement>(null);
   const caseActionsButton = useRef<HTMLButtonElement>(null);
   const caseActions = useRef<HTMLDivElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const settingsMenu = useRef<HTMLDivElement>(null);
 
   function chooseCaseAction(action: () => void) {
     caseActions.current?.hidePopover();
     caseActionsButton.current?.focus();
+    action();
+  }
+
+  function chooseSettings(action: () => void) {
+    settingsMenu.current?.hidePopover();
+    settingsButton.current?.focus();
     action();
   }
 
@@ -233,6 +241,7 @@ function App() {
 
   const query = caseQuery.trim().toLocaleLowerCase();
   const activeConfiguration = activeCase && caseModelConfiguration(activeCase);
+  const graphStatusLabel = { ready: 'Connected', starting: 'Connecting', failed: 'Unavailable', unconfigured: 'Set up' }[graphStatus.state];
   const visibleCases = cases
     .filter(({ title, description }) => title.toLocaleLowerCase().includes(query)
       || description.toLocaleLowerCase().includes(query))
@@ -244,10 +253,7 @@ function App() {
       <header className="topbar">
         <span>OpenDetective</span>
         <div className="topbar-actions">
-        <button className="secondary graph-db-button" type="button" onClick={() => setGraphSettings(true)}>
-          <i className={`graph-db-indicator ${graphStatus.state}`} />Graph database · {graphStatus.state === 'ready' ? 'Connected' : graphStatus.state === 'starting' ? 'Connecting' : graphStatus.state === 'failed' ? 'Unavailable' : 'Set up'}
-        </button>
-        {activeCase ? (
+        {activeCase && (
           <button ref={chatToggle} className="secondary chat-toggle" type="button"
             aria-expanded={chatOpen} aria-controls="case-chat"
             onClick={() => chatOpen ? closeChat() : setChatOpen(true)}>
@@ -260,7 +266,17 @@ function App() {
             </svg>
             {chatOpen ? 'Close Chat' : 'Open Chat'}
           </button>
-        ) : <button className="secondary" type="button" onClick={() => setSettingsProvider('gemini')}>Settings</button>}
+        )}
+        <button ref={settingsButton} className="secondary settings-toggle" type="button" popoverTarget="settings-menu">
+          Settings
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg>
+        </button>
+        <div ref={settingsMenu} id="settings-menu" className="case-actions settings-menu" popover="auto">
+          <button type="button" onClick={() => chooseSettings(() => setSettingsProvider('gemini'))}>API providers</button>
+          <button type="button" aria-label="Graph database" onClick={() => chooseSettings(() => setGraphSettings(true))}>
+            <span>Graph database</span><span className="settings-graph-status muted"><i className={`graph-db-indicator ${graphStatus.state}`} aria-hidden="true" />{graphStatusLabel}</span>
+          </button>
+        </div>
         </div>
       </header>
       <main className={activeCase ? 'workspace-main' : undefined}>

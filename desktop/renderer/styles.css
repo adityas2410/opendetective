@@ -125,16 +125,21 @@ textarea { display: block; resize: vertical; }
 .graph-canvas:active { cursor: grabbing; }
 .graph-gestures { margin: 0 0 10px; font-size: .8rem; }
 .topbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
-.graph-db-button { display: flex; align-items: center; gap: 8px; font-size: .85rem; }
-.graph-db-indicator { width: 9px; height: 9px; border-radius: 50%; background: #edbd72; }
+.settings-toggle { display: inline-flex; align-items: center; gap: 8px; anchor-name: --settings-trigger; }
+.settings-menu { position-anchor: --settings-trigger; min-width: 240px; }
+.settings-menu button { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.settings-graph-status { display: inline-flex; align-items: center; gap: 6px; font-size: .78rem; white-space: nowrap; }
+.graph-db-indicator { display: inline-block; flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; background: #edbd72; }
 .graph-db-indicator.ready { background: #9ce8d2; }
 .graph-db-indicator.failed { background: #f5a6a0; }
-.graph-db-status { border: 1px solid #39464d; padding: 12px; border-radius: 8px; }
-.graph-db-status p { margin: 5px 0 0; overflow-wrap: anywhere; }
+.graph-db-status { border: 1px solid #39464d; padding: 12px 14px; border-radius: 7px; background: #141c21; margin-bottom: 16px; }
+.graph-db-status strong { display: flex; align-items: center; gap: 8px; }
+.graph-settings .graph-db-status p { margin: 5px 0 0; overflow-wrap: anywhere; }
 .graph-db-status.failed { border-color: #a25e56; }
 .graph-db-status.ready { border-color: #478c7c; }
-.graph-option { display: flex; align-items: flex-start; gap: 10px; padding: 12px 8px; font-size: .9rem; }
-.graph-option input { width: auto; margin-top: 4px; }
+.graph-option { display: flex; align-items: flex-start; gap: 10px; padding: 16px 0; border-top: 1px solid #39464d; margin: 0; }
+.graph-option .muted { display: inline-block; font-size: .9rem; font-weight: 400; line-height: 1.5; margin-top: 4px; }
+.graph-option input { width: auto; margin: 4px 0 0; accent-color: #9ce8d2; }
 .graph-connection-fields { border: 0; margin: 0; padding: 0; }
 .graph-connection-fields input { margin-top: 5px; }
 .graph-setup-banner { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; padding: 12px; border: 1px solid #6d5a36; border-radius: 8px; margin: 12px 0; }

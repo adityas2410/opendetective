@@ -44,7 +44,7 @@ export function createProviderStore(database: DatabaseSync) {
         if (!result) throw new Error();
         return result;
       } catch {
-        throw new Error('Could not unlock the saved key. Replace it in Settings → Model providers.');
+        throw new Error('Could not unlock the saved key. Replace it in Settings → API providers.');
       }
     },
     async save(keys: ReadonlyMap<Provider, string | null>, custom?: CustomEndpoint) {

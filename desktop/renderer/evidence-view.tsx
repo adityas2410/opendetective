@@ -301,7 +301,7 @@ export function EvidenceView({ caseId, citation, visible, importEnabled }: {
       if (result.files[0]) selectFile(result.files[0]);
       setErrors(result.errors);
     } catch (failure) {
-      const message = failure instanceof Error && /case provider|model configuration|configured case|Settings → Model providers/.test(failure.message)
+      const message = failure instanceof Error && /case provider|model configuration|configured case|Settings → API providers/.test(failure.message)
         ? failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
         : 'Could not import evidence. Try again.';
       setErrors([message]);

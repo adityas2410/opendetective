@@ -177,13 +177,13 @@ def provider_key(provider: str, env_file: Path) -> str:
         return NO_API_KEY
     key = environment_key(provider, env_file)
     if not key:
-        raise ChatError(f"Add a {name} key in Settings → Model providers. For development, you can also set {variable}.")
+        raise ChatError(f"Add a {name} key in Settings → API providers. For development, you can also set {variable}.")
     return key
 
 
 def endpoint_url(custom: dict | None) -> str:
     if not custom or not custom.get("url") or not custom.get("model"):
-        raise ChatError("Set the custom endpoint URL and model ID in Settings → Model providers.")
+        raise ChatError("Set the custom endpoint URL and model ID in Settings → API providers.")
     return custom["url"]
 
 

@@ -125,7 +125,17 @@ app.whenReady().then(async () => {
   const button = name => run(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.getClientRects().length && !b.disabled && b.textContent.trim() === ${JSON.stringify(name)}); if (b) b.click(); return !!b })()`);
   const body = () => run('document.body.innerText');
   await until(() => run('Boolean(window.cases && document.querySelector("#case-list-title"))').catch(() => false), 'renderer');
-  await until(() => button('Graph database · Set up'), 'graph database setup');
+  await until(() => button('Settings'), 'settings dropdown');
+  await until(() => run('document.querySelector("#settings-menu").matches(":popover-open")'), 'settings dropdown is open');
+  assert(await button('API providers'));
+  await until(() => run('Boolean(document.querySelector("dialog[open] #provider-title"))'), 'provider settings');
+  const providerTheme = await run(`(() => { const style = getComputedStyle(document.querySelector('dialog[open]')); return [style.backgroundColor, style.borderColor, style.borderRadius, style.padding] })()`);
+  await run(`document.querySelector('[aria-label="Close settings"]').click()`);
+  assert(await button('Settings'));
+  await until(() => run(`document.querySelector('#settings-menu[popover]')?.matches(':popover-open') && (() => { document.querySelector('#settings-menu [aria-label="Graph database"]').click(); return true })()`), 'graph database setup');
+  await until(() => run('Boolean(document.querySelector("dialog[open] #graph-settings-title"))'), 'graph settings dialog');
+  const graphTheme = await run(`(() => { const style = getComputedStyle(document.querySelector('dialog[open]')); return [style.backgroundColor, style.borderColor, style.borderRadius, style.padding] })()`);
+  assert.deepEqual(graphTheme, providerTheme);
   await run(`window.graphDatabase.configure({mode:'existing',uri:'bolt://127.0.0.1:7687',database:'neo4j',username:'neo4j',password:'synthetic-password'})`);
   await until(async () => /Connected · Neo4j 5.26/.test(await body()), 'graph connection ready');
   await run(`document.querySelector('[aria-label="Close graph settings"]').click()`);
@@ -140,6 +150,9 @@ app.whenReady().then(async () => {
   const record = await run(`window.cases.create({ title: 'Processing smoke test', description: 'Synthetic inventory check', provider: 'gemini', investigationModel: 'test-flash-lite', embeddingModel: 'test-embedding' })`);
   window.reload();
   await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'open case');
+  assert(await button('Settings'));
+  await until(() => run('document.querySelector("#settings-menu").matches(":popover-open")'), 'case workspace settings dropdown');
+  await run(`document.querySelector('#settings-menu').hidePopover()`);
   async function checkModelConfigurationScroll() {
     assert(await run(`(() => { const control = document.querySelector('[aria-label="Case Actions"]'); if (!control) return false; control.click(); return true })()`));
     await until(() => button('Model configuration'), 'open model configuration');

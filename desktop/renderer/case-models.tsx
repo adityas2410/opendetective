@@ -101,7 +101,7 @@ export function CaseModelFields({ initial, disabled, providerRevision, onOpenPro
         </select>
       )}
       <div className="case-model-actions">
-        <button type="button" className="secondary" onClick={() => onOpenProviders(provider || 'openai')}>Model providers</button>
+        <button type="button" className="secondary" onClick={() => onOpenProviders(provider || 'openai')}>API providers</button>
         <button type="button" className="secondary" disabled={loading} onClick={() => setRefresh((value) => value + 1)}>Refresh models</button>
       </div>
       {connectionError && <p role="alert">{connectionError}</p>}

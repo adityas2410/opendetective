@@ -208,7 +208,7 @@ void app.whenReady().then(() => {
   async function providerConnection(provider: Provider) {
     if (provider !== 'custom') {
       if (providerStore.disabled(provider)) {
-        throw new Error('Add an API key in Settings → Model providers.');
+        throw new Error('Add an API key in Settings → API providers.');
       }
       return { apiKey: await providerStore.key(provider) };
     }
@@ -286,7 +286,7 @@ void app.whenReady().then(() => {
     const { provider } = configuration;
     if (!processingRunner) throw new Error('Evidence processing is available in the development build.');
     if (provider !== 'ollama') await providerConnection(provider);
-    if (providerStore.disabled(provider)) throw new Error('Connect the case provider in Settings → Model providers before importing evidence.');
+      if (providerStore.disabled(provider)) throw new Error('Connect the case provider in Settings → API providers before importing evidence.');
     return configuration;
   }
   ipcMain.handle('providers:status', async (): Promise<ProviderSettings> => {

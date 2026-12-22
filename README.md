@@ -12,13 +12,13 @@ uv sync --locked --no-install-project
 npm start
 ```
 
-Open **Graph database** in the top bar and connect Neo4j using one of the options below. Choose **New case**, enter a title and investigation description, and select a connected provider, investigation model and embedding model. Select **Create case** to save the case locally. Open **Model configuration** from the case's three-dot menu to change the investigation model. The provider and embedding model are fixed for the lifetime of the case. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it. Use a fresh case to test the current evidence-to-graph workflow.
+Open **Settings → Graph database** in the top bar and connect Neo4j using one of the options below. Choose **New case**, enter a title and investigation description, and select a connected provider, investigation model and embedding model. Select **Create case** to save the case locally. Open **Model configuration** from the case's three-dot menu to change the investigation model. The provider and embedding model are fixed for the lifetime of the case. Quit OpenDetective, run `npm start` again, and select the case from the list to reopen it. Use a fresh case to test the current evidence-to-graph workflow.
 
 ### Model providers
 
 Case-level configuration currently discovers investigation and embedding model catalogs from Gemini, OpenAI, OpenRouter and local Ollama. Choose the two model types from the same provider. Provider connections for individual Case Chat sessions are configured separately. Model discovery loads catalog metadata without generating embeddings or model responses.
 
-**Gemini, OpenAI, Claude, Grok, or OpenRouter.** From the case list, open **Settings → Model providers** and enter or edit any keys you want to use. To remove a configured key, clear its field. Select **Save changes** once to apply your edits together. The app stores saved keys using OS-protected encryption in its local data directory. Use the eye icon to show or hide a key.
+**Gemini, OpenAI, Claude, Grok, or OpenRouter.** Open **Settings → API providers** and enter or edit any keys you want to use. To remove a configured key, clear its field. Select **Save changes** once to apply your edits together. The app stores saved keys using OS-protected encryption in its local data directory. Use the eye icon to show or hide a key.
 
 Development also supports `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, and `OPENROUTER_API_KEY` from the process environment or a `.env` file in the repository root. A key entered in Settings takes priority. Clearing and saving a key turns off that provider’s environment fallback in the current app profile until a new key is saved. Settings leaves the development file as it was.
 
@@ -30,7 +30,7 @@ ollama pull qwen3:4b
 
 Start a new Case Chat, choose **Ollama**, and select **qwen3:4b**. OpenDetective discovers installed models at `http://127.0.0.1:11434/v1`. After downloading the model, keep Ollama running to use Case Chat offline without an API key. [Ollama model listing](https://ollama.com/library/qwen3:4b) · [Ollama API documentation](https://docs.ollama.com/api/openai-compatibility)
 
-**Custom endpoint.** In **Settings → Model providers**, find **Custom endpoint** and enter an OpenAI-compatible Chat Completions base URL, a model ID, and a token if the server requires one. The same running Ollama server works for a local example.
+**Custom endpoint.** In **Settings → API providers**, find **Custom endpoint** and enter an OpenAI-compatible Chat Completions base URL, a model ID, and a token if the server requires one. The same running Ollama server works for a local example.
 
 | Setting | Example |
 | --- | --- |
@@ -54,7 +54,7 @@ DuckDB reads disk-backed data and does not impose the former 32 MiB source-file 
 
 ### Set up and use the knowledge graph
 
-In **Graph database**, choose either **Managed local database** or **Connect an existing local Neo4j database**.
+In **Settings → Graph database**, choose either **Managed local database** or **Connect an existing local Neo4j database**.
 
 - Managed setup uses Docker Desktop or Docker Engine. If Docker Desktop is installed, the app attempts to start it automatically. It provisions an application-owned Neo4j Community container, selects an available loopback port, saves protected credentials, and keeps graph data in a persistent Docker volume. Subsequent launches reconnect to that container. The settings screen shows progress and connection errors.
 - Existing connection accepts a local Bolt URI, database name, username and password. Start the local server through its usual management tools and use **Connect database** to check it. Neo4j must support vector indexes. Changing to a different database after indexing case data requires transferring or removing the existing indexes first.
