@@ -15,6 +15,7 @@ interface ProcessingHooks {
   enqueue(caseId: string, id: string, batchId: string, configuration: ImportConfiguration): void;
   schedule(caseId: string): void;
   cancel(caseId: string, id?: string): Promise<void>;
+  removed(caseId: string): void;
 }
 
 function publish(event: EvidenceChange) {
@@ -262,6 +263,7 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
       finishRemoval(caseId, id);
       notifyActivity(caseId);
       publish({ caseId, kind: 'removed', id });
+      processing.removed(caseId);
       processing.schedule(caseId);
     }
   });

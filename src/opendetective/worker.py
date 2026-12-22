@@ -55,6 +55,13 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
     method = request.get("method")
     if method == "ping":
         return {"result": "pong"}
+    if method in ("graph:load", "graph:remove"):
+        from .graph import GraphError, remove_case_graph, sync_case_graph
+        try:
+            operation = sync_case_graph if method == "graph:load" else remove_case_graph
+            return {"result": operation(Path(sys.argv[1]), request["caseId"], Path(sys.argv[2]) / ".env")}
+        except (GraphError, ValueError) as error:
+            return {"error": str(error)}
     if method == "csv:page":
         from .chat_sources import ChatError
         from .csv_store import csv_page

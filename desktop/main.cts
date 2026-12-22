@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, caseModelConfiguration, caseProviders,
@@ -129,6 +129,8 @@ void app.whenReady().then(() => {
   const chatRequests = new Map<string, string>();
   const turnWorkers = new Map<string, { turnId: string; worker: ReturnType<typeof startPythonWorker>; canceled: boolean }>();
   let previewWorker: ReturnType<typeof startPythonWorker> | undefined;
+  let graphWorker: ReturnType<typeof startPythonWorker> | undefined;
+  let graphQueue: Promise<unknown> = Promise.resolve();
   const previews = new Set<{ caseId: string; id: string }>();
   const caseColumns = 'id, title, description, createdAt, updatedAt, provider, investigationModel, embeddingModel';
   const findCase = database.prepare(`SELECT ${caseColumns} FROM cases WHERE id = ?`);
@@ -167,12 +169,39 @@ void app.whenReady().then(() => {
     } finally { previews.delete(item); }
   }
 
+  function hasSavedGraph(caseId: string) {
+    return existsSync(join(dataDirectory, 'evidence', caseId, 'graph.json'));
+  }
+
+  function graphRequest(method: 'graph:load' | 'graph:remove', caseId: string) {
+    const result = graphQueue.then(async () => {
+      if (method === 'graph:load') requireCase(caseId);
+      if (app.isPackaged) throw new Error('Knowledge Graph is available in the development build.');
+      const worker = graphWorker ??= startPythonWorker(app.getAppPath(), dataDirectory);
+      try {
+        return await worker(method, { caseId }, 60_000);
+      } catch (error) {
+        if (graphWorker === worker) { graphWorker = undefined; worker.stop(); await worker.closed; }
+        throw error;
+      }
+    });
+    graphQueue = result.catch(() => undefined);
+    return result;
+  }
+
   registerEvidence(database, dataDirectory, (caseId) => [...chatRequests.values()].includes(caseId), notifyActivity,
     requireImportConfiguration, {
       enqueue: (caseId, id, batchId, configuration) => processingStore.enqueue(caseId, id, batchId, configuration),
       schedule: (caseId) => { notifyProcessing(caseId); processingRunner?.schedule(); },
       cancel: async (caseId, id) => {
         await Promise.all([processingRunner?.cancel(caseId, id), cancelPreview(caseId, id)]);
+        if (!id) {
+          await graphQueue;
+          if (hasSavedGraph(caseId)) await graphRequest('graph:remove', caseId).catch(() => undefined);
+        }
+      },
+      removed: (caseId) => {
+        if (hasSavedGraph(caseId)) void graphRequest('graph:load', caseId).catch(() => undefined);
       },
     }, readCsvPage);
   const processingStore = createProcessingStore(database);
@@ -286,6 +315,10 @@ void app.whenReady().then(() => {
   ipcMain.handle('processing:list', (_event, caseId: unknown) => {
     requireCase(caseId);
     return processingStore.list(caseId);
+  });
+  ipcMain.handle('graph:load', async (_event, caseId: unknown) => {
+    requireCase(caseId);
+    return graphRequest('graph:load', caseId);
   });
   ipcMain.handle('processing:details', (_event, caseId: unknown, id: unknown) => {
     requireCase(caseId);
