@@ -1,96 +1,118 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CaseProvider } from './cases.js';
-import { preparationVersion, type ChunkAnalysis, type EvidenceChunk, type ProcessingJob } from './processing.js';
+import type { GraphConnection, GraphUpdate } from './graph.js';
+import { preparationVersion, type ProcessingJob } from './processing.js';
 import { startPythonWorker } from './python-worker.cjs';
 import type { createProcessingStore } from './processing-store.cjs';
 
 type Store = ReturnType<typeof createProcessingStore>;
+type Progress = { stage: string; graphUpdated?: GraphUpdate };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export function createProcessingRunner(store: Store, projectDirectory: string, dataDirectory: string,
-  embeddingModel: (caseId: string) => string, connection: (provider: CaseProvider) => Promise<{ apiKey?: string }>,
-  changed: (caseId: string) => void) {
-  let worker: ReturnType<typeof startPythonWorker> | undefined;
+  connection: (provider: CaseProvider) => Promise<{ apiKey?: string }>, graphConnection: () => Promise<GraphConnection | undefined>,
+  changed: (caseId: string) => void, graphUpdated: (update: GraphUpdate) => void, unavailable: (message: string) => void) {
+  let worker: ReturnType<typeof startPythonWorker<Progress>> | undefined;
   let running = false;
   let current: ProcessingJob | undefined;
-  let canceled: string | undefined;
+  let cleanupCase: string | undefined;
+  let canceled = false;
+  let paused = 0;
   let stopped = false;
   let idle: Promise<void> = Promise.resolve();
 
   function clearCheckpoint(caseId: string, id: string) {
     if (!uuid.test(caseId) || !uuid.test(id)) return;
-    const checkpoint = join(dataDirectory, 'evidence', caseId, `processing-${id}.sqlite`);
+    const path = join(dataDirectory, 'evidence', caseId, `processing-${id}.sqlite`);
     for (const suffix of ['', '-wal', '-shm', '-journal']) {
-      try { rmSync(checkpoint + suffix, { force: true }); } catch { /* Retained until evidence removal. */ }
+      try { rmSync(path + suffix, { force: true }); } catch { /* Retained until evidence removal. */ }
     }
+  }
+
+  function progress(caseId: string, message: Progress) {
+    if (stopped) return;
+    changed(caseId);
+    if (message.graphUpdated) graphUpdated(message.graphUpdated);
+  }
+
+  async function stopWorker() {
+    const active = worker;
+    worker = undefined;
+    active?.stop();
+    if (active) await active.closed;
   }
 
   async function process(job: ProcessingJob) {
-    const source = { id: job.id, name: job.name, format: job.format };
-    const input = { caseId: job.caseId, evidenceId: job.id, source, embeddingModel: embeddingModel(job.caseId) };
-    if (job.status === 'preparing') {
-      worker ??= startPythonWorker(projectDirectory, dataDirectory);
-      const result = await worker('processing:prepare', { ...input, preparationVersion: preparationVersion(source.format) },
-        source.format === 'csv' ? 900_000 : 180_000) as EvidenceChunk[];
-      if (canceled !== job.id && !stopped) store.savePrepared(job.id, result);
-      return;
-    }
-    const chunk = store.nextChunk(job.id);
-    if (!job.approved || !chunk) throw new Error('No approved evidence chunk is available for analysis.');
-    const credentials = await connection(job.provider);
-    if (canceled === job.id || stopped || store.get(job.id)?.status !== 'analyzing') return;
-    worker ??= startPythonWorker(projectDirectory, dataDirectory);
-    const result = await worker('processing:analyze', { ...input, chunk, provider: job.provider, model: job.model,
-      description: job.description, ...credentials }, chunk.kind === 'csv' ? 900_000 : 240_000) as ChunkAnalysis;
-    if (canceled !== job.id && !stopped && store.saveAnalysis(job.id, chunk, result)
-        && store.get(job.id)?.status === 'complete') clearCheckpoint(job.caseId, job.id);
+    const credentials = job.approved ? await connection(job.provider).catch(() => ({ providerUnavailable: true })) : {};
+    const graphDatabase = job.approved ? await graphConnection().catch(() => undefined) : undefined;
+    if (canceled || stopped) return;
+    worker ??= startPythonWorker<Progress>(projectDirectory, dataDirectory);
+    const result = await worker('processing:run', { caseId: job.caseId, evidenceId: job.id,
+      preparationVersion: preparationVersion(job.format), graphDatabase, ...credentials }, 3_600_000, event => progress(job.caseId, event)) as { status: string };
+    if (!canceled && !stopped && result.status === 'complete') clearCheckpoint(job.caseId, job.id);
+  }
+
+  async function cleanup(caseId: string) {
+    const graphDatabase = await graphConnection();
+    if (canceled || stopped) return;
+    worker ??= startPythonWorker<Progress>(projectDirectory, dataDirectory);
+    await worker('graph:cleanup', { caseId, graphDatabase }, 120_000, event => progress(caseId, event));
   }
 
   async function drain() {
-    if (running || stopped) return;
+    if (running || stopped || paused) return;
     running = true;
     try {
-      while (!stopped) {
-        const job = store.claim();
-        if (!job) break;
-        current = job;
-        changed(job.caseId);
+      while (!stopped && !paused) {
+        const pendingCleanup = store.nextCleanup();
+        if (pendingCleanup) cleanupCase = pendingCleanup.caseId;
+        else current = store.claim();
+        if (!current && !cleanupCase) break;
+        const caseId = current?.caseId ?? cleanupCase!;
+        changed(caseId);
         try {
-          await process(job);
+          if (current) await process(current);
+          else await cleanup(caseId);
         } catch (failure) {
-          if (!stopped && canceled !== job.id) {
-            store.fail(job.id, failure instanceof Error ? failure.message : 'Could not process this file.');
+          if (!stopped && !canceled) {
+            const message = failure instanceof Error ? failure.message : 'Could not complete background processing.';
+            if (current) store.fail(current.id, message);
+            else store.failCleanup(caseId, message);
+            if (/Neo4j.*(?:unavailable|could not connect)|Set up a graph database/i.test(message)) unavailable(message);
           }
-          // A timed-out or crashed worker can be replaced for the next job.
-          if (worker) { worker.stop(); await worker.closed; worker = undefined; }
+          await stopWorker();
         } finally {
           current = undefined;
-          if (canceled === job.id) canceled = undefined;
-          changed(job.caseId);
+          cleanupCase = undefined;
+          canceled = false;
+          if (!stopped) changed(caseId);
         }
       }
     } finally { running = false; }
   }
 
+  function schedule() { if (!running && !stopped && !paused) idle = drain(); }
+
   return {
-    schedule() {
-      if (!running && !stopped) idle = drain();
-    },
+    schedule,
+    busy: () => running,
     async cancel(caseId: string, id?: string) {
       if (current?.caseId === caseId && (!id || current.id === id)) {
-        canceled = current.id;
-        const activeWorker = worker;
-        worker = undefined;
-        activeWorker?.stop();
-        if (activeWorker) await activeWorker.closed;
+        canceled = true;
+        await stopWorker();
       }
-      if (id) clearCheckpoint(caseId, id);
     },
-    stop() {
-      stopped = true;
-      worker?.stop();
-      return idle;
+    async pauseForRemoval(caseId: string) {
+      paused++;
+      if (current?.caseId === caseId || cleanupCase === caseId) {
+        canceled = true;
+        if (current) store.requeue(current.id);
+        await stopWorker();
+        await idle;
+      }
     },
+    resume() { paused = Math.max(0, paused - 1); schedule(); },
+    stop() { stopped = true; worker?.stop(); return idle; },
   };
 }

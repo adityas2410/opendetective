@@ -1,6 +1,6 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, Notification, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, caseModelConfiguration, caseProviders,
@@ -11,6 +11,8 @@ import { startPythonWorker } from './python-worker.cjs';
 import { createProviderStore } from './provider-store.cjs';
 import { createProcessingStore } from './processing-store.cjs';
 import { createProcessingRunner } from './processing-runner.cjs';
+import { createGraphDatabase } from './graph-database.cjs';
+import type { GraphConnection, GraphSnapshot, GraphUpdate } from './graph.js';
 import { workspaceWindows } from './csv-sandbox.cjs';
 import { providers, type CustomEndpoint, type Provider, type ProviderSettings } from './providers.js';
 import type { ChatProgress, ChatProgressEvent, Conversation } from './chat.js';
@@ -131,6 +133,7 @@ void app.whenReady().then(() => {
   let previewWorker: ReturnType<typeof startPythonWorker> | undefined;
   let graphWorker: ReturnType<typeof startPythonWorker> | undefined;
   let graphQueue: Promise<unknown> = Promise.resolve();
+  let shuttingDown = false;
   const previews = new Set<{ caseId: string; id: string }>();
   const caseColumns = 'id, title, description, createdAt, updatedAt, provider, investigationModel, embeddingModel';
   const findCase = database.prepare(`SELECT ${caseColumns} FROM cases WHERE id = ?`);
@@ -169,17 +172,13 @@ void app.whenReady().then(() => {
     } finally { previews.delete(item); }
   }
 
-  function hasSavedGraph(caseId: string) {
-    return existsSync(join(dataDirectory, 'evidence', caseId, 'graph.json'));
-  }
-
-  function graphRequest(method: 'graph:load' | 'graph:remove', caseId: string) {
+  function graphRequest(method: 'graph:load' | 'graph:test', params: { caseId: string } | { graphDatabase: GraphConnection }) {
     const result = graphQueue.then(async () => {
-      if (method === 'graph:load') requireCase(caseId);
+      if ('caseId' in params) requireCase(params.caseId);
       if (app.isPackaged) throw new Error('Knowledge Graph is available in the development build.');
       const worker = graphWorker ??= startPythonWorker(app.getAppPath(), dataDirectory);
       try {
-        return await worker(method, { caseId }, 60_000);
+        return await worker(method, params, 60_000);
       } catch (error) {
         if (graphWorker === worker) { graphWorker = undefined; worker.stop(); await worker.closed; }
         throw error;
@@ -194,15 +193,9 @@ void app.whenReady().then(() => {
       enqueue: (caseId, id, batchId, configuration) => processingStore.enqueue(caseId, id, batchId, configuration),
       schedule: (caseId) => { notifyProcessing(caseId); processingRunner?.schedule(); },
       cancel: async (caseId, id) => {
-        await Promise.all([processingRunner?.cancel(caseId, id), cancelPreview(caseId, id)]);
-        if (!id) {
-          await graphQueue;
-          if (hasSavedGraph(caseId)) await graphRequest('graph:remove', caseId).catch(() => undefined);
-        }
+        await Promise.all([processingRunner?.pauseForRemoval(caseId), cancelPreview(caseId, id)]);
       },
-      removed: (caseId) => {
-        if (hasSavedGraph(caseId)) void graphRequest('graph:load', caseId).catch(() => undefined);
-      },
+      resume: () => processingRunner?.resume(),
     }, readCsvPage);
   const processingStore = createProcessingStore(database);
   const chatStore = createChatStore(database, dataDirectory);
@@ -226,10 +219,39 @@ void app.whenReady().then(() => {
   }
 
   function notifyProcessing(caseId: string) {
+    if (shuttingDown) return;
     for (const window of workspaceWindows()) {
       if (!window.webContents.isDestroyed()) window.webContents.send('processing:change', caseId);
+      if (!window.webContents.isDestroyed()) window.webContents.send('graph-db:change', { ...graphDatabase.status(), pendingCleanup: processingStore.cleanupCount() });
     }
   }
+
+  function notifyGraph(update: GraphUpdate) {
+    if (shuttingDown) return;
+    const record = findCase.get(update.caseId) as CaseRecord | undefined;
+    if (!record) return;
+    touchCase.run(new Date().toISOString(), update.caseId);
+    notifyActivity(update.caseId);
+    const event = { ...update, title: record.title };
+    const windows = workspaceWindows();
+    for (const window of windows) if (!window.webContents.isDestroyed()) window.webContents.send('graph:updated', event);
+    if (Notification.isSupported() && !windows.some(window => window.isFocused())) {
+      const notification = new Notification({ title: 'Knowledge graph updated', body: record.title });
+      notification.on('click', () => {
+        const window = workspaceWindows()[0];
+        if (window) { window.show(); window.focus(); window.webContents.send('graph:open', update.caseId); }
+      });
+      notification.show();
+    }
+  }
+
+  const graphDatabase = createGraphDatabase(database, dataDirectory, providerStore.secureStorage,
+    (connection) => graphRequest('graph:test', { graphDatabase: connection }) as Promise<{ version: string }>,
+    (status) => {
+      if (shuttingDown) return;
+      for (const window of workspaceWindows()) if (!window.webContents.isDestroyed()) window.webContents.send('graph-db:change', { ...status, pendingCleanup: processingStore.cleanupCount() });
+      if (status.state === 'ready') { processingStore.retryCleanup(); processingRunner?.schedule(); }
+    });
 
   function processingConfiguration(caseId: string) {
     const record = findCase.get(caseId) as CaseRecord | undefined;
@@ -239,12 +261,7 @@ void app.whenReady().then(() => {
   }
 
   const processingRunner = app.isPackaged ? undefined : createProcessingRunner(processingStore, app.getAppPath(), dataDirectory,
-    (caseId) => {
-      const record = findCase.get(caseId) as CaseRecord | undefined;
-      const configuration = record && caseModelConfiguration(record);
-      if (!configuration) throw new Error('The case model configuration is unavailable.');
-      return configuration.embeddingModel;
-    }, providerConnection, notifyProcessing);
+    providerConnection, graphDatabase.connection, notifyProcessing, notifyGraph, graphDatabase.unavailable);
 
   async function caseCatalog(provider: CaseProvider): Promise<CaseModelCatalog> {
     if (!requestPython) throw new Error('Model discovery is available in the development build.');
@@ -263,6 +280,8 @@ void app.whenReady().then(() => {
   }
 
   async function requireImportConfiguration(caseId: string) {
+    if (processingStore.hasEarlierProcessing(caseId)) throw new Error('Create a fresh case for the automatic evidence and graph workflow.');
+    if (graphDatabase.status().state !== 'ready') throw new Error('Connect a graph database in Settings → Graph database before importing evidence.');
     const configuration = processingConfiguration(caseId);
     const { provider } = configuration;
     if (!processingRunner) throw new Error('Evidence processing is available in the development build.');
@@ -318,8 +337,19 @@ void app.whenReady().then(() => {
   });
   ipcMain.handle('graph:load', async (_event, caseId: unknown) => {
     requireCase(caseId);
-    return graphRequest('graph:load', caseId);
+    const snapshot = await graphRequest('graph:load', { caseId }) as GraphSnapshot;
+    return { ...snapshot, cleanupPending: processingStore.cleanupPending(caseId), cleanupError: processingStore.cleanupError(caseId) ?? undefined };
   });
+  ipcMain.handle('graph:retry-cleanup', (_event, caseId: unknown) => {
+    requireCase(caseId); processingStore.retryCleanup(caseId); processingRunner?.schedule();
+  });
+  ipcMain.handle('graph-db:status', () => ({ ...graphDatabase.status(), pendingCleanup: processingStore.cleanupCount() }));
+  ipcMain.handle('graph-db:configure', (_event, value: unknown) => {
+    if (processingRunner?.busy()) throw new Error('Wait for evidence processing to finish before changing the graph connection.');
+    return graphDatabase.configure(value);
+  });
+  ipcMain.handle('graph-db:retry', () => graphDatabase.retry());
+  ipcMain.handle('graph-db:install-guide', () => shell.openExternal('https://docs.docker.com/get-docker/'));
   ipcMain.handle('processing:details', (_event, caseId: unknown, id: unknown) => {
     requireCase(caseId);
     if (typeof id !== 'string') throw new Error('Evidence not found.');
@@ -337,7 +367,7 @@ void app.whenReady().then(() => {
   ipcMain.handle('processing:retry', async (_event, caseId: unknown, id: unknown) => {
     requireCase(caseId);
     if (typeof id !== 'string') throw new Error('Evidence not found.');
-    const configuration = await requireImportConfiguration(caseId);
+    const configuration = processingConfiguration(caseId);
     processingStore.retry(caseId, id, configuration);
     notifyProcessing(caseId);
     processingRunner?.schedule();
@@ -508,8 +538,9 @@ void app.whenReady().then(() => {
     return record;
   });
 
-  app.once('will-quit', () => { void processingRunner?.stop(); database.close(); });
+  app.once('will-quit', () => { shuttingDown = true; void processingRunner?.stop(); database.close(); });
   openWindow();
+  void graphDatabase.retry();
   processingRunner?.schedule();
   app.on('activate', () => {
     if (workspaceWindows().length === 0) openWindow();

@@ -10,6 +10,8 @@ interface GraphItem {
   id: string;
   label: string;
   findings: GraphFinding[];
+  uncertainty?: string;
+  inferred?: boolean;
 }
 
 export interface GraphNode extends GraphItem {
@@ -23,8 +25,9 @@ export interface GraphRelationship extends GraphItem {
 }
 
 export interface CaseGraph {
-  schemaVersion: 1;
+  schemaVersion: 2;
   caseId: string;
+  revision: number;
   nodes: GraphNode[];
   relationships: GraphRelationship[];
 }
@@ -32,8 +35,48 @@ export interface CaseGraph {
 export interface GraphSnapshot {
   graph: CaseGraph;
   schema: object;
+  cleanupError?: string;
+  cleanupPending?: boolean;
+}
+
+export interface GraphUpdate {
+  caseId: string;
+  revision: number;
+  nodes: number;
+  relationships: number;
+  title?: string;
+}
+
+export interface GraphConnection {
+  uri: string;
+  database: string;
+  username: string;
+  password: string;
+}
+
+export type GraphDatabaseChoice = { mode: 'managed' } | ({ mode: 'existing' } & GraphConnection);
+export interface GraphDatabaseStatus {
+  state: 'unconfigured' | 'starting' | 'ready' | 'failed';
+  mode?: 'managed' | 'existing';
+  uri?: string;
+  database?: string;
+  username?: string;
+  message?: string;
+  version?: string;
+  pendingCleanup?: number;
+}
+
+export interface GraphDatabaseApi {
+  status(): Promise<GraphDatabaseStatus>;
+  configure(choice: GraphDatabaseChoice): Promise<GraphDatabaseStatus>;
+  retry(): Promise<GraphDatabaseStatus>;
+  openInstallationGuide(): Promise<void>;
+  onChange(listener: (status: GraphDatabaseStatus) => void): () => void;
 }
 
 export interface GraphApi {
   load(caseId: string): Promise<GraphSnapshot>;
+  retryCleanup(caseId: string): Promise<void>;
+  onUpdate(listener: (update: GraphUpdate) => void): () => void;
+  onOpen(listener: (caseId: string) => void): () => void;
 }

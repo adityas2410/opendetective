@@ -15,7 +15,7 @@ interface ProcessingHooks {
   enqueue(caseId: string, id: string, batchId: string, configuration: ImportConfiguration): void;
   schedule(caseId: string): void;
   cancel(caseId: string, id?: string): Promise<void>;
-  removed(caseId: string): void;
+  resume(): void;
 }
 
 function publish(event: EvidenceChange) {
@@ -260,11 +260,12 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
       if (findCsv.get(caseId, id) && chatBusy(caseId)) throw new Error('Wait for the chat calculation to finish, then try again.');
       markForRemoval.run(id);
       await processing.cancel(caseId, id);
-      finishRemoval(caseId, id);
-      notifyActivity(caseId);
-      publish({ caseId, kind: 'removed', id });
-      processing.removed(caseId);
-      processing.schedule(caseId);
+      try {
+        finishRemoval(caseId, id);
+        notifyActivity(caseId);
+        publish({ caseId, kind: 'removed', id });
+        processing.schedule(caseId);
+      } finally { processing.resume(); }
     }
   });
 
@@ -277,6 +278,6 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     if (importsInProgress.has(caseId)) throw new Error('Wait for the evidence import to finish.');
     markCaseForDeletion.run(caseId);
     await processing.cancel(caseId);
-    finishCaseDeletion(caseId);
+    try { finishCaseDeletion(caseId); } finally { processing.resume(); }
   });
 }

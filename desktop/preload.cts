@@ -4,7 +4,7 @@ import type { EvidenceApi, EvidenceChange } from './evidence.js';
 import type { ProcessingApi } from './processing.js';
 import type { ChatApi, ChatProgressEvent } from './chat.js';
 import type { ProvidersApi } from './providers.js';
-import type { GraphApi } from './graph.js';
+import type { GraphApi, GraphDatabaseApi, GraphDatabaseStatus, GraphUpdate } from './graph.js';
 
 contextBridge.exposeInMainWorld('modelProviders', {
   status: () => ipcRenderer.invoke('providers:status'),
@@ -54,7 +54,30 @@ contextBridge.exposeInMainWorld('evidenceProcessing', {
 
 contextBridge.exposeInMainWorld('knowledgeGraph', {
   load: (caseId) => ipcRenderer.invoke('graph:load', caseId),
+  retryCleanup: (caseId) => ipcRenderer.invoke('graph:retry-cleanup', caseId),
+  onUpdate: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, update: GraphUpdate) => listener(update);
+    ipcRenderer.on('graph:updated', receive);
+    return () => { ipcRenderer.removeListener('graph:updated', receive); };
+  },
+  onOpen: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, caseId: string) => listener(caseId);
+    ipcRenderer.on('graph:open', receive);
+    return () => { ipcRenderer.removeListener('graph:open', receive); };
+  },
 } satisfies GraphApi);
+
+contextBridge.exposeInMainWorld('graphDatabase', {
+  status: () => ipcRenderer.invoke('graph-db:status'),
+  configure: (choice) => ipcRenderer.invoke('graph-db:configure', choice),
+  retry: () => ipcRenderer.invoke('graph-db:retry'),
+  openInstallationGuide: () => ipcRenderer.invoke('graph-db:install-guide'),
+  onChange: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, status: GraphDatabaseStatus) => listener(status);
+    ipcRenderer.on('graph-db:change', receive);
+    return () => { ipcRenderer.removeListener('graph-db:change', receive); };
+  },
+} satisfies GraphDatabaseApi);
 
 contextBridge.exposeInMainWorld('investigationChat', {
   list: (caseId) => ipcRenderer.invoke('chat:list', caseId),
