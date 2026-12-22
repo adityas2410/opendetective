@@ -3,84 +3,234 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
-from opendetective.graph import GraphError, build_case_graph, graph_connection, publish_graph, validate_graph
+from langchain_core.messages import AIMessage
+
+from opendetective.graph import GraphError, graph_connection, load_saved_graph, read_findings, remove_case_graph, workspace_id, index_names
+from opendetective.graph_generation import apply_delta, relevant_context
+from opendetective.processing_workflow import run_processing, cleanup_graph
+
+
+SCHEMA = """
+CREATE TABLE cases (id TEXT PRIMARY KEY, embeddingModel TEXT);
+CREATE TABLE evidence (id TEXT PRIMARY KEY, caseId TEXT, name TEXT, format TEXT);
+CREATE TABLE evidence_processing_jobs (id TEXT PRIMARY KEY,caseId TEXT,batchId TEXT, provider TEXT,model TEXT,description TEXT,
+    status TEXT,phase TEXT,approved INTEGER,prepared INTEGER,preparationVersion INTEGER,completed INTEGER,total INTEGER,error TEXT,createdAt TEXT,updatedAt TEXT);
+CREATE TABLE evidence_chunks (id TEXT PRIMARY KEY,evidenceId TEXT,chunkIndex INTEGER,kind TEXT,text TEXT,start INTEGER,end INTEGER,
+    sourceOffset INTEGER,analyzed INTEGER DEFAULT 0,searchText TEXT DEFAULT '',computations TEXT DEFAULT '[]');
+CREATE TABLE evidence_findings (id TEXT PRIMARY KEY,chunkId TEXT,ordinal INTEGER,payload TEXT,provider TEXT,model TEXT);
+CREATE TABLE pending_evidence_removals (id TEXT PRIMARY KEY);
+CREATE TABLE pending_case_deletions (caseId TEXT PRIMARY KEY);
+CREATE TABLE evidence_search_chunks (id TEXT PRIMARY KEY,caseId TEXT,evidenceId TEXT,chunkId TEXT,text TEXT,start INTEGER,end INTEGER,
+    findingIds TEXT,fingerprint TEXT,vector TEXT,indexed INTEGER DEFAULT 0);
+CREATE TABLE graph_work (jobId TEXT PRIMARY KEY,baseRevision INTEGER,candidate TEXT,nextFinding INTEGER);
+CREATE TABLE graph_publications (caseId TEXT PRIMARY KEY,revision INTEGER,pendingJob TEXT,pendingJson TEXT);
+CREATE TABLE graph_cleanup (caseId TEXT PRIMARY KEY,deleted INTEGER,error TEXT);
+"""
+
+
+def analysis(directory, request, env_file):
+    chunk = request["chunk"]
+    text = (directory / request["id"]).read_text().strip()
+    citation = {"id": request["id"], "name": request["name"], "start": chunk["start"], "end": chunk["end"], "location": "line 1"}
+    return {"searchText": text, "findings": [{"kind": "entity", "subject": "Cedar", "text": text, "citations": [citation]}]}
 
 
 class GraphTests(unittest.TestCase):
     def setUp(self):
-        self.database = sqlite3.connect(":memory:")
+        self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.database = sqlite3.connect(self.data / "opendetective.sqlite", isolation_level=None)
+        self.database.row_factory = sqlite3.Row
         self.addCleanup(self.database.close)
-        self.database.executescript("""
-            CREATE TABLE evidence (id TEXT, caseId TEXT, name TEXT);
-            CREATE TABLE evidence_processing_jobs (id TEXT, caseId TEXT);
-            CREATE TABLE evidence_chunks (id TEXT, evidenceId TEXT, start INTEGER, end INTEGER, analyzed INTEGER, chunkIndex INTEGER);
-            CREATE TABLE evidence_findings (id TEXT, chunkId TEXT, ordinal INTEGER, payload TEXT, provider TEXT, model TEXT);
-            CREATE TABLE pending_evidence_removals (id TEXT);
-            CREATE TABLE pending_case_deletions (caseId TEXT);
-        """)
-        self.case = str(uuid4())
-        self.other_case = str(uuid4())
-        self.save_findings("a", self.case, [
-            {"kind": "entity", "subject": "Cedar", "text": "Cedar is listed."},
-            {"kind": "relationship", "subject": "Cedar", "predicate": "owns", "object": "Inventory A", "text": "Cedar owns Inventory A."},
-            {"kind": "inference", "text": "A delivery may be pending.", "uncertainty": "No receipt available."},
-        ])
-        self.save_findings("b", self.case, [{"kind": "entity", "subject": "Cedar", "text": "Cedar is mentioned again."}])
-        self.save_findings("c", self.other_case, [{"kind": "entity", "subject": "Maple", "text": "Maple is listed."}])
+        self.database.executescript(SCHEMA)
+        self.case = self.create_case()
+        self.config = {"uri": "bolt://127.0.0.1:7687", "username": "neo4j", "password": "change-me", "database": "neo4j"}
+        self.events, self.graph_prompts = [], []
 
-    def save_findings(self, evidence_id, case_id, findings):
-        name = f"{evidence_id}.txt"
-        self.database.execute("INSERT INTO evidence VALUES (?, ?, ?)", (evidence_id, case_id, name))
-        self.database.execute("INSERT INTO evidence_processing_jobs VALUES (?, ?)", (evidence_id, case_id))
-        self.database.execute("INSERT INTO evidence_chunks VALUES (?, ?, 1, 3, 1, 0)", (f"chunk-{evidence_id}", evidence_id))
-        for index, finding in enumerate(findings):
-            payload = {**finding, "citations": [{"id": evidence_id, "name": name, "location": "line 2", "start": 2, "end": 2}]}
-            self.database.execute("INSERT INTO evidence_findings VALUES (?, ?, ?, ?, 'openai', 'synthetic')",
-                                  (f"{evidence_id}:{index}", f"chunk-{evidence_id}", index, json.dumps(payload)))
+    def create_case(self):
+        case_id = str(uuid4())
+        self.database.execute("INSERT INTO cases VALUES (?, 'text-embedding-3-small')", (case_id,))
+        (self.data / "evidence" / case_id).mkdir(parents=True)
+        return case_id
 
-    def test_case_scope_stable_ids_and_saved_relationships(self):
-        graph, sources = build_case_graph(self.database, self.case)
-        self.assertEqual(sources, {"a", "b"})
-        self.assertEqual(graph, build_case_graph(self.database, self.case)[0])
-        self.assertEqual(sum(node["label"] == "Cedar" for node in graph["nodes"]), 2)
-        self.assertNotIn("Maple", [node["label"] for node in graph["nodes"]])
-        relationships = [edge for edge in graph["relationships"] if edge["kind"] == "relationship"]
-        self.assertEqual(len(relationships), 1)
-        self.assertEqual(relationships[0]["findings"][0]["citations"][0]["location"], "line 2")
-        relationships[0]["target"] = "missing"
-        with self.assertRaises(GraphError):
-            validate_graph(graph, sources)
+    def add_file(self, text, approved=True, case_id=None):
+        case_id = case_id or self.case
+        eid = str(uuid4())
+        directory = self.data / "evidence" / case_id
+        (directory / eid).write_text(text, encoding="utf-8")
+        self.database.execute("INSERT INTO evidence VALUES (?, ?, 'inventory.txt', 'txt')", (eid, case_id))
+        self.database.execute("""INSERT INTO evidence_processing_jobs VALUES (?, ?, 'batch', 'openai', 'gpt-4o-mini', 'Check inventory',
+            'preparing', 'preparing', ?, 0, 1, 0, 0, NULL, ?, '')""", (eid, case_id, int(approved), str(uuid4())))
+        return eid
 
-    def test_excludes_removed_evidence_and_rejects_invalid_citations(self):
-        self.database.execute("INSERT INTO pending_evidence_removals VALUES ('a')")
-        graph, sources = build_case_graph(self.database, self.case)
-        self.assertEqual(sources, {"b"})
-        self.assertEqual(len(graph["nodes"]), 2)
-        self.database.execute("UPDATE evidence_findings SET payload = json_set(payload, '$.citations[0].end', 9) WHERE id = 'b:0'")
-        with self.assertRaisesRegex(GraphError, "invalid source citation"):
-            build_case_graph(self.database, self.case)
+    def run_job(self, eid, case_id=None, provider_unavailable=False):
+        return run_processing(self.data, {"caseId": case_id or self.case, "evidenceId": eid,
+                              "apiKey": "synthetic", "graphDatabase": self.config, "preparationVersion": 1, "providerUnavailable": provider_unavailable},
+                              self.data / ".env", self.events.append)
+
+    def graph_reply(self, messages, **_):
+        context = json.loads(messages[1].content)
+        self.graph_prompts.append(context)
+        cached = next((node for node in context["nodes"] if node["label"] == "Cedar"), None)
+        result = {"nodes": [{"id": cached["id"] if cached else "new:cedar", "kind": "entity", "label": "Cedar",
+                             "findingIds": [finding["id"] for finding in context["newFindings"]]}], "relationships": [], "merges": []}
+        return AIMessage(content=json.dumps(result))
+
+    def test_end_to_end_approval_and_failed_embedding_reuse(self):
+        eid = self.add_file("Cedar owns inventory A.", approved=False)
+        model = Mock(invoke=Mock(side_effect=self.graph_reply))
+        with patch("opendetective.processing_workflow.analyze_chunk", side_effect=analysis) as analyzed, \
+                patch("opendetective.processing_workflow.embed_documents", side_effect=[GraphError("Embedding unavailable"), [[1.0, 0.0, 0.1]]]) as embedded, \
+                patch("opendetective.processing_workflow.graph_connection") as connection, \
+                patch("opendetective.processing_workflow.index_batch"), \
+                patch("opendetective.graph_generation.chat_model", return_value=model):
+            driver, session = Mock(), Mock()
+            driver.__enter__ = Mock(return_value=driver); driver.__exit__ = Mock(return_value=False)
+            session.__enter__ = Mock(return_value=session); session.__exit__ = Mock(return_value=False)
+            driver.session.return_value = session
+            connection.return_value = (driver, "neo4j")
+            self.assertEqual(self.run_job(eid)["status"], "awaiting approval")
+            analyzed.assert_not_called(); embedded.assert_not_called(); model.invoke.assert_not_called()
+            self.database.execute("UPDATE evidence_processing_jobs SET approved=1,status='analyzing' WHERE id=?", (eid,))
+            with self.assertRaisesRegex(GraphError, "Embedding unavailable"):
+                self.run_job(eid)
+            self.assertEqual(analyzed.call_count, 1)
+            self.assertEqual(self.database.execute("SELECT completed FROM evidence_processing_jobs WHERE id=?", (eid,)).fetchone()[0], 1)
+            self.assertEqual(self.run_job(eid)["status"], "complete")
+            self.assertEqual(analyzed.call_count, 1)
+            self.assertEqual(embedded.call_count, 2)
+            self.assertEqual(model.invoke.call_count, 1)
+            graph = load_saved_graph(self.data, self.case)
+            self.assertEqual(graph["revision"], 1)
+            self.assertEqual(len(graph["nodes"]), 2)
+            self.assertEqual(self.events[-1]["graphUpdated"]["revision"], 1)
+            self.assertNotIn(b"synthetic", (self.data / "evidence" / self.case / f"processing-{eid}.sqlite").read_bytes())
+
+    def test_schema_and_scope_reject_unsupplied_findings(self):
+        eid = self.add_file("Cedar owns inventory A.")
+        # Provide a saved finding of this case to the graph validator.
+        chunk = str(uuid4())
+        self.database.execute("INSERT INTO evidence_chunks VALUES (?, ?, 0,'text','note',1,1,0,1,'note','[]')", (chunk,eid))
+        finding = {"kind": "entity", "subject": "Cedar", "text": "Cedar exists", "citations": [{"id": eid, "name": "inventory.txt", "start": 1, "end": 1, "location": "line 1"}]}
+        self.database.execute("INSERT INTO evidence_findings VALUES (?, ?, 0, ?, 'openai','synthetic')", ("f", chunk, json.dumps(finding)))
+        findings, _ = read_findings(self.database, self.case)
+        graph = {"schemaVersion": 2, "caseId": self.case, "revision": 0, "nodes": [], "relationships": []}
+        _, allowed = relevant_context(graph, list(findings.values()), findings, [])
+        delta = {"nodes": [{"id": "new:invalid", "kind": "entity", "label": "Cedar", "findingIds": ["unknown"]}], "relationships": [], "merges": []}
+        with self.assertRaisesRegex(GraphError, "outside the supplied context"):
+            apply_delta(graph, delta, findings, allowed, list(findings.values()), "seed", set())
+
+    def test_failed_index_and_publication_reuse_embeddings_and_graph_candidate(self):
+        eid = self.add_file("Cedar owns inventory A.")
+        driver, session = MagicMock(), MagicMock()
+        driver.__enter__.return_value = driver
+        driver.session.return_value.__enter__.return_value = session
+        model = Mock(invoke=Mock(side_effect=self.graph_reply))
+        with patch("opendetective.processing_workflow.analyze_chunk", side_effect=analysis) as analyzed, \
+                patch("opendetective.processing_workflow.embed_documents", return_value=[[1.,0.1,0.]]) as embedded, \
+                patch("opendetective.processing_workflow.graph_connection", return_value=(driver,"neo4j")), \
+                patch("opendetective.processing_workflow.index_batch", side_effect=[GraphError("index unavailable"), None]), \
+                patch("opendetective.graph_generation.chat_model", return_value=model):
+            with self.assertRaisesRegex(GraphError, "index unavailable"):
+                self.run_job(eid)
+            self.assertEqual(embedded.call_count, 1)
+            with patch("opendetective.processing_workflow.save_graph", side_effect=OSError("interrupted before graph file")):
+                with self.assertRaises(OSError):
+                    self.run_job(eid)
+            self.assertEqual(load_saved_graph(self.data,self.case)["revision"], 0)
+            self.assertEqual(self.database.execute("SELECT count(*) FROM graph_publications WHERE pendingJson IS NOT NULL").fetchone()[0], 1)
+            self.assertEqual(self.run_job(eid, provider_unavailable=True)["status"], "complete")
+            self.assertEqual(analyzed.call_count, 1)
+            self.assertEqual(embedded.call_count, 1)
+            self.assertEqual(model.invoke.call_count, 1)
+            self.assertEqual(load_saved_graph(self.data,self.case)["revision"],1)
 
     @unittest.skipUnless(os.environ.get("OPENDETECTIVE_TEST_NEO4J"), "Local Neo4j integration is opt-in")
-    def test_real_neo4j_round_trip_isolated_cases_and_removal(self):
-        graph, _ = build_case_graph(self.database, self.case)
-        second, _ = build_case_graph(self.database, self.other_case)
-        workspace = f"synthetic-test-{uuid4()}"
-        env = Path(self.enterContext(tempfile.TemporaryDirectory())) / ".env"
-        driver, database = graph_connection(env)
-        with driver, driver.session(database=database) as session:
-            try:
-                self.assertEqual(session.execute_write(publish_graph, workspace, graph), graph)
-                self.assertEqual(session.execute_write(publish_graph, workspace, second), second)
-                self.assertEqual(session.execute_write(publish_graph, workspace, graph), graph)
-                self.database.execute("INSERT INTO pending_evidence_removals VALUES ('a')")
-                reduced, _ = build_case_graph(self.database, self.case)
-                self.assertEqual(session.execute_write(publish_graph, workspace, reduced), reduced)
-                rows = session.run("""
-                    MATCH (n:ODGraphNode {workspace: $workspace}) RETURN n.caseId AS caseId, count(n) AS count
-                """, workspace=workspace).data()
-                self.assertEqual({row["caseId"]: row["count"] for row in rows}, {self.case: 2, self.other_case: 2})
-            finally:
-                session.run("MATCH (n:ODGraphNode {workspace: $workspace}) DETACH DELETE n", workspace=workspace).consume()
+    def test_real_neo4j_incremental_graph_vectors_and_cleanup(self):
+        first = self.add_file("Cedar owns inventory A.")
+        second = self.add_file("Cedar shipment was received.")
+        other_case = self.create_case()
+        isolated = self.add_file("Cedar is mentioned elsewhere.", case_id=other_case)
+        model = Mock(invoke=Mock(side_effect=self.graph_reply))
+        def vectors(job, documents, *args):
+            return [[1.0, 0.1, 0.0] for _ in documents]
+
+        try:
+            with patch("opendetective.processing_workflow.analyze_chunk", side_effect=analysis) as analyzed, \
+                    patch("opendetective.processing_workflow.embed_documents", side_effect=vectors) as embedded, \
+                    patch("opendetective.graph_generation.chat_model", return_value=model):
+                self.assertEqual(self.run_job(first)["status"], "complete")
+                self.assertEqual(self.run_job(isolated, other_case)["status"], "complete")
+                self.assertEqual(self.run_job(second)["status"], "complete")
+                graph = load_saved_graph(self.data, self.case)
+                self.assertEqual(graph["revision"], 2)
+                entities = [node for node in graph["nodes"] if node["kind"] == "entity"]
+                self.assertEqual(len(entities), 1)
+                self.assertEqual({f["citations"][0]["id"] for f in entities[0]["findings"]}, {first, second})
+                self.assertEqual({f["citations"][0]["id"] for f in self.graph_prompts[-1]["relatedFindings"]}, {first})
+                self.assertEqual(analyzed.call_count, 3)
+                self.assertEqual(embedded.call_count, 3)
+                self.assertEqual(model.invoke.call_count, 3)
+                driver, database = graph_connection(self.config)
+                with driver, driver.session(database=database) as session:
+                    rows = session.run("MATCH (n:ODEvidenceChunk {workspace:$workspace}) RETURN n.caseId AS caseId,count(n) AS n", workspace=workspace_id(self.data)).data()
+                    self.assertEqual({r["caseId"]: r["n"] for r in rows}, {self.case: 2, other_case: 1})
+                    self.assertEqual(session.run("MATCH (n:ODGraphRevision {workspace:$workspace,caseId:$case}) RETURN n.revision AS revision", workspace=workspace_id(self.data), case=self.case).single()["revision"], 2)
+                self.database.execute("DELETE FROM evidence WHERE id=?", (first,))
+                self.database.execute("INSERT INTO graph_cleanup VALUES (?,0,NULL)", (self.case,))
+                cleanup_graph(self.data, self.case, self.config, self.events.append)
+                graph = load_saved_graph(self.data, self.case)
+                self.assertEqual(graph["revision"], 3)
+                self.assertNotIn(first, json.dumps(graph))
+                self.assertEqual(model.invoke.call_count, 3)
+        finally:
+            for case_id in (self.case, other_case):
+                remove_case_graph(self.data, case_id, self.config)
+
+    @unittest.skipUnless(os.environ.get("OPENDETECTIVE_TEST_NEO4J"), "Local Neo4j integration is opt-in")
+    def test_vector_context_produces_cited_relationship_in_both_import_orders(self):
+        reverse = self.create_case()
+        for case_id, order in ((self.case, ["Cedar inventory", "Receipt documentation"]), (reverse, ["Receipt documentation", "Cedar inventory"])):
+            for text in order:
+                self.add_file(text, case_id=case_id)
+
+        def analyze_named(directory, request, env_file):
+            result = analysis(directory,request,env_file)
+            finding = result["findings"][0]
+            finding["subject"] = finding["text"].split()[0]
+            return result
+
+        def graph_reply(messages, **_):
+            context = json.loads(messages[1].content)
+            finding = context["newFindings"][0]
+            nodes = [{"id":"new:entity","kind":"entity","label":finding["subject"],"findingIds":[finding["id"]]}]
+            edges = []
+            if context["nodes"]:
+                prior = context["relatedFindings"][0]
+                existing = next(node for node in context["nodes"] if node["label"] == prior["subject"])
+                endpoints = {finding["subject"]:"new:entity",existing["label"]:existing["id"]}
+                edges = [{"id":"new:relation","source":endpoints["Receipt"],"target":endpoints["Cedar"],"label":"documents inventory of",
+                          "findingIds":[finding["id"],prior["id"]],"inferred":True,"uncertainty":"Association requires confirmation."}]
+            return AIMessage(content=json.dumps({"nodes":nodes,"relationships":edges,"merges":[]}))
+
+        try:
+            with patch("opendetective.processing_workflow.analyze_chunk", side_effect=analyze_named), \
+                    patch("opendetective.processing_workflow.embed_documents", side_effect=lambda job,docs,*_: [[1.,0.2,0.] for _ in docs]), \
+                    patch("opendetective.graph_generation.chat_model",return_value=Mock(invoke=Mock(side_effect=graph_reply))):
+                for case_id in (self.case,reverse):
+                    files = self.database.execute("SELECT id FROM evidence WHERE caseId=? ORDER BY rowid",(case_id,)).fetchall()
+                    for file in files:
+                        self.run_job(file["id"],case_id)
+                    result = load_saved_graph(self.data,case_id)
+                    edge = next(edge for edge in result["relationships"] if edge["kind"]=="relationship")
+                    nodes = {node["id"]:node["label"] for node in result["nodes"]}
+                    self.assertEqual((nodes[edge["source"]],edge["label"],nodes[edge["target"]]),("Receipt","documents inventory of","Cedar"))
+                    self.assertTrue(edge["inferred"])
+                    self.assertEqual(len({f["citations"][0]["id"] for f in edge["findings"]}),2)
+        finally:
+            for case_id in (self.case,reverse):
+                remove_case_graph(self.data,case_id,self.config)

@@ -14,7 +14,6 @@ from langchain_google_genai.chat_models import GoogleAPIError
 
 from opendetective.chat_sources import ChatError
 from opendetective.evidence_processing import EvidenceTextSplitter, estimated_tokens, prepare_evidence, visually_significant
-from opendetective.processing_workflow import stage_workflow
 from opendetective.evidence_analysis import analyze_chunk
 
 
@@ -100,40 +99,19 @@ class EvidencePreparationTests(unittest.TestCase):
         with self.assertRaisesRegex(ChatError, "Could not prepare"):
             prepare_evidence(self.directory, bad, "small")
 
-    def test_completed_preparation_checkpoint_is_reused(self):
-        source = self.source("txt", b"A synthetic note.")
-        request = {"method": "processing:prepare", "source": source, "evidenceId": source["id"], "embeddingModel": "small"}
-        result = stage_workflow(self.directory, request, self.directory / ".env")
-        with patch("opendetective.processing_workflow.prepare_evidence", side_effect=AssertionError("already prepared")):
-            self.assertEqual(stage_workflow(self.directory, request, self.directory / ".env"), result)
-
-    def test_changed_preparation_version_ignores_old_checkpoint(self):
-        source = self.source("csv", b"Amount\n12\n8\n")
-        request = {"method": "processing:prepare", "source": source, "evidenceId": source["id"],
-                   "embeddingModel": "small", "preparationVersion": 1}
-        with patch("opendetective.processing_workflow.prepare_evidence", return_value=["old plan"]):
-            self.assertEqual(stage_workflow(self.directory, request, self.directory / ".env"), ["old plan"])
-        result = stage_workflow(self.directory, {**request, "preparationVersion": 2}, self.directory / ".env")
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]["kind"], "csv")
-
-    def test_analysis_validates_locations_and_caches_result_without_credentials(self):
+    def test_analysis_validates_locations_and_retries_invalid_citations(self):
         source = self.source("txt", b"First line\nSecond line")
         chunk = prepare_evidence(self.directory, source, "small")[0]
         valid = {"summary": "A note", "findings": [{"kind": "observation", "text": "Second line", "citations": [{"start": 2, "end": 2}]}]}
         invalid = {"summary": "Bad", "findings": [{"kind": "observation", "text": "Bad", "citations": [{"start": 3, "end": 3}]}]}
         model = Mock()
         model.invoke.side_effect = [AIMessage(content=json.dumps(invalid)), AIMessage(content=json.dumps(valid))]
-        request = {"method": "processing:analyze", "source": source, "evidenceId": source["id"], "chunk": chunk,
+        request = {"source": source, "evidenceId": source["id"], "chunk": chunk,
                    "provider": "gemini", "model": "gemini-small", "description": "Check the note", "apiKey": "synthetic-secret"}
         with patch("opendetective.evidence_analysis.chat_model", return_value=model):
-            result = stage_workflow(self.directory, request, self.directory / ".env")
+            result = analyze_chunk(self.directory, request, self.directory / ".env")
             self.assertEqual(result["findings"][0]["citations"][0]["location"], "line 2")
             self.assertEqual(model.invoke.call_count, 2)
-            self.assertEqual(stage_workflow(self.directory, request, self.directory / ".env"), result)
-            self.assertEqual(model.invoke.call_count, 2)
-        checkpoint = self.directory / f"processing-{source['id']}.sqlite"
-        self.assertNotIn(b"synthetic-secret", checkpoint.read_bytes())
 
     def test_media_analysis_sends_original_image_and_persists_description(self):
         data = io.BytesIO()

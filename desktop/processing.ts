@@ -2,6 +2,7 @@ import type { CaseProvider } from './cases.js';
 import type { EvidenceCitation, EvidenceFormat } from './evidence.js';
 
 export type ProcessingStatus = 'queued' | 'preparing' | 'awaiting approval' | 'analyzing' | 'complete' | 'failed';
+export type ProcessingPhase = 'preparing' | 'analyzing' | 'embedding' | 'indexing' | 'cross-referencing' | 'generating graph' | 'publishing graph' | 'complete';
 
 export function preparationVersion(format: EvidenceFormat) {
   return format === 'csv' || format === 'pdf' ? 2 : 1;
@@ -15,8 +16,10 @@ export interface ProcessingJob {
   format: EvidenceFormat;
   provider: CaseProvider;
   model: string;
+  embeddingModel: string;
   description: string;
   status: ProcessingStatus;
+  phase: ProcessingPhase;
   approved: boolean;
   prepared: boolean;
   completed: number;

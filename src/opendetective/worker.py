@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -34,7 +35,7 @@ def main() -> None:
             return reply["sandboxResult"]
 
         try:
-            if isinstance(request, dict) and request.get("method") in ("chat:send", "processing:analyze"):
+            if isinstance(request, dict) and request.get("method") in ("chat:send", "processing:run"):
                 from .csv_sandbox import sandbox_executor
                 token = sandbox_executor.set(sandbox)
                 try:
@@ -55,13 +56,28 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
     method = request.get("method")
     if method == "ping":
         return {"result": "pong"}
-    if method in ("graph:load", "graph:remove"):
-        from .graph import GraphError, remove_case_graph, sync_case_graph
+    if method in ("graph:load", "graph:test", "graph:cleanup", "processing:run"):
+        from .graph import GraphError, GRAPH_SCHEMA, load_saved_graph, test_connection
+        from .chat_sources import ChatError
+        from .processing_workflow import cleanup_graph, run_processing
+        from neo4j.exceptions import DriverError, Neo4jError
         try:
-            operation = sync_case_graph if method == "graph:load" else remove_case_graph
-            return {"result": operation(Path(sys.argv[1]), request["caseId"], Path(sys.argv[2]) / ".env")}
-        except (GraphError, ValueError) as error:
+            data = Path(sys.argv[1])
+            if method == "graph:test":
+                return {"result": test_connection(request["graphDatabase"])}
+            case_id = str(UUID(request["caseId"]))
+            if method == "graph:load":
+                return {"result": {"graph": load_saved_graph(data, case_id), "schema": GRAPH_SCHEMA}}
+            if method == "graph:cleanup":
+                cleanup_graph(data, case_id, request.get("graphDatabase"), on_progress or (lambda progress: None))
+                return {"result": None}
+            return {"result": run_processing(data, request, Path(sys.argv[2]) / ".env", on_progress)}
+        except (GraphError, ChatError, ValueError) as error:
             return {"error": str(error)}
+        except (DriverError, Neo4jError):
+            return {"error": "The local Neo4j graph database is unavailable. Check its connection and retry."}
+        except (OSError, sqlite3.Error):
+            return {"error": "Could not save the evidence processing results or graph. Check local storage and retry."}
     if method == "csv:page":
         from .chat_sources import ChatError
         from .csv_store import csv_page
@@ -70,8 +86,7 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
             return {"result": csv_page(path, request["page"], build=request.get("build", True))}
         except (ChatError, ValueError, OSError) as error:
             return {"error": str(error)}
-    if method not in ("chat:load", "chat:send", "chat:models", "cases:models", "providers:environment", "providers:environment-key",
-                      "processing:prepare", "processing:analyze"):
+    if method not in ("chat:load", "chat:send", "chat:models", "cases:models", "providers:environment", "providers:environment-key"):
         return {"error": "Unknown method"}
     try:
         from .chat import PROVIDERS, ChatError, case_chat, environment_key, list_models
@@ -89,10 +104,6 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
             from .model_catalog import list_case_models
             return {"result": list_case_models(request["provider"], env_file, request.get("apiKey"))}
         case_id = str(UUID(request["caseId"]))
-        if method in ("processing:prepare", "processing:analyze"):
-            from .processing_workflow import stage_workflow
-            directory = Path(sys.argv[1]) / "evidence" / case_id
-            return {"result": stage_workflow(directory, request, env_file)}
         chat_id = str(UUID(request.get("chatId", case_id)))
         # The migrated chat keeps its old file and thread ID. New chats get their own
         # checkpoint database in the same folder so they share the case's imported evidence.
