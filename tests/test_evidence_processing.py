@@ -145,10 +145,9 @@ class EvidencePreparationTests(unittest.TestCase):
         model.invoke.return_value = AIMessage(content=json.dumps(reply))
         request = {"source": source, "chunk": chunk, "provider": "gemini", "model": "gemini-small",
                    "description": "Inspect the sample", "apiKey": "synthetic"}
-        with patch("opendetective.evidence_analysis.chat_model", return_value=model) as adapter:
+        with patch("opendetective.evidence_analysis.chat_model", return_value=model):
             result = analyze_chunk(self.directory, request, self.directory / ".env")
         self.assertEqual(result["searchText"], "A red square")
-        self.assertTrue(adapter.call_args.args[3])
         self.assertEqual(model.invoke.call_args.args[0][-1].content[-1]["type"], "image")
 
     def test_unsupported_features_tell_investigator_to_change_model_and_retry(self):

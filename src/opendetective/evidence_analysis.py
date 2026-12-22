@@ -132,7 +132,7 @@ def analyze_chunk(directory: Path, request: dict, env_file: Path) -> dict:
         raise ChatError("Choose a supported investigation model.")
     media = chunk["kind"] == "media"
     key = request.get("apiKey") or provider_key(provider, env_file)
-    model = chat_model(provider, model_id, key, media, tools=chunk["kind"] == "csv")
+    model = chat_model(provider, model_id, key)
     messages = analysis_messages(directory, request)
     if chunk["kind"] == "csv":
         reply, computations, _ = csv_tool_loop(model, messages, directory, [request["source"]],

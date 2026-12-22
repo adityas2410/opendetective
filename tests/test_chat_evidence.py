@@ -153,6 +153,38 @@ class ChatEvidenceTest(unittest.TestCase):
             }, self.folder / ".env")
         self.assertEqual(result["messages"][-1]["text"], "OK")
 
+    def test_native_openai_plain_chat_uses_responses_with_local_history(self):
+        requests = []
+
+        def send(request):
+            self.assertEqual(request.url.path, "/v1/responses")
+            payload = json.loads(request.content)
+            self.assertFalse(payload["store"])
+            self.assertIn("reasoning.encrypted_content", payload["include"])
+            requests.append(payload)
+            text = "First reply" if len(requests) == 1 else "Follow-up reply"
+            return Response(200, json={
+                "id": f"resp_{len(requests)}", "object": "response", "created_at": 1,
+                "model": "gpt-5.6-luna", "status": "completed", "output": [
+                    {"type": "reasoning", "id": "rs_test", "summary": [], "encrypted_content": "synthetic"},
+                    {"type": "message", "id": "msg_test", "role": "assistant", "status": "completed",
+                     "content": [{"type": "output_text", "text": text, "annotations": []}]},
+                ],
+            })
+
+        client = chat.DefaultHttpxClient(transport=MockTransport(send))
+        self.addCleanup(client.close)
+        path = self.folder / "openai.sqlite"
+        with patch.object(chat, "ChatOpenAI", side_effect=lambda **kwargs: ChatOpenAI(http_client=client, base_url="https://example.test/v1", **kwargs)):
+            for message in ("First question", "Second question"):
+                result = chat.case_chat(path, self.case_id, {
+                    "method": "chat:send", "message": message, "provider": "openai", "model": "gpt-5.6-luna",
+                    "apiKey": "synthetic-key",
+                }, self.folder / ".env")
+        self.assertEqual(result["messages"][-1]["text"], "Follow-up reply")
+        self.assertIn("First reply", json.dumps(requests[1]["input"]))
+        self.assertIn("Second question", json.dumps(requests[1]["input"]))
+
     def turn(self, method, message="", ids=(), model="gemini-test", turn_id=None):
         return chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
             "method": method, "message": message, "provider": "gemini", "model": model,
@@ -583,7 +615,7 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(excerpts[0].excerpt["start"], 2)
         message = HumanMessage(content=[excerpt.block for excerpt in excerpts])
 
-        model = ChatOpenAI(model="gpt-4o", api_key="testing", use_responses_api=True)
+        model = chat.chat_model("openai", "gpt-4o", "testing")
         payload = model._get_request_payload([message])
         pdf_block, image_block = payload["input"][0]["content"]
         self.assertEqual(pdf_block["type"], "input_file")
