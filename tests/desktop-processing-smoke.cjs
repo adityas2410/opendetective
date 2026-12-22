@@ -9,10 +9,12 @@ const profile = mkdtempSync(join(tmpdir(), 'opendetective-processing-'));
 app.setPath('userData', profile);
 app.setAppPath(root);
 app.commandLine.appendSwitch('disable-gpu');
-const files = ['sample.txt', 'totals.csv', 'sample.png'].map(name => join(profile, name));
+const files = ['sample.txt', 'totals.csv', 'sample.png', 'sample.pdf'].map(name => join(profile, name));
 writeFileSync(files[0], 'Synthetic inventory count: 17.\n');
 writeFileSync(files[1], 'Item,Count\nA,5\nB,12\n');
 writeFileSync(files[2], Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jp1sAAAAASUVORK5CYII=', 'base64'));
+// A two-page, blank letter-size PDF generated with pypdf.
+writeFileSync(files[3], Buffer.from('JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHVjZXIgKHB5cGRmKQo+PgplbmRvYmoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0NvdW50IDIKL0tpZHMgWyA0IDAgUiA1IDAgUiBdCj4+CmVuZG9iagozIDAgb2JqCjw8Ci9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKNCAwIG9iago8PAovVHlwZSAvUGFnZQovUmVzb3VyY2VzIDw8Cj4+Ci9NZWRpYUJveCBbIDAuMCAwLjAgNjEyIDc5MiBdCi9QYXJlbnQgMiAwIFIKPj4KZW5kb2JqCjUgMCBvYmoKPDwKL1R5cGUgL1BhZ2UKL1Jlc291cmNlcyA8PAo+PgovTWVkaWFCb3ggWyAwLjAgMC4wIDYxMiA3OTIgXQovUGFyZW50IDIgMCBSCj4+CmVuZG9iagp4cmVmCjAgNgowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDA1NCAwMDAwMCBuIAowMDAwMDAwMTE5IDAwMDAwIG4gCjAwMDAwMDAxNjggMDAwMDAgbiAKMDAwMDAwMDI2MiAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9TaXplIDYKL1Jvb3QgMyAwIFIKL0luZm8gMSAwIFIKPj4Kc3RhcnR4cmVmCjM1NgolJUVPRgo=', 'base64'));
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files });
 let workerIndex = 0;
 let failed = false;
@@ -47,7 +49,7 @@ mock.startPythonWorker = () => {
     if (method === 'csv:page') return { page: params.page, total: 201, rows: Array.from({ length: params.page === 2 ? 1 : 100 }, (_, i) => [`Row ${params.page * 100 + i + 1}`]) };
     if (method === 'processing:prepare') {
       await wait(250);
-      const kind = params.source.format === 'csv' ? 'csv' : params.source.format === 'png' ? 'media' : 'text';
+      const kind = params.source.format === 'csv' ? 'csv' : ['png', 'pdf'].includes(params.source.format) ? 'media' : 'text';
       const text = kind === 'csv' ? JSON.stringify({ dataRecords: 2, columns: [{ name: 'Item', missing: 0 }, { name: 'Count', missing: 0 }], irregularRecords: 0, extraColumns: [] }) : kind === 'media' ? '' : 'Synthetic evidence excerpt';
       return [{ id: randomUUID(), evidenceId: params.evidenceId, index: 0, kind, text, start: 1, end: 1 }];
     }
@@ -72,7 +74,9 @@ async function until(check, label) {
 }
 app.whenReady().then(async () => {
   const window = await until(() => BrowserWindow.getAllWindows()[0], 'window');
-  const run = code => window.webContents.executeJavaScript(code);
+  const run = code => window.webContents.executeJavaScript(code).catch(error => {
+    throw new Error(`Renderer script failed: ${code}`, { cause: error });
+  });
   const button = name => run(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.getClientRects().length && !b.disabled && b.textContent.trim() === ${JSON.stringify(name)}); if (b) b.click(); return !!b })()`);
   const body = () => run('document.body.innerText');
   await until(() => run('Boolean(window.cases && document.querySelector("#case-list-title"))').catch(() => false), 'renderer');
@@ -107,7 +111,7 @@ app.whenReady().then(async () => {
   window.setSize(1080, 700);
   await until(() => button('Import Evidence'), 'import button');
   const list = () => run(`window.evidenceProcessing.list(${JSON.stringify(record.id)})`);
-  await until(async () => (await list()).filter(j => j.status === 'awaiting approval').length === 3, 'local preparation');
+  await until(async () => (await list()).filter(j => j.status === 'awaiting approval').length === files.length, 'local preparation');
   assert.equal(calls.filter(x => x.method === 'processing:analyze').length, 0);
   const viewAnalysis = name => run(`(() => { const row = [...document.querySelectorAll('.processing-row')].find(row => row.innerText.includes(${JSON.stringify(name)})); const button = row && [...row.querySelectorAll('button')].find(button => button.textContent === 'View analysis'); if (button) button.click(); return !!button })()`);
   const openStep = label => run(`(() => { const summary = [...document.querySelectorAll('.processing-chunk summary')].find(summary => summary.textContent.startsWith(${JSON.stringify(label)})); if (summary) summary.click(); return !!summary })()`);
@@ -119,7 +123,7 @@ app.whenReady().then(async () => {
   await until(() => viewAnalysis('sample.png'), 'image analysis details');
   await until(() => openStep('Review image'), 'image analysis step');
   await until(async () => /Analysis will begin after you approve sharing this evidence/.test(await body()), 'image pending explanation');
-  assert.match(await body(), /Open original image/);
+  assert.doesNotMatch(await body(), /Open original image/);
   assert(await viewAnalysis('sample.png'));
   await until(() => button('Review batch'), 'approval review');
   const scope = await run('document.querySelector("dialog[open]").innerText');
@@ -133,26 +137,43 @@ app.whenReady().then(async () => {
   await until(async () => (await list()).some(j => j.status === 'failed'), 'failed status');
   await until(() => button('Retry'), 'retry UI');
   await until(async () => (await list()).every(j => j.status === 'complete'), 'complete after retry');
-  await until(async () => /3 of 3 analyzed/.test(await body()), 'summary updated');
+  await until(async () => /4 of 4 analyzed/.test(await body()), 'summary updated');
   await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('totals.csv')); if (row) row.click(); return !!row })()`), 'open CSV');
   await until(async () => /Rows 1–100 of 201/.test(await body()), 'first CSV page');
   const previewLayout = await run(`(() => {
     const preview = document.querySelector('.evidence-preview-pane');
-    const panel = document.querySelector('#panel-evidence');
     const content = document.querySelector('.case-workspace-content');
-    return { panelHeight: panel.clientHeight, workspaceHeight: content.clientHeight, previewScrolls: preview.scrollHeight > preview.clientHeight };
+    return { previewHeight: preview.clientHeight, workspaceHeight: content.clientHeight, previewScrolls: preview.scrollHeight > preview.clientHeight };
   })()`);
-  assert(previewLayout.panelHeight <= previewLayout.workspaceHeight, JSON.stringify(previewLayout));
+  assert(previewLayout.previewHeight >= previewLayout.workspaceHeight * .65, JSON.stringify(previewLayout));
   assert(previewLayout.previewScrolls, JSON.stringify(previewLayout));
   assert(await button('Next Rows'));
   await until(async () => /Rows 101–200 of 201/.test(await body()), 'second CSV page');
   assert(await button('Next Rows'));
   await until(async () => /Rows 201–201 of 201/.test(await body()), 'last CSV page');
+  await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('sample.pdf')); if (row) row.click(); return !!row })()`), 'open PDF');
+  await until(() => run('Boolean(document.querySelector(".pdf-page-frame canvas"))'), 'PDF rendered');
+  const pdfLayout = await run(`(() => {
+    const frame = document.querySelector('.pdf-page-frame');
+    const workspace = document.querySelector('.case-workspace-content');
+    workspace.scrollTop = workspace.scrollHeight;
+    return { frameHeight: frame.clientHeight, workspaceHeight: workspace.clientHeight, pageScrolls: workspace.scrollHeight > workspace.clientHeight, bottomVisible: frame.getBoundingClientRect().bottom <= workspace.getBoundingClientRect().bottom };
+  })()`);
+  assert(pdfLayout.frameHeight >= pdfLayout.workspaceHeight * .6, JSON.stringify(pdfLayout));
+  assert(pdfLayout.pageScrolls && pdfLayout.bottomVisible, JSON.stringify(pdfLayout));
+  assert(await button('Fit Page'));
+  assert(await button('Next'));
+  await until(() => run(`document.querySelector('.pdf-page-frame canvas')?.getAttribute('aria-label') === 'PDF page 2'`), 'next PDF page');
+  await until(() => viewAnalysis('sample.pdf'), 'open PDF analysis');
+  await until(() => openStep('Page 1 · Visual review'), 'open PDF review step');
+  assert(await button('Open page 1'));
+  await until(() => run(`document.querySelector('.pdf-page-frame canvas')?.getAttribute('aria-label') === 'PDF page 1'`), 'open cited PDF page');
+  assert(await viewAnalysis('sample.pdf'));
   window.setSize(800, 560);
   await checkModelConfigurationScroll();
   window.setSize(1080, 700);
   assert(await button('Knowledge Graph'));
-  assert.match(await body(), /3 of 3 analyzed/);
+  assert.match(await body(), /4 of 4 analyzed/);
   const done = await list();
   const chunks = await run(`window.evidenceProcessing.details(${JSON.stringify(record.id)}, ${JSON.stringify(done[0].id)})`);
   assert.equal(chunks[0].findings[0].text, 'Inventory count verified');
@@ -165,7 +186,7 @@ app.whenReady().then(async () => {
   assert.equal(calls.filter(x => x.method === 'chat:send').length, 0);
   assert(await button('Send message'));
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
-  assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, 3);
+  assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, files.length);
   assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'processing:analyze').worker);
   await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Cancel this calculation'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
   await until(() => button('Send'), 'send cancelable turn');
@@ -175,7 +196,7 @@ app.whenReady().then(async () => {
   await until(async () => /Request canceled/.test(await body()), 'canceled status');
   window.reload();
   await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'case reopen');
-  await until(async () => /3 of 3 analyzed/.test(await body()), 'retained status');
+  await until(async () => /4 of 4 analyzed/.test(await body()), 'retained status');
   const csv = done.find(job => job.format === 'csv');
   const derived = join(profile, 'evidence', record.id, `csv-${csv.id}`);
   mkdirSync(derived, { recursive: true });

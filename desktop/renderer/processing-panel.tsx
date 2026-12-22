@@ -138,10 +138,10 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
                     {!chunk.analyzed && <p className="muted">{!job.approved
                       ? 'Analysis will begin after you approve sharing this evidence.'
                       : 'Findings will appear here when this step is complete.'}</p>}
-                    {chunk.kind === 'media' && <button type="button" className="secondary" onClick={() => onOpenCitation({
+                    {chunk.kind === 'media' && job.format === 'pdf' && <button type="button" className="secondary" onClick={() => onOpenCitation({
                       id: job.id, name: job.name, start: chunk.start, end: chunk.end,
-                      location: job.format === 'pdf' ? `page ${chunk.start}` : null,
-                    })}>{job.format === 'pdf' ? `Open page ${chunk.start}` : 'Open original image'}</button>}
+                      location: `page ${chunk.start}`,
+                    })}>Open page {chunk.start}</button>}
                     {chunk.kind === 'text' && <><p className="muted">Extracted text</p><pre>{chunk.text}</pre></>}
                     {chunk.kind === 'csv' && <DatasetPreview text={chunk.text} />}
                     {chunk.analyzed && chunk.kind !== 'text' && <p>{chunk.searchText.startsWith(chunk.text)

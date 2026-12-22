@@ -101,6 +101,7 @@ textarea { display: block; resize: vertical; }
 .case-tabs button[aria-selected="true"] { border-bottom-color: #9ce8d2; color: #ecf0f3; }
 .case-tabs button:hover { color: #ecf0f3; }
 #panel-evidence:not([hidden]) { display: flex; flex: 1 1 0px; min-height: 320px; }
+#panel-evidence:not([hidden]):has(.evidence-preview-pane .preview) { min-height: max(480px, 80dvh); }
 #panel-evidence:has(.workspace-empty) { flex: none; min-height: 0; }
 .evidence-panel { container-type: inline-size; display: flex; flex-direction: column; flex: 1; min-width: 0; margin-top: 12px; }
 .evidence-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
@@ -121,7 +122,7 @@ textarea { display: block; resize: vertical; }
 .evidence-row .case { min-width: 0; gap: 8px; padding: 12px; }
 .evidence-filename { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .evidence-format { flex-shrink: 0; white-space: nowrap; font-size: .8rem; }
-.evidence-preview-pane { min-width: 0; padding: 12px; border: 1px solid #39464d; border-radius: 10px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.evidence-preview-pane { min-width: 0; padding: 12px; border: 1px solid #39464d; border-radius: 10px; overflow: auto; overflow-wrap: anywhere; }
 .evidence-preview-pane > p { margin: 0; }
 .evidence-preview-heading { margin-bottom: 8px; align-items: center; }
 .preview h3 { margin: 0; }
@@ -179,7 +180,7 @@ textarea { display: block; resize: vertical; }
 .preview-media .secondary { padding: 5px 8px; font-size: .875rem; }
 .preview-media [aria-pressed="true"] { border-color: #629887; color: #b6e9d9; }
 .preview-control-group output { min-width: 3.5ch; text-align: center; font-variant-numeric: tabular-nums; }
-.pdf-page-frame, .image-preview-frame { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.pdf-page-frame, .image-preview-frame { flex: 1; min-height: 0; overflow: auto; }
 .pdf-page { display: block; height: auto; margin-inline: auto; }
 .fit-page .pdf-page { width: 100%; height: 100%; object-fit: contain; }
 .text-preview { white-space: pre-wrap; margin: 0; }

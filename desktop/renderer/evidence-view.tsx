@@ -239,6 +239,7 @@ export function EvidenceView({ caseId, citation, visible, importEnabled }: {
   const [filenameQuery, setFilenameQuery] = useState('');
   const [previewCitation, setPreviewCitation] = useState<EvidenceCitation>();
   const handledCitation = useRef<EvidenceCitation>(undefined);
+  const previewPane = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -267,6 +268,12 @@ export function EvidenceView({ caseId, citation, visible, importEnabled }: {
     setFilenameQuery('');
     setErrors(selected ? [] : [citation.name + ' is no longer available in this case.']);
   }, [citation, files]);
+
+  useEffect(() => {
+    if (visible && previewCitation && active && !['csv', 'txt'].includes(active.format)) {
+      previewPane.current?.scrollIntoView({ block: 'start', inline: 'nearest' });
+    }
+  }, [visible, previewCitation, active]);
 
   function selectFile(file: EvidenceRecord | undefined) {
     setPreviewCitation(undefined);
@@ -356,7 +363,7 @@ export function EvidenceView({ caseId, citation, visible, importEnabled }: {
                 ) : <p className="muted" role="status">No matching files.</p>}
               </div>
             )}
-            <div className="evidence-preview-pane" key={active?.id} role="region" aria-label="Evidence Preview" tabIndex={0}>
+            <div className="evidence-preview-pane" key={active?.id} ref={previewPane} role="region" aria-label="Evidence Preview" tabIndex={0}>
               {active ? (
                 <FilePreview caseId={caseId} file={active} citation={previewCitation} visible={visible}
                   removeDisabled={removing || importing}
