@@ -52,6 +52,20 @@ OpenDetective prepares CSV evidence in a local, case-scoped DuckDB analytical st
 
 DuckDB reads disk-backed data and does not impose the former 32 MiB source-file limit. Python transfers remain bounded to 32 MiB and the model receives compact results. Large-file throughput depends on workstation resources and query complexity. Prepared chunks, analytical computations and citations are saved locally in SQLite for later indexing and graph construction.
 
+### Open the knowledge graph
+
+Start the local Neo4j development database from the repository root. Docker Desktop or another Docker engine must be running.
+
+```sh
+docker compose up -d neo4j
+```
+
+The development configuration binds Neo4j to `127.0.0.1` and uses the credentials in `.env.example` by default. To use an existing local Neo4j installation, set `NEO4J_URI`, `NEO4J_USERNAME`, and `NEO4J_PASSWORD` in `.env`.
+
+Open a case with analyzed evidence and select **Knowledge Graph**. The app reads the saved SQLite findings, publishes the case's entities, relationships and citations to Neo4j, and displays the persisted graph. Select a node or relationship to inspect its findings and follow citations to the original evidence. **Graph data** displays the saved JSON and its schema. **Refresh graph** rebuilds the projection from saved findings and can retry an unavailable database.
+
+This initial graph uses the relationships extracted within each file. Embeddings and reconciliation between files are planned separately. Opening the graph makes no model requests and works with previously processed cases.
+
 The sections below describe the earlier terminal-first design.
 
 ## What OpenDetective does

@@ -4,6 +4,7 @@ import type { EvidenceApi, EvidenceChange } from './evidence.js';
 import type { ProcessingApi } from './processing.js';
 import type { ChatApi, ChatProgressEvent } from './chat.js';
 import type { ProvidersApi } from './providers.js';
+import type { GraphApi } from './graph.js';
 
 contextBridge.exposeInMainWorld('modelProviders', {
   status: () => ipcRenderer.invoke('providers:status'),
@@ -50,6 +51,10 @@ contextBridge.exposeInMainWorld('evidenceProcessing', {
     return () => { ipcRenderer.removeListener('processing:change', receive); };
   },
 } satisfies ProcessingApi);
+
+contextBridge.exposeInMainWorld('knowledgeGraph', {
+  load: (caseId) => ipcRenderer.invoke('graph:load', caseId),
+} satisfies GraphApi);
 
 contextBridge.exposeInMainWorld('investigationChat', {
   list: (caseId) => ipcRenderer.invoke('chat:list', caseId),

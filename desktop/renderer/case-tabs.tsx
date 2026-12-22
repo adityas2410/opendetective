@@ -2,6 +2,7 @@ import { useEffect, useState, type KeyboardEvent } from 'react';
 import type { EvidenceCitation } from '../evidence';
 import { EvidenceView } from './evidence-view';
 import { ProcessingPanel } from './processing-panel';
+import { KnowledgeGraph } from './knowledge-graph';
 
 const tabs = [
   { id: 'evidence', label: 'Evidence' },
@@ -49,7 +50,7 @@ export function CaseTabs({ caseId, citation, importEnabled, onOpenCitation }: {
       </div>
       <div role="tabpanel" id="panel-knowledge-graph" aria-labelledby="tab-knowledge-graph"
         tabIndex={0} hidden={activeTab !== 'knowledge-graph'}>
-        <div className="workspace-empty"><p>No knowledge graph yet.</p></div>
+        <KnowledgeGraph caseId={caseId} visible={activeTab === 'knowledge-graph'} onOpenCitation={onOpenCitation} />
       </div>
     </>
   );

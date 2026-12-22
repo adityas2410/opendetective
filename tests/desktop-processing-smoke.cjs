@@ -58,6 +58,15 @@ mock.startPythonWorker = () => {
       if (params.source.format === 'csv' && !failed) { failed = true; throw new Error('Synthetic retryable failure'); }
       return { searchText: 'Synthetic finding', findings: [{ kind: 'observation', text: 'Inventory count verified', citations: [{ id: params.evidenceId, name: params.source.name, location: params.source.format === 'csv' ? 'row 1' : 'line 1', start: 1, end: 1 }] }] };
     }
+    if (method === 'graph:load') {
+      const source = calls.find(call => call.method === 'processing:analyze' && call.params.source.format === 'txt').params.source;
+      const finding = { id: 'synthetic-finding', kind: 'entity', text: 'Inventory count verified', subject: 'Inventory',
+        provider: 'gemini', model: 'test-flash-lite', citations: [{ id: source.id, name: source.name, location: 'line 1', start: 1, end: 1 }] };
+      return { graph: { caseId: params.caseId, schemaVersion: 1, nodes: [
+        { id: 'inventory-node', kind: 'entity', label: 'Inventory', findings: [finding] },
+        { id: 'evidence-node', kind: 'evidence', label: source.name, findings: [finding] },
+      ], relationships: [{ id: 'citation-edge', kind: 'citation', label: 'Cited in', source: 'inventory-node', target: 'evidence-node', findings: [finding] }] }, schema: { type: 'object' } };
+    }
     throw new Error(`Unexpected request ${method}`);
   };
   return Object.assign(request, { stop: () => { rejectActive?.(new Error('Worker stopped')); close(); }, closed });
@@ -190,6 +199,13 @@ app.whenReady().then(async () => {
   window.setSize(1080, 700);
   assert(await button('Knowledge Graph'));
   assert.match(await body(), /4 of 4 analyzed/);
+  await until(() => run('Boolean(document.querySelector(".graph-canvas canvas"))'), 'knowledge graph rendered');
+  await until(() => select('graph-item-picker', 'inventory-node'), 'select graph entity');
+  await until(async () => /Inventory count verified/.test(await body()), 'graph finding details');
+  assert(await button('Graph data'));
+  await until(() => run('document.querySelector(".graph-data pre")?.textContent.includes("inventory-node")'), 'graph JSON view');
+  assert(await button('sample.txt · line 1'));
+  await until(() => run('document.querySelector("#tab-evidence").getAttribute("aria-selected") === "true"'), 'graph citation opens evidence');
   const done = await list();
   const chunks = await run(`window.evidenceProcessing.details(${JSON.stringify(record.id)}, ${JSON.stringify(done[0].id)})`);
   assert.equal(chunks[0].findings[0].text, 'Inventory count verified');
@@ -220,7 +236,7 @@ app.whenReady().then(async () => {
   await run(`window.evidence.remove(${JSON.stringify(record.id)}, ${JSON.stringify(csv.id)})`);
   assert.equal(existsSync(derived), false);
   assert.equal(existsSync(files[1]), true);
-  console.log('PASS: import, approval, failure and retry, paginated CSV preview, chat cancellation, saved analysis, derived store removal and reopened case');
+  console.log('PASS: import, approval, failure and retry, paginated CSV preview, graph details and citations, chat cancellation, saved analysis, derived store removal and reopened case');
   app.exit(0);
 }).catch(error => { console.error(error); app.exit(1); });
 setTimeout(() => { console.error('Smoke test timed out'); app.exit(1); }, 60000).unref();

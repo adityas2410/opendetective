@@ -8,6 +8,7 @@
     "start": "npm run build && electron ."
   },
   "dependencies": {
+    "cytoscape": "^3.35.1",
     "pdfjs-dist": "^6.5.438",
     "pyodide": "0.29.3",
     "react": "^19.0.0",
