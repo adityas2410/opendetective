@@ -206,6 +206,10 @@ app.whenReady().then(async () => {
   await until(async () => /Analyzing.*(?:Review text|Analyze CSV dataset|Review image)/.test(await body()), 'visible active analysis step');
   assert(await run('Boolean(document.querySelector(".processing-progress"))'));
   await until(async () => (await list()).some(j => j.status === 'failed'), 'failed status');
+  await until(() => run(`(() => { const row = [...document.querySelectorAll('.processing-row')].find(row => row.innerText.includes('totals.csv')); const action = row && [...row.querySelectorAll('button')].find(button => button.textContent === 'Diagnostics'); if (action) action.click(); return !!action; })()`), 'open failed job diagnostics');
+  await until(() => run(`document.querySelector('dialog[open]')?.innerText.includes('job failed')`), 'persisted failure diagnostics');
+  assert.match(await body(), /Synthetic retryable failure/);
+  await run(`document.querySelector('[aria-label="Close diagnostics"]').click()`);
   await until(async () => (await list()).some(j => j.status === 'complete'), 'first graph published in the background');
   assert(existsSync(join(profile,'evidence',record.id,'graph.json')));
   assert.equal(calls.filter(x => x.method === 'graph:load').length, 0);

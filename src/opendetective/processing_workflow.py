@@ -2,13 +2,16 @@
 
 import json
 import sqlite3
+import sys
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from time import monotonic
 from typing import TypedDict
 from uuid import UUID
 
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.errors import GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from neo4j.exceptions import DriverError, Neo4jError
@@ -19,6 +22,7 @@ from .evidence_processing import prepare_evidence
 from .graph import (GraphError, empty_graph, graph_connection, load_saved_graph, publish_graph,
                     read_findings, remove_case_graph, save_graph, validate_graph, workspace_id)
 from .graph_generation import generate_graph, prune_graph
+from .model_errors import error_diagnostics
 from .vector_index import embed_documents, index_batch, search_representations, vector_candidates
 
 
@@ -110,6 +114,29 @@ def run_processing(data: Path, request: dict, env_file: Path, on_progress=None):
         if not (directory / evidence_id).is_file():
             raise ChatError("Evidence is no longer available for processing.")
 
+        def diagnostic(stage, event, **details):
+            try:
+                db.execute("INSERT INTO processing_diagnostics(jobId,createdAt,stage,event,details) VALUES (?,?,?,?,?)",
+                           (evidence_id, now(), stage, event, json.dumps(details, ensure_ascii=False)))
+            except sqlite3.Error as error:
+                print(f"Could not persist processing diagnostic ({type(error).__name__}).", file=sys.stderr)
+
+        def trace_stage(name, operation):
+            def run(state):
+                started = monotonic()
+                diagnostic(name, "stage.started", provider=job["provider"], model=job["model"])
+                try:
+                    result = operation(state)
+                except GraphInterrupt:
+                    diagnostic(name, "stage.waiting", elapsedMs=round((monotonic() - started) * 1000))
+                    raise
+                except Exception as error:
+                    diagnostic(name, "stage.failed", elapsedMs=round((monotonic() - started) * 1000), **error_diagnostics(error))
+                    raise
+                diagnostic(name, "stage.completed", elapsedMs=round((monotonic() - started) * 1000))
+                return result
+            return run
+
         def active(approved=False):
             current = job_record(db, case_id, evidence_id)
             if current["status"] not in ("preparing", "analyzing") or (approved and not current["approved"]):
@@ -157,7 +184,10 @@ def run_processing(data: Path, request: dict, env_file: Path, on_progress=None):
                 return {"more": False}
             require_provider()
             chunk = dict(row)
-            analysis = analyze_chunk(directory, {**job, "source": source, "chunk": chunk, "apiKey": key}, env_file)
+            def record(event, **details):
+                diagnostic("analyzing", event, chunkId=chunk["id"], format=source["format"],
+                           start=chunk["start"], end=chunk["end"], **details)
+            analysis = analyze_chunk(directory, {**job, "source": source, "chunk": chunk, "apiKey": key, "diagnostic": record}, env_file)
             with transaction(db):
                 active(True)
                 changed = db.execute("UPDATE evidence_chunks SET analyzed=1,searchText=?,computations=? WHERE id=? AND analyzed=0",
@@ -182,7 +212,7 @@ def run_processing(data: Path, request: dict, env_file: Path, on_progress=None):
                 if not rows:
                     break
                 require_provider()
-                vectors = embed_documents(job, rows, key, env_file)
+                vectors = embed_documents({**job, "diagnostic": lambda event, **details: diagnostic("embedding", event, **details)}, rows, key, env_file)
                 with transaction(db):
                     active(True)
                     db.executemany("UPDATE evidence_search_chunks SET vector=? WHERE id=?", [(json.dumps(vector), row["id"]) for row, vector in zip(rows, vectors)])
@@ -260,7 +290,8 @@ def run_processing(data: Path, request: dict, env_file: Path, on_progress=None):
                 return {}
             require_provider()
             graph = json.loads(work["candidate"])
-            candidate = generate_graph(graph, additions, findings, state["semanticIds"], job, env_file, key,
+            candidate = generate_graph(graph, additions, findings, state["semanticIds"],
+                                       {**job, "diagnostic": lambda event, **details: diagnostic("generating graph", event, **details)}, env_file, key,
                                        f"{evidence_id}:{work['nextFinding']}")
             with transaction(db):
                 active(True)
@@ -286,9 +317,11 @@ def run_processing(data: Path, request: dict, env_file: Path, on_progress=None):
             return {}
 
         builder = StateGraph(ProcessingState)
-        for name, operation in (("prepare", prepare), ("approval", authorize), ("analyze", analyze), ("embed", embed),
-                                ("index", index), ("reconcile", reconcile), ("generate", generate), ("publish", publish)):
-            builder.add_node(name, operation)
+        for name, stage, operation in (("prepare", "preparing", prepare), ("approval", "approval", authorize),
+                                       ("analyze", "analyzing", analyze), ("embed", "embedding", embed),
+                                       ("index", "indexing", index), ("reconcile", "cross-referencing", reconcile),
+                                       ("generate", "generating graph", generate), ("publish", "publishing graph", publish)):
+            builder.add_node(name, trace_stage(stage, operation))
         builder.add_edge(START, "prepare")
         builder.add_edge("prepare", "approval")
         builder.add_edge("approval", "analyze")

@@ -357,6 +357,11 @@ void app.whenReady().then(() => {
     if (typeof id !== 'string') throw new Error('Evidence not found.');
     return processingStore.details(caseId, id);
   });
+  ipcMain.handle('processing:diagnostics', (_event, caseId: unknown, id: unknown) => {
+    requireCase(caseId);
+    if (typeof id !== 'string') throw new Error('Evidence not found.');
+    return processingStore.diagnostics(caseId, id);
+  });
   ipcMain.handle('processing:approve', (_event, caseId: unknown, batchId: unknown, ids: unknown) => {
     requireCase(caseId);
     if (typeof batchId !== 'string' || !Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === 'string')) {

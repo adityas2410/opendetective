@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { EvidenceCitation, EvidenceChange } from '../evidence';
-import type { ProcessingApi, ProcessingJob, ProcessedChunk } from '../processing';
+import type { ProcessingApi, ProcessingDiagnostic, ProcessingJob, ProcessedChunk } from '../processing';
 import { providers } from '../providers';
 import { ConfirmationDialog } from './confirmation-dialog';
 
@@ -17,10 +17,14 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
   const [expanded, setExpanded] = useState(true);
   const [approval, setApproval] = useState<ProcessingJob[]>();
   const [viewing, setViewing] = useState<string>();
+  const analysisPanel = useRef<HTMLDivElement>(null);
+  const [diagnosing, setDiagnosing] = useState<string>();
   const [details, setDetails] = useState<ProcessedChunk[]>();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const viewed = jobs.find(({ id }) => id === viewing);
+
+  useLayoutEffect(() => { if (viewing) analysisPanel.current?.scrollIntoView({ block: 'nearest' }); }, [viewing]);
 
   useEffect(() => {
     let current = true;
@@ -122,6 +126,7 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
                 </span>
                 {job.prepared && <button className="secondary" type="button" aria-expanded={viewing === job.id}
                   onClick={() => { setDetails(undefined); setViewing(viewing === job.id ? undefined : job.id); }}>View analysis</button>}
+                <button className="secondary" type="button" onClick={() => setDiagnosing(job.id)}>Diagnostics</button>
                 {job.status === 'failed' && <button className="secondary" type="button" disabled={saving}
                   onClick={() => void retry(job.id)}>Retry</button>}
                 {['queued', 'preparing', 'analyzing'].includes(job.status) && <button className="secondary" type="button" disabled={saving}
@@ -131,7 +136,7 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
                 {job.status === 'failed' ? 'Failed step' : 'Current step'} · {stepSource(job, job.nextStep)}
               </p>}
               {job.error && <p className="processing-failed">{job.error}</p>}
-              {viewing === job.id && <div className="processing-details">
+              {viewing === job.id && <div ref={analysisPanel} className="processing-details">
                 {!details ? <p className="muted">Loading analysis…</p> : details.map((chunk) => (
                   <details key={chunk.id} className="processing-chunk">
                     <summary>{stepLabel(job, chunk, details)} · {stepStatus(job, chunk, details)}</summary>
@@ -168,8 +173,41 @@ export function ProcessingPanel({ caseId, onOpenCitation }: {
         description={`Provider: ${providers.find(({ id }) => id === approval[0].provider)?.name ?? approval[0].provider}\nInvestigation model: ${approval[0].model}\nEmbedding model: ${approval[0].embeddingModel}\nCase description: ${approval[0].description}\n\nFiles in scope:\n${approval.map(({ name, format }) => `${name} (${format === 'csv' ? 'dataset profile and computation results' : 'text excerpts or visual content'})`).join('\n')}\n\nPreviously approved case evidence eligible for cross-referencing:\n${jobs.filter(job => job.approved && !approval.some(item => item.id === job.id)).map(job => job.name).join('\n') || 'None'}\n\nThe provider may receive the case description, relevant evidence, saved findings and graph context for analysis, embeddings and graph generation. Cross-referencing may include other evidence after its own batch approval. Graph and vector data stay in your local Neo4j database.`}
         action="Approve processing" actionClass="primary" cancelLabel="Later" onCancel={() => setApproval(undefined)}
         onConfirm={() => void approve()} /> : null}
+      {diagnosing && jobs.some(job => job.id === diagnosing) && <ProcessingDiagnostics caseId={caseId}
+        job={jobs.find(job => job.id === diagnosing)!} onClose={() => setDiagnosing(undefined)} />}
     </section>
   );
+}
+
+function ProcessingDiagnostics({ caseId, job, onClose }: { caseId: string; job: ProcessingJob; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [events, setEvents] = useState<ProcessingDiagnostic[]>();
+  const [error, setError] = useState('');
+  useLayoutEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close(); }, []);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => void window.evidenceProcessing.diagnostics(caseId, job.id).then(result => {
+      if (active) setEvents(result);
+    }, () => { if (active) setError('Could not load processing diagnostics.'); });
+    refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => { active = false; clearInterval(timer); };
+  }, [caseId, job.id]);
+  return <dialog ref={dialog} className="remove-dialog provider-dialog processing-diagnostics" aria-labelledby="processing-diagnostics-title"
+    onCancel={event => { event.preventDefault(); onClose(); }}>
+    <div className="heading"><h2 id="processing-diagnostics-title">Processing diagnostics</h2><button className="secondary provider-close" type="button" aria-label="Close diagnostics" onClick={onClose}>×</button></div>
+    <p>{job.name}</p>
+    <p className="muted">{job.provider} · {job.model} · {statusLabel(job)}</p>
+    {job.error && <p className="processing-failed">{job.error}</p>}
+    {error && <p role="alert">{error}</p>}
+    {!events && !error && <p className="muted">Loading diagnostics…</p>}
+    {events?.length === 0 && <p className="muted">No diagnostic events have been recorded yet.</p>}
+    {events?.map(event => <details className="processing-diagnostic" key={event.id} open={event.event.includes('failed')}>
+      <summary><strong>{event.stage} · {event.event.replaceAll('.', ' ')}</strong> <span className="muted">{new Date(event.createdAt).toLocaleTimeString()}
+        {typeof event.details.elapsedMs === 'number' && ` · ${(event.details.elapsedMs / 1000).toFixed(2)} s`}</span></summary>
+      <pre>{JSON.stringify(event.details, null, 2)}</pre>
+    </details>)}
+  </dialog>;
 }
 
 function statusLabel(job: ProcessingJob) {

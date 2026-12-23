@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('evidence', {
 contextBridge.exposeInMainWorld('evidenceProcessing', {
   list: (caseId) => ipcRenderer.invoke('processing:list', caseId),
   details: (caseId, id) => ipcRenderer.invoke('processing:details', caseId, id),
+  diagnostics: (caseId, id) => ipcRenderer.invoke('processing:diagnostics', caseId, id),
   approve: (caseId, batchId, ids) => ipcRenderer.invoke('processing:approve', caseId, batchId, ids),
   retry: (caseId, id) => ipcRenderer.invoke('processing:retry', caseId, id),
   cancel: (caseId, id) => ipcRenderer.invoke('processing:cancel', caseId, id),

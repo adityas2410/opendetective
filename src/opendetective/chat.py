@@ -196,8 +196,11 @@ def endpoint_client(key: str):
     return DefaultHttpxClient(trust_env=False, follow_redirects=False, event_hooks={"request": [remove_placeholder]})
 
 
+MODEL_REQUEST_TIMEOUT = 120
+
+
 def chat_model(provider: str, model: str, key: str, custom: dict | None = None):
-    args = {"model": model, "api_key": key, "timeout": 12, "max_retries": 0}
+    args = {"model": model, "api_key": key, "timeout": MODEL_REQUEST_TIMEOUT, "max_retries": 0}
     if provider == "openai":
         return ChatOpenAI(**args, store=False, use_responses_api=True, output_version="responses/v1",
                           include=["reasoning.encrypted_content"])

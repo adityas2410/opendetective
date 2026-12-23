@@ -20,6 +20,7 @@ CREATE TABLE cases (id TEXT PRIMARY KEY, embeddingModel TEXT);
 CREATE TABLE evidence (id TEXT PRIMARY KEY, caseId TEXT, name TEXT, format TEXT);
 CREATE TABLE evidence_processing_jobs (id TEXT PRIMARY KEY,caseId TEXT,batchId TEXT, provider TEXT,model TEXT,description TEXT,
     status TEXT,phase TEXT,approved INTEGER,prepared INTEGER,preparationVersion INTEGER,completed INTEGER,total INTEGER,error TEXT,createdAt TEXT,updatedAt TEXT);
+CREATE TABLE processing_diagnostics (id INTEGER PRIMARY KEY,jobId TEXT,createdAt TEXT,stage TEXT,event TEXT,details TEXT);
 CREATE TABLE evidence_chunks (id TEXT PRIMARY KEY,evidenceId TEXT,chunkIndex INTEGER,kind TEXT,text TEXT,start INTEGER,end INTEGER,
     sourceOffset INTEGER,analyzed INTEGER DEFAULT 0,searchText TEXT DEFAULT '',computations TEXT DEFAULT '[]');
 CREATE TABLE evidence_findings (id TEXT PRIMARY KEY,chunkId TEXT,ordinal INTEGER,payload TEXT,provider TEXT,model TEXT);
@@ -108,6 +109,10 @@ class GraphTests(unittest.TestCase):
             self.assertEqual(graph["revision"], 1)
             self.assertEqual(len(graph["nodes"]), 2)
             self.assertEqual(self.events[-1]["graphUpdated"]["revision"], 1)
+            diagnostic_events = self.database.execute("SELECT stage,event,details FROM processing_diagnostics WHERE jobId=?", (eid,)).fetchall()
+            self.assertTrue(any(row["stage"] == "embedding" and row["event"] == "stage.failed" for row in diagnostic_events))
+            self.assertTrue(any(row["stage"] == "publishing graph" and row["event"] == "stage.completed" for row in diagnostic_events))
+            self.assertNotIn("synthetic", json.dumps([dict(row) for row in diagnostic_events]))
             self.assertNotIn(b"synthetic", (self.data / "evidence" / self.case / f"processing-{eid}.sqlite").read_bytes())
 
     def test_schema_and_scope_reject_unsupplied_findings(self):
@@ -123,6 +128,23 @@ class GraphTests(unittest.TestCase):
         delta = {"nodes": [{"id": "new:invalid", "kind": "entity", "label": "Cedar", "findingIds": ["unknown"]}], "relationships": [], "merges": []}
         with self.assertRaisesRegex(GraphError, "outside the supplied context"):
             apply_delta(graph, delta, findings, allowed, list(findings.values()), "seed", set())
+        delta = {"nodes": [{"id": "person1", "kind": "entity", "label": "Cedar", "findingIds": ["f"]}],
+                 "relationships": [], "merges": []}
+        result = apply_delta(graph, delta, findings, allowed, list(findings.values()), "seed", set())
+        self.assertTrue(any(node["kind"] == "entity" and node["id"].startswith("graph:") for node in result["nodes"]))
+        delta["nodes"][0]["id"] = "graph:unknown"
+        with self.assertRaisesRegex(GraphError, r"nodes\[0\]\.id"):
+            apply_delta(graph, delta, findings, allowed, list(findings.values()), "seed", set())
+        delta["nodes"][0]["id"] = "person1"
+        delta["relationships"] = [{"id": "rel1", "label": "related", "source": "person1", "target": "missing", "findingIds": ["f"]}]
+        with self.assertRaisesRegex(GraphError, r"relationships\[0\]\.target"):
+            apply_delta(graph, delta, findings, allowed, list(findings.values()), "seed", set())
+        empty_delta = {"nodes": [], "relationships": [], "merges": []}
+        with self.assertRaisesRegex(GraphError, "omitted saved findings"):
+            apply_delta(graph, empty_delta, findings, allowed, list(findings.values()), "seed", set())
+        preserved = apply_delta(graph, empty_delta, findings, allowed, list(findings.values()), "seed", set(), preserve_missing=True)
+        self.assertTrue(any(node["kind"] == "observation" and node["findings"][0]["id"] == "f" for node in preserved["nodes"]))
+        self.assertTrue(all(edge["kind"] == "citation" for edge in preserved["relationships"]))
 
     def test_failed_index_and_publication_reuse_embeddings_and_graph_candidate(self):
         eid = self.add_file("Cedar owns inventory A.")

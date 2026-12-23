@@ -82,6 +82,8 @@ textarea { display: block; resize: vertical; }
 .processing-details pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
 .processing-columns { max-height: 180px; overflow: auto; margin: 6px 0; padding-left: 24px; overflow-wrap: anywhere; }
 .processing-details .chat-citation { margin-left: 6px; }
+.processing-diagnostic { border-top: 1px solid #39464d; padding: 8px 0; }
+.processing-diagnostic pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }
 .remove-dialog { max-height: calc(100% - 32px); overflow-y: auto; }
 .remove-dialog p { white-space: pre-line; }
 .actions { margin-top: 16px; justify-content: flex-end; }

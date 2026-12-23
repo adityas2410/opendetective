@@ -72,9 +72,18 @@ export interface ProcessedChunk extends EvidenceChunk {
   computations: CsvComputation[];
 }
 
+export interface ProcessingDiagnostic {
+  id: number;
+  createdAt: string;
+  stage: string;
+  event: string;
+  details: Record<string, unknown>;
+}
+
 export interface ProcessingApi {
   list(caseId: string): Promise<ProcessingJob[]>;
   details(caseId: string, evidenceId: string): Promise<ProcessedChunk[]>;
+  diagnostics(caseId: string, evidenceId: string): Promise<ProcessingDiagnostic[]>;
   approve(caseId: string, batchId: string, jobIds: string[]): Promise<void>;
   retry(caseId: string, evidenceId: string): Promise<void>;
   cancel(caseId: string, evidenceId: string): Promise<void>;

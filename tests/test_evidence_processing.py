@@ -11,10 +11,13 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 from langchain_core.messages import AIMessage
 from langchain_google_genai.chat_models import GoogleAPIError
+from openai import APITimeoutError
+from httpx import Request
 
 from opendetective.chat_sources import ChatError
 from opendetective.evidence_processing import EvidenceTextSplitter, estimated_tokens, prepare_evidence, visually_significant
-from opendetective.evidence_analysis import analyze_chunk
+from opendetective.evidence_analysis import analyze_chunk, invoke_analysis
+from opendetective.chat import MODEL_REQUEST_TIMEOUT, chat_model
 
 
 class EvidencePreparationTests(unittest.TestCase):
@@ -112,6 +115,59 @@ class EvidencePreparationTests(unittest.TestCase):
             result = analyze_chunk(self.directory, request, self.directory / ".env")
             self.assertEqual(result["findings"][0]["citations"][0]["location"], "line 2")
             self.assertEqual(model.invoke.call_count, 2)
+
+    def test_pdf_correction_uses_exact_page_and_logs_invalid_bounds(self):
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        writer.add_blank_page(width=100, height=100)
+        data = io.BytesIO()
+        writer.write(data)
+        source = self.source("pdf", data.getvalue())
+        chunk = prepare_evidence(self.directory, source, "small")[1]
+        def reply(start, end):
+            return AIMessage(content=json.dumps({"summary": "Page note", "findings": [{"kind": "observation", "text": "Blank page", "citations": [{"start": start, "end": end}]}]}))
+        model = Mock()
+        model.invoke.side_effect = [reply(1, 1), reply(2, 2)]
+        events = []
+        request = {"source": source, "chunk": chunk, "provider": "openai", "model": "gpt-4.1-mini", "description": "Review page", "apiKey": "synthetic",
+                   "diagnostic": lambda event, **details: events.append((event, details))}
+        with patch("opendetective.evidence_analysis.chat_model", return_value=model):
+            result = analyze_chunk(self.directory, request, self.directory / ".env")
+        self.assertEqual(result["findings"][0]["citations"][0]["location"], "page 2")
+        self.assertIn('"start":2,"end":2', model.invoke.call_args_list[0].args[0][0].content)
+        invalid = next(details for event, details in events if event == "analysis.validation_failed")
+        self.assertEqual(invalid["expected"], [2, 2]); self.assertEqual(invalid["actual"], [1, 1])
+        self.assertEqual([event for event, _ in events].count("model.completed"), 2)
+
+    def test_timeout_is_distinct_and_diagnostics_exclude_request_contents(self):
+        self.assertGreaterEqual(MODEL_REQUEST_TIMEOUT, 60)
+        self.assertEqual(chat_model("openai", "gpt-4.1-mini", "synthetic").request_timeout, MODEL_REQUEST_TIMEOUT)
+        model = Mock()
+        model.invoke.side_effect = APITimeoutError(request=Request("POST", "https://example.invalid/private-payload"))
+        events = []
+        with self.assertRaisesRegex(ChatError, "timed out"):
+            invoke_analysis(model, [], "openai", True, lambda event, **details: events.append((event, details)), "gpt-4.1-mini")
+        self.assertEqual([event for event, _ in events], ["model.request", "model.failed"])
+        self.assertEqual(events[1][1]["category"], "timeout")
+        self.assertIn("APITimeoutError", events[1][1]["exceptionTypes"])
+        self.assertNotIn("private-payload", json.dumps(events))
+
+    def test_invalid_finding_field_is_identified_without_recording_its_content(self):
+        source = self.source("txt", b"First line")
+        chunk = prepare_evidence(self.directory, source, "small")[0]
+        finding = {"kind": "observation", "text": ["private evidence text"], "citations": [{"start": 1, "end": 1}]}
+        model = Mock()
+        model.invoke.return_value = AIMessage(content=json.dumps({"summary": "Note", "findings": [finding]}))
+        events = []
+        request = {"source": source, "chunk": chunk, "provider": "openai", "model": "gpt-4.1-mini", "description": "Check", "apiKey": "synthetic",
+                   "diagnostic": lambda event, **details: events.append((event, details))}
+        with patch("opendetective.evidence_analysis.chat_model", return_value=model):
+            with self.assertRaisesRegex(ChatError, r"findings\[0\]\.text.*received list"):
+                analyze_chunk(self.directory, request, self.directory / ".env")
+        failures = [details for event, details in events if event == "analysis.validation_failed"]
+        self.assertEqual(failures[0]["field"], "findings[0].text")
+        self.assertEqual(failures[0]["category"], "validation")
+        self.assertNotIn("private evidence text", json.dumps(events))
 
     def test_media_analysis_sends_original_image_and_persists_description(self):
         data = io.BytesIO()

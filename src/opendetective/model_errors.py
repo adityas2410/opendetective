@@ -1,6 +1,8 @@
 """Classify model errors without exposing provider payloads to investigators."""
 
 import re
+import traceback
+from pathlib import Path
 
 
 def _causes(error: BaseException):
@@ -19,6 +21,51 @@ def provider_status(error: BaseException) -> int | None:
             if isinstance(value, str) and value.isdigit():
                 return int(value)
     return None
+
+
+def provider_request_id(error: BaseException) -> str | None:
+    return next((value for cause in _causes(error)
+                 if isinstance(value := getattr(cause, "request_id", None), str)
+                 and re.fullmatch(r"req_[a-zA-Z0-9_-]{1,80}", value)), None)
+
+
+def request_timed_out(error: BaseException) -> bool:
+    return provider_status(error) in (408, 504) or any(
+        isinstance(cause, TimeoutError) or type(cause).__name__ in (
+            "APITimeoutError", "ReadTimeout", "ConnectTimeout", "WriteTimeout", "PoolTimeout", "DeadlineExceeded"
+        ) for cause in _causes(error))
+
+
+def connection_failed(error: BaseException) -> bool:
+    return any(isinstance(cause, ConnectionError) or type(cause).__name__ in (
+        "APIConnectionError", "ConnectError", "NetworkError", "RemoteProtocolError", "ServiceUnavailable"
+    ) for cause in _causes(error))
+
+
+def error_diagnostics(error: BaseException) -> dict:
+    """Only record exception metadata, never raw provider messages or request bodies."""
+    causes = list(_causes(error))
+    frames = traceback.extract_tb(causes[-1].__traceback__)[-5:]
+    status = provider_status(error)
+    code = next((value for cause in causes if isinstance(value := getattr(cause, "code", None), str)
+                 and re.fullmatch(r"[a-z][a-z0-9_]{1,63}", value)), None)
+    if request_timed_out(error):
+        category = "timeout"
+    elif status == 429:
+        category = "rate_limit_or_quota"
+    elif status in (401, 403):
+        category = "access_denied"
+    elif status is not None:
+        category = "provider_response"
+    elif connection_failed(error):
+        category = "connection"
+    else:
+        category = "error"
+    return {
+        "exceptionTypes": [type(cause).__name__ for cause in causes],
+        "httpStatus": status, "providerCode": code, "requestId": provider_request_id(error), "category": category,
+        "stack": [f"{Path(frame.filename).name}:{frame.lineno} in {frame.name}" for frame in frames],
+    }
 
 
 def _description(error: BaseException) -> str:
@@ -70,9 +117,7 @@ def csv_request_error(error: BaseException, *, after_tool: bool) -> str | None:
         message = f"The provider rejected the CSV analysis request {stage} (HTTP {status})."
     else:
         return None
-    request_id = next((value for cause in _causes(error)
-                       if isinstance(value := getattr(cause, "request_id", None), str)
-                       and re.fullmatch(r"req_[a-zA-Z0-9_-]{1,80}", value)), None)
+    request_id = provider_request_id(error)
     return f"{message} Retry the file. If it happens again, report this error." + (f" Request ID: {request_id}." if request_id else "")
 
 

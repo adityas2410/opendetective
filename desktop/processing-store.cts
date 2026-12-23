@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { CaseProvider } from './cases.js';
-import { preparationVersion, type ProcessedChunk, type ProcessingJob, type ProcessingStatus } from './processing.js';
+import { preparationVersion, type ProcessedChunk, type ProcessingDiagnostic, type ProcessingJob, type ProcessingStatus } from './processing.js';
 
 interface JobConfiguration {
   provider: CaseProvider;
@@ -34,6 +34,11 @@ export function createProcessingStore(database: DatabaseSync) {
       updatedAt TEXT NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS processing_by_case ON evidence_processing_jobs(caseId, status);
+    CREATE TABLE IF NOT EXISTS processing_diagnostics (
+      id INTEGER PRIMARY KEY, jobId TEXT NOT NULL REFERENCES evidence_processing_jobs(id) ON DELETE CASCADE,
+      createdAt TEXT NOT NULL, stage TEXT NOT NULL, event TEXT NOT NULL, details TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS processing_diagnostics_by_job ON processing_diagnostics(jobId, id);
     CREATE TABLE IF NOT EXISTS evidence_chunks (
       id TEXT PRIMARY KEY NOT NULL,
       evidenceId TEXT NOT NULL REFERENCES evidence_processing_jobs(id) ON DELETE CASCADE,
@@ -139,6 +144,8 @@ export function createProcessingStore(database: DatabaseSync) {
   const pendingStep = database.prepare(`SELECT kind, start, end FROM evidence_chunks
     WHERE evidenceId = ? AND analyzed = 0 ORDER BY chunkIndex LIMIT 1`);
   const chunkFindings = database.prepare('SELECT payload, provider, model FROM evidence_findings WHERE chunkId = ? ORDER BY ordinal');
+  const diagnosticRows = database.prepare('SELECT id, createdAt, stage, event, details FROM processing_diagnostics WHERE jobId=? ORDER BY id DESC LIMIT 200');
+  const addDiagnostic = database.prepare('INSERT INTO processing_diagnostics(jobId,createdAt,stage,event,details) VALUES (?,?,?,?,?)');
   const approveJob = database.prepare(`UPDATE evidence_processing_jobs SET approved = 1,
     status = CASE WHEN status = 'awaiting approval' THEN 'queued' ELSE status END, updatedAt = ?
     WHERE id = ? AND caseId = ? AND batchId = ? AND status <> 'complete'`);
@@ -210,7 +217,10 @@ export function createProcessingStore(database: DatabaseSync) {
     },
     fail(id: string, error: string) {
       const job = get(id);
-      if (job && (job.status === 'preparing' || job.status === 'analyzing')) stage.run('failed', error, now(), id);
+      if (job && (job.status === 'preparing' || job.status === 'analyzing')) {
+        stage.run('failed', error, now(), id);
+        addDiagnostic.run(id, now(), job.phase, 'job.failed', JSON.stringify({ provider: job.provider, model: job.model }));
+      }
     },
     cancel(caseId: string, id: string) {
       const job = get(id);
@@ -240,6 +250,10 @@ export function createProcessingStore(database: DatabaseSync) {
       return chunks.all(id).map((row) => ({ ...row, analyzed: Boolean(row.analyzed), computations: JSON.parse(row.computations as string),
         findings: chunkFindings.all(row.id).map((finding) => ({ ...JSON.parse(finding.payload as string),
           provider: finding.provider, model: finding.model })) })) as unknown as ProcessedChunk[];
+    },
+    diagnostics(caseId: string, id: string): ProcessingDiagnostic[] {
+      if (get(id)?.caseId !== caseId) return [];
+      return diagnosticRows.all(id).map(row => ({ ...row, details: JSON.parse(row.details as string) })) as unknown as ProcessingDiagnostic[];
     },
   };
 }

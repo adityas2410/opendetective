@@ -12,9 +12,10 @@ from neo4j_graphrag.indexes import create_vector_index
 from neo4j_graphrag.retrievers import VectorRetriever
 
 from .chat import COMPATIBLE_URLS, provider_key
+from .diagnostics import traced_model_call
 from .evidence_processing import EvidenceTextSplitter
 from .graph import GraphError, graph_connection, index_names, stable_id, workspace_id
-from .model_errors import provider_status
+from .model_errors import provider_status, request_timed_out
 
 
 def embedding_model(provider, model, key, env_file: Path):
@@ -53,10 +54,13 @@ def search_representations(database, job):
 def embed_documents(job, documents, key, env_file):
     try:
         model = embedding_model(job["provider"], job["embeddingModel"], key, env_file)
-        vectors = model.embed_documents([row["text"] for row in documents])
+        vectors = traced_model_call(job.get("diagnostic"), "embed searchable evidence", job["provider"], job["embeddingModel"],
+                                    lambda: model.embed_documents([row["text"] for row in documents]))
     except Exception as error:
         if provider_status(error) == 429:
             raise GraphError("The embedding provider reported a rate or quota limit. Retry later.") from error
+        if request_timed_out(error):
+            raise GraphError("The embedding model timed out while indexing evidence. Retry the file.") from error
         raise GraphError("The configured embedding model could not index these chunks. Check its connection and retry.") from error
     if len(vectors) != len(documents) or any(not vector or len(vector) > 4096 or
                                             not all(math.isfinite(value) for value in vector) or not any(vector) for vector in vectors):
