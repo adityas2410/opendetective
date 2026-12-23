@@ -21,7 +21,7 @@ from .evidence_analysis import analyze_chunk
 from .evidence_processing import prepare_evidence
 from .graph import (GraphError, empty_graph, graph_connection, load_saved_graph, publish_graph,
                     read_findings, remove_case_graph, save_graph, validate_graph, workspace_id)
-from .graph_generation import generate_graph, prune_graph
+from .graph_generation import generate_graph, prune_graph, reconcile_entities
 from .model_errors import error_diagnostics
 from .vector_index import embed_documents, index_batch, search_representations, vector_candidates
 
@@ -307,7 +307,7 @@ def run_processing(data: Path, request: dict, env_file: Path, on_progress=None):
             work = current_work()
             graph = json.loads(work["candidate"])
             findings, _ = read_findings(db, case_id)
-            graph = prune_graph(graph, findings)
+            graph = reconcile_entities(prune_graph(graph, findings), findings)
             graph["revision"] = publication(db, case_id)["revision"] + 1
             validate_graph(graph, findings)
             with transaction(db):
@@ -348,7 +348,7 @@ def run_processing(data: Path, request: dict, env_file: Path, on_progress=None):
 
 
 def cleanup_graph(data, case_id, config, report):
-    """Remove deleted evidence from the index and graph, retrying durably when offline."""
+    """Reconcile the published graph and remove deleted evidence, retrying durably when offline."""
     with closing(connect(data)) as db:
         task = db.execute("SELECT * FROM graph_cleanup WHERE caseId=?", (case_id,)).fetchone()
         if task is None:
@@ -364,10 +364,11 @@ def cleanup_graph(data, case_id, config, report):
             record = publication(db, case_id)
             if record["revision"] or record["pendingJson"]:
                 findings, _ = read_findings(db, case_id)
-                graph = json.loads(record["pendingJson"]) if record["pendingJson"] else load_saved_graph(data, case_id)
-                graph = prune_graph(graph, findings)
-                graph["revision"] = record["revision"] + 1
-                validate_graph(graph, findings)
-                store_pending(db, case_id, None, graph)
-                finish_publication(db, data, case_id, config, report)
+                previous = json.loads(record["pendingJson"]) if record["pendingJson"] else load_saved_graph(data, case_id)
+                graph = reconcile_entities(prune_graph(previous, findings), findings)
+                if graph != previous or record["pendingJson"]:
+                    graph["revision"] = record["revision"] + 1
+                    validate_graph(graph, findings)
+                    store_pending(db, case_id, record["pendingJob"], graph)
+                    finish_publication(db, data, case_id, config, report)
         db.execute("DELETE FROM graph_cleanup WHERE caseId=?", (case_id,))

@@ -11,7 +11,7 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage
 
 from opendetective.graph import GraphError, graph_connection, load_saved_graph, read_findings, remove_case_graph, workspace_id, index_names
-from opendetective.graph_generation import apply_delta, relevant_context
+from opendetective.graph_generation import apply_delta, reconcile_entities, relevant_context, with_sources
 from opendetective.processing_workflow import run_processing, cleanup_graph
 
 
@@ -145,6 +145,44 @@ class GraphTests(unittest.TestCase):
         preserved = apply_delta(graph, empty_delta, findings, allowed, list(findings.values()), "seed", set(), preserve_missing=True)
         self.assertTrue(any(node["kind"] == "observation" and node["findings"][0]["id"] == "f" for node in preserved["nodes"]))
         self.assertTrue(all(edge["kind"] == "citation" for edge in preserved["relationships"]))
+
+    def test_named_entities_reconcile_across_sources_and_keep_citations_and_edges(self):
+        evidence = [self.add_file(f"Source {index}") for index in range(3)]
+        def finding(identifier, subject, source, uncertainty=None):
+            value = {"id": identifier, "kind": "entity", "subject": subject, "text": f"Named {subject}",
+                     "citations": [{"id": source, "name": f"{source}.txt", "start": 1, "end": 1, "location": "line 1"}],
+                     "provider": "openai", "model": "synthetic"}
+            if uncertainty:
+                value["uncertainty"] = uncertainty
+            return value
+        first = finding("f1", "Cedar Transport", evidence[0])
+        second = finding("f2", "Cedar Transport", evidence[1])
+        third = finding("f3", "Cedar Transport", evidence[2])
+        generic1 = finding("g1", "Metal cabinet", evidence[0])
+        generic2 = finding("g2", "Metal cabinet", evidence[1])
+        uncertain = finding("u1", "Cedar Transport", evidence[2], "Identity uncertain")
+        findings = {f["id"]: f for f in (first, second, third, generic1, generic2, uncertain)}
+        nodes = [{"id": id_, "kind": "entity", "label": label, "findings": [f]} for id_, label, f in (
+            ("a", "Cedar Transport, recorded carrier", first), ("b", "Cedar Transport, payee", second),
+            ("c", "Cedar Transport", third), ("g1", "Metal cabinet", generic1), ("g2", "Metal cabinet", generic2),
+            ("uncertain", "Cedar Transport, possible match", uncertain))]
+        edges = [{"id": "edge1", "kind": "relationship", "label": "related", "source": "b", "target": "g2", "findings": [second]}]
+        graph = with_sources({"schemaVersion": 2, "caseId": self.case, "revision": 1}, nodes, edges)
+        result = reconcile_entities(graph, findings)
+        retained = next(node for node in result["nodes"] if node["id"] == "a")
+        self.assertEqual(retained["label"], "Cedar Transport")
+        self.assertEqual([f["id"] for f in retained["findings"]], ["f1", "f2", "f3"])
+        self.assertEqual({node["id"] for node in result["nodes"] if node["kind"] == "entity"}, {"a", "g1", "g2", "uncertain"})
+        self.assertEqual(next(edge for edge in result["relationships"] if edge["id"] == "edge1")["source"], "a")
+        self.assertEqual(len([edge for edge in result["relationships"] if edge["source"] == "a" and edge["kind"] == "citation"]), 3)
+        self.assertEqual(reconcile_entities(result, findings), result)
+        new_finding = finding("f4", "Cedar Transport", self.add_file("Later source"))
+        extended_findings = {**findings, "f4": new_finding}
+        delta = {"nodes": [{"id": "new:duplicate", "kind": "entity", "label": "Cedar Transport, later record", "findingIds": ["f4"]}],
+                 "relationships": [], "merges": []}
+        updated = apply_delta(result, delta, extended_findings, {"f4"}, [new_finding], "later", {"a"})
+        self.assertEqual([f["id"] for f in next(n for n in updated["nodes"] if n["id"] == "a")["findings"]], ["f1", "f2", "f3", "f4"])
+        self.assertEqual(len([n for n in updated["nodes"] if n["label"] == "Cedar Transport"]), 1)
 
     def test_failed_index_and_publication_reuse_embeddings_and_graph_candidate(self):
         eid = self.add_file("Cedar owns inventory A.")

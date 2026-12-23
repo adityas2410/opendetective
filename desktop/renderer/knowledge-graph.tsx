@@ -19,6 +19,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
 }) {
   const [snapshot, setSnapshot] = useState<GraphSnapshot>();
   const [loading, setLoading] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
   const [error, setError] = useState('');
   const [changedItems, setChangedItems] = useState<Set<string>>(new Set());
   const [refresh, setRefresh] = useState(0);
@@ -140,6 +141,14 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
     if (cy) cy.zoom({ level: cy.zoom() * factor, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
   }
 
+  async function reconcileGraph() {
+    setReconciling(true);
+    setError('');
+    try { await window.knowledgeGraph.reconcile(caseId); setRefresh(value => value + 1); }
+    catch (failure) { setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : 'Could not reconcile entities.'); }
+    finally { setReconciling(false); }
+  }
+
   return <section className="knowledge-graph" aria-label="Case knowledge graph">
     <div className="graph-toolbar">
       <div>
@@ -148,14 +157,15 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
       </div>
       <div className="graph-actions">
         <button className="secondary" type="button" disabled={loading} onClick={() => setRefresh(value => value + 1)}>Refresh graph</button>
+        {graph?.revision ? <button className="secondary" type="button" disabled={reconciling || snapshot?.cleanupPending} onClick={() => void reconcileGraph()}>Reconcile entities</button> : null}
         {graph?.revision ? <button className="secondary" type="button" onClick={() => setDataView(value => value ? undefined : 'graph')}
           aria-expanded={Boolean(dataView)}>Graph data</button> : null}
       </div>
     </div>
     {loading && <p className="muted" role="status">Loading saved graph…</p>}
     {error && <p role="alert" className="graph-error">{error}</p>}
-    {snapshot?.cleanupError && <p role="alert">Graph cleanup pending. {snapshot.cleanupError} <button className="secondary" onClick={() => void window.knowledgeGraph.retryCleanup(caseId)}>Retry update</button></p>}
-    {snapshot?.cleanupPending && !snapshot.cleanupError && <p className="muted" role="status">Updating the graph after evidence removal…</p>}
+    {snapshot?.cleanupError && <p role="alert">Graph update pending. {snapshot.cleanupError} <button className="secondary" onClick={() => void window.knowledgeGraph.retryCleanup(caseId)}>Retry update</button></p>}
+    {snapshot?.cleanupPending && !snapshot.cleanupError && <p className="muted" role="status">Updating the saved knowledge graph…</p>}
     {!loading && !error && !graph?.nodes.length && <div className="workspace-empty"><p>No analyzed findings yet. The graph will appear as evidence is analyzed.</p></div>}
     {graph && graph.nodes.length > 0 && <>
       <div className="graph-legend" aria-label="Graph legend">{Object.entries(colors).map(([kind, color]) =>

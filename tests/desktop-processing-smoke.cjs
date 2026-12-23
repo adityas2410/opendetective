@@ -276,6 +276,10 @@ app.whenReady().then(async () => {
   assert(await run('document.querySelector("#tab-knowledge-graph").click(); true'));
   assert.match(await body(), /4 of 4 complete/);
   await until(() => run('Boolean(document.querySelector(".graph-canvas canvas"))'), 'knowledge graph rendered');
+  const analysisCountBeforeReconcile = calls.filter(x => x.method === 'analysis').length;
+  assert(await button('Reconcile entities'));
+  await until(() => run(`document.querySelector('.graph-toolbar')?.innerText.includes('Revision 5')`), 'saved graph reconciliation published');
+  assert.equal(calls.filter(x => x.method === 'analysis').length, analysisCountBeforeReconcile);
   await until(() => select('graph-item-picker', 'inventory-node'), 'select graph entity');
   await until(async () => /Inventory count verified/.test(await body()), 'graph finding details');
   assert(await button('Graph data'));

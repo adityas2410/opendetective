@@ -344,6 +344,12 @@ void app.whenReady().then(() => {
   ipcMain.handle('graph:retry-cleanup', (_event, caseId: unknown) => {
     requireCase(caseId); processingStore.retryCleanup(caseId); processingRunner?.schedule();
   });
+  ipcMain.handle('graph:reconcile', (_event, caseId: unknown) => {
+    requireCase(caseId);
+    processingStore.reconcileGraph(caseId);
+    notifyProcessing(caseId);
+    processingRunner?.schedule();
+  });
   ipcMain.handle('graph-db:status', () => ({ ...graphDatabase.status(), pendingCleanup: processingStore.cleanupCount() }));
   ipcMain.handle('graph-db:configure', (_event, value: unknown) => {
     if (processingRunner?.busy()) throw new Error('Wait for evidence processing to finish before changing the graph connection.');

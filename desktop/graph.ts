@@ -78,6 +78,7 @@ export interface GraphDatabaseApi {
 export interface GraphApi {
   load(caseId: string): Promise<GraphSnapshot>;
   retryCleanup(caseId: string): Promise<void>;
+  reconcile(caseId: string): Promise<void>;
   onUpdate(listener: (update: GraphUpdate) => void): () => void;
   onOpen(listener: (caseId: string) => void): () => void;
 }

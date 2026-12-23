@@ -22,8 +22,8 @@ entity, relationship, inference or question. The "text" field must be a nonempty
 characters; do not replace it with description, details, value, a list, or an object. The "citations" field
 is a nonempty list of objects containing start and end integers, and optional location. A finding may
 include an uncertainty string. An entity MUST include the
-string field "subject" with the entity's name. A relationship MUST include three string fields
-"subject", "predicate", and "object". These are the exact JSON keys. For example:
+string field "subject" with the entity's canonical name alone (for example "Cedar Transport", not a description containing its role, dates or activity). Put those details in text. A relationship MUST include three string fields
+"subject", "predicate", and "object". Preserve exact named entities and meaningful identifiers from the evidence in findings, including shared transaction, shipment and record references when relevant. These are the exact JSON keys. For example:
 {"summary":"A note mentions Cedar.","findings":[{"kind":"entity","subject":"Cedar",
 "text":"The note names Cedar.","citations":[{"start":1,"end":1}]}]}
 Limit findings to relevant, supported details.
