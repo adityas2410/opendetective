@@ -117,6 +117,24 @@ textarea { display: block; resize: vertical; }
 .graph-toolbar, .graph-actions, .graph-legend { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .graph-toolbar { justify-content: space-between; margin-bottom: 10px; }
 .graph-toolbar p { margin: 4px 0 0; font-size: .85rem; }
+.graph-reconcile-action { position: relative; }
+.graph-reconcile-help {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  width: min(290px, calc(100vw - 48px));
+  padding: 10px 12px;
+  border: 1px solid #39464d;
+  border-radius: 8px;
+  background: #192126;
+  box-shadow: 0 6px 16px #0006;
+  font-size: .85rem;
+  line-height: 1.45;
+  visibility: hidden;
+}
+.graph-reconcile-action:hover .graph-reconcile-help,
+.graph-reconcile-action:focus-within .graph-reconcile-help { visibility: visible; }
 .graph-legend { gap: 14px; margin: 10px 0; color: #acb8c0; font-size: .8rem; }
 .graph-legend span { display: flex; align-items: center; gap: 5px; text-transform: capitalize; }
 .graph-legend i { width: 9px; height: 9px; border-radius: 50%; }

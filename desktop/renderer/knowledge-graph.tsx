@@ -157,7 +157,13 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
       </div>
       <div className="graph-actions">
         <button className="secondary" type="button" disabled={loading} onClick={() => setRefresh(value => value + 1)}>Refresh graph</button>
-        {graph?.revision ? <button className="secondary" type="button" disabled={reconciling || snapshot?.cleanupPending} onClick={() => void reconcileGraph()}>Reconcile entities</button> : null}
+        {graph?.revision ? <div className="graph-reconcile-action">
+          <button className="secondary" type="button" disabled={reconciling || snapshot?.cleanupPending}
+            aria-describedby="graph-reconcile-help" onClick={() => void reconcileGraph()}>Reconcile entities</button>
+          <div className="graph-reconcile-help" id="graph-reconcile-help" role="tooltip">
+            Combines duplicate graph nodes for the same person, company, or place across evidence files. Keeps their citations and connections. Uses saved findings and costs zero API tokens.
+          </div>
+        </div> : null}
         {graph?.revision ? <button className="secondary" type="button" onClick={() => setDataView(value => value ? undefined : 'graph')}
           aria-expanded={Boolean(dataView)}>Graph data</button> : null}
       </div>
