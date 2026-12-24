@@ -280,8 +280,18 @@ app.whenReady().then(async () => {
   assert(!await run(`Array.from(document.querySelectorAll('.graph-toolbar button')).some(button => button.textContent.trim() === 'Reconcile entities')`));
   await until(() => select('graph-item-picker', 'inventory-node'), 'select graph entity');
   await until(async () => /Inventory count verified/.test(await body()), 'graph finding details');
+  window.setSize(800, 560);
   assert(await button('Graph data'));
   await until(() => run('document.querySelector(".graph-data pre")?.textContent.includes("inventory-node")'), 'graph JSON view');
+  assert(await run(`(() => {
+    const dialog = document.querySelector('dialog.graph-data:modal');
+    const box = dialog?.querySelector('pre').getBoundingClientRect();
+    return box && box.top > 0 && box.bottom <= innerHeight && box.height > 150 && box.left >= 0 && box.right <= innerWidth;
+  })()`));
+  assert(await button('JSON Schema'));
+  await until(() => run('document.querySelector(".graph-data pre")?.textContent.includes("object")'), 'graph schema view');
+  await run(`document.querySelector('[aria-label="Close graph data"]').click()`);
+  window.setSize(1080, 700);
   assert(await button('sample.txt · line 1'));
   await until(() => run('document.querySelector("#tab-evidence").getAttribute("aria-selected") === "true"'), 'graph citation opens evidence');
   const done = await list();

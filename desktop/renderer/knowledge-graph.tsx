@@ -24,6 +24,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
   const [refresh, setRefresh] = useState(0);
   const [selection, setSelection] = useState('');
   const [dataView, setDataView] = useState<'graph' | 'schema'>();
+  const dataDialog = useRef<HTMLDialogElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const instance = useRef<Core | undefined>(undefined);
   const loaded = useRef<GraphSnapshot | undefined>(undefined);
@@ -147,8 +148,8 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
         {graph?.revision ? <p className="muted">{graph.nodes.length} nodes · {actualRelationships} relationships · Revision {graph.revision}</p> : null}
       </div>
       <div className="graph-actions">
-        {graph?.revision ? <button className="secondary" type="button" onClick={() => setDataView(value => value ? undefined : 'graph')}
-          aria-expanded={Boolean(dataView)}>Graph data</button> : null}
+        {graph?.revision ? <button className="secondary" type="button" aria-haspopup="dialog"
+          onClick={() => { setDataView('graph'); dataDialog.current?.showModal(); }}>Graph data</button> : null}
       </div>
     </div>
     {loading && <p className="muted" role="status">Loading saved graph…</p>}
@@ -193,12 +194,17 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
         </aside>
       </div>
     </>}
-    {graph && dataView && <div className="graph-data">
-        <div className="graph-actions">
-          <button className="secondary" type="button" aria-pressed={dataView === 'graph'} onClick={() => setDataView('graph')}>JSON</button>
-          <button className="secondary" type="button" aria-pressed={dataView === 'schema'} onClick={() => setDataView('schema')}>JSON Schema</button>
-        </div>
-        <pre>{JSON.stringify(dataView === 'graph' ? graph : snapshot?.schema, null, 2)}</pre>
-      </div>}
+    {graph?.revision ? <dialog ref={dataDialog} className="remove-dialog graph-data" aria-labelledby="graph-data-title"
+      onClose={() => setDataView(undefined)}>
+      <div className="heading">
+        <h2 id="graph-data-title">Graph data · Revision {graph.revision}</h2>
+        <button className="secondary provider-close" type="button" aria-label="Close graph data" onClick={() => dataDialog.current?.close()}>×</button>
+      </div>
+      <div className="graph-actions">
+        <button className="secondary" type="button" aria-pressed={dataView === 'graph'} onClick={() => setDataView('graph')}>JSON</button>
+        <button className="secondary" type="button" aria-pressed={dataView === 'schema'} onClick={() => setDataView('schema')}>JSON Schema</button>
+      </div>
+      {dataView && <pre key={dataView} tabIndex={0}>{JSON.stringify(dataView === 'graph' ? graph : snapshot?.schema, null, 2)}</pre>}
+    </dialog> : null}
   </section>;
 }
