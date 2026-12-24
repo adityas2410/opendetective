@@ -11,7 +11,7 @@ from uuid import uuid4
 from langchain_core.messages import AIMessage
 
 from opendetective.graph import GraphError, graph_connection, load_saved_graph, read_findings, remove_case_graph, workspace_id, index_names
-from opendetective.graph_generation import apply_delta, reconcile_entities, relevant_context, with_sources
+from opendetective.graph_generation import apply_delta, prune_graph, reconcile_entities, relevant_context, with_sources
 from opendetective.processing_workflow import run_processing, cleanup_graph
 
 
@@ -145,6 +145,32 @@ class GraphTests(unittest.TestCase):
         preserved = apply_delta(graph, empty_delta, findings, allowed, list(findings.values()), "seed", set(), preserve_missing=True)
         self.assertTrue(any(node["kind"] == "observation" and node["findings"][0]["id"] == "f" for node in preserved["nodes"]))
         self.assertTrue(all(edge["kind"] == "citation" for edge in preserved["relationships"]))
+
+    def test_incident_number_links_photo_and_report_from_saved_findings(self):
+        def observation(identifier, filename, text):
+            return {"id": identifier, "kind": "observation", "text": text, "provider": "openai", "model": "synthetic",
+                    "citations": [{"id": identifier, "name": filename, "start": 1, "end": 1, "location": None}]}
+
+        photo = observation("photo", "ABCD-26-1234_Scene.png", "A cabinet is visible.")
+        report = observation("report", "Incident report.pdf", "The report identifies incident abcd-26-1234.")
+        other = observation("other", "Other report.pdf", "The report identifies incident ABCD-26-12345.")
+        findings = {f["id"]: f for f in (photo, report, other)}
+        graph = with_sources({"schemaVersion": 2, "caseId": self.case, "revision": 0}, [], [])
+        for order in ((photo, other, report), (report, other, photo)):
+            result = graph
+            for finding in order:
+                delta = {"nodes": [{"id": "new:observation", "kind": "observation", "label": finding["text"], "findingIds": [finding["id"]]}],
+                         "relationships": [], "merges": []}
+                result = apply_delta(result, delta, findings, {finding["id"]}, [finding], finding["id"], set())
+            links = [edge for edge in result["relationships"] if edge["kind"] == "relationship"]
+            self.assertEqual([(edge["source"], edge["target"], edge["label"]) for edge in links],
+                             [("evidence:photo", "evidence:report", "Shared incident number: ABCD-26-1234")])
+            self.assertEqual(links[0]["findings"], [photo, report])
+            self.assertEqual(prune_graph(result, findings), result)
+            self.assertFalse(any(edge["kind"] == "relationship" for edge in prune_graph(result, {"photo": photo, "other": other})["relationships"]))
+        ambiguous = observation("other", "Another report.pdf", "The report identifies incident ABCD-26-1234.")
+        result = prune_graph(result, {**findings, "other": ambiguous})
+        self.assertFalse(any(edge["kind"] == "relationship" for edge in result["relationships"]))
 
     def test_named_entities_reconcile_within_and_across_sources(self):
         evidence = [self.add_file(f"Source {index}") for index in range(3)]

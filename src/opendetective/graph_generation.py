@@ -4,6 +4,7 @@ import json
 import re
 import unicodedata
 from copy import deepcopy
+from pathlib import PurePath
 
 from jsonschema import Draft202012Validator
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -71,8 +72,40 @@ class GraphFindingError(GraphError):
 
 def semantic_items(graph):
     nodes = [node for node in graph["nodes"] if node["kind"] != "evidence"]
-    edges = [edge for edge in graph["relationships"] if edge["kind"] == "relationship"]
+    node_ids = {node["id"] for node in nodes}
+    edges = [edge for edge in graph["relationships"] if edge["kind"] == "relationship"
+             and edge["source"] in node_ids and edge["target"] in node_ids]
     return nodes, edges
+
+
+INCIDENT_NUMBER = re.compile(r"(?<![A-Z0-9-])[A-Z]{2,12}-(?:[0-9]{2}|[0-9]{4})-[0-9]{3,10}(?![A-Z0-9-])", re.ASCII | re.IGNORECASE)
+
+
+def incident_links(sources):
+    """Link photos to a unique document citing the incident number from their filename."""
+    reports = {}
+    for source in sources:
+        if PurePath(source["label"]).suffix.lower() not in (".pdf", ".txt"):
+            continue
+        for finding in source["findings"]:
+            if finding["kind"] in ("question", "inference") or finding.get("uncertainty"):
+                continue
+            for number in {match.upper() for match in INCIDENT_NUMBER.findall(finding["text"])}:
+                reports.setdefault(number, {}).setdefault(source["id"], []).append(finding)
+    for source in sources:
+        filename = PurePath(source["label"])
+        if filename.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+            continue
+        numbers = {match.upper() for match in INCIDENT_NUMBER.findall(filename.stem)}
+        if len(numbers) != 1:
+            continue
+        number = numbers.pop()
+        matches = reports.get(number, {})
+        if len(matches) == 1:
+            target, findings = next(iter(matches.items()))
+            yield {"id": stable_id("incident", source["id"], target, number), "kind": "relationship",
+                   "label": f"Shared incident number: {number}", "source": source["id"], "target": target,
+                   "findings": [source["findings"][0], *findings]}
 
 
 def with_sources(graph, nodes, edges):
@@ -93,7 +126,7 @@ def with_sources(graph, nodes, edges):
                     if finding not in reference["findings"]:
                         reference["findings"].append(finding)
     return {**graph, "nodes": sorted([*nodes, *source_nodes.values()], key=lambda node: node["id"]),
-            "relationships": sorted([*edges, *citation_edges.values()], key=lambda edge: edge["id"])}
+            "relationships": sorted([*edges, *citation_edges.values(), *incident_links(source_nodes.values())], key=lambda edge: edge["id"])}
 
 
 def prune_graph(graph, findings):
