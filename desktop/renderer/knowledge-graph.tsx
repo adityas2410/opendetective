@@ -147,7 +147,6 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
         {graph?.revision ? <p className="muted">{graph.nodes.length} nodes · {actualRelationships} relationships · Revision {graph.revision}</p> : null}
       </div>
       <div className="graph-actions">
-        <button className="secondary" type="button" disabled={loading} onClick={() => setRefresh(value => value + 1)}>Refresh graph</button>
         {graph?.revision ? <button className="secondary" type="button" onClick={() => setDataView(value => value ? undefined : 'graph')}
           aria-expanded={Boolean(dataView)}>Graph data</button> : null}
       </div>

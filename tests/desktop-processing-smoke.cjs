@@ -222,6 +222,7 @@ app.whenReady().then(async () => {
   assert.equal(calls.filter(x => x.method === 'analysis').length, 4);
   await until(async () => /Knowledge graph updated/.test(await body()), 'graph completed notification');
   await until(() => run(`document.querySelector('.graph-toolbar')?.innerText.includes('Revision 4')`), 'open graph automatically refreshes to the latest revision');
+  assert.doesNotMatch(await body(), /Refresh graph/);
   assert(await button('Evidence'));
   await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('totals.csv')); if (row) row.click(); return !!row })()`), 'open CSV');
   await until(async () => /Records 1–100 of 201/.test(await body()), 'first CSV page');
