@@ -6,7 +6,7 @@ import { KnowledgeGraph } from './knowledge-graph';
 
 const tabs = [
   { id: 'evidence', label: 'Evidence' },
-  { id: 'knowledge-graph', label: 'Knowledge Graph' },
+  { id: 'knowledge-graph', label: 'Graph' },
 ] as const;
 
 export function CaseTabs({ caseId, citation, importEnabled, onOpenCitation, openGraphRequest }: {

@@ -144,12 +144,12 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
   return <section className="knowledge-graph" aria-label="Case knowledge graph">
     <div className="graph-toolbar">
       <div>
-        <strong>Knowledge Graph</strong>
+        <strong>Graph</strong>
         {graph?.revision ? <p className="muted">{graph.nodes.length} nodes · {actualRelationships} relationships · Revision {graph.revision}</p> : null}
       </div>
       <div className="graph-actions">
         {graph?.revision ? <button className="secondary" type="button" aria-haspopup="dialog"
-          onClick={() => { setDataOpen(true); dataDialog.current?.showModal(); }}>Graph data</button> : null}
+          onClick={() => { setDataOpen(true); dataDialog.current?.showModal(); }}>View Graph Data</button> : null}
       </div>
     </div>
     {loading && <p className="muted" role="status">Loading saved graph…</p>}
@@ -194,13 +194,13 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
         </aside>
       </div>
     </>}
-    {snapshot && graph?.revision ? <dialog ref={dataDialog} className="remove-dialog graph-data" aria-labelledby="graph-data-title"
+    {graph?.revision ? <dialog ref={dataDialog} className="remove-dialog graph-data" aria-labelledby="graph-data-title"
       onClose={() => setDataOpen(false)}>
       <div className="heading">
         <h2 id="graph-data-title">Graph data · Revision {graph.revision}</h2>
         <button className="secondary provider-close" type="button" aria-label="Close graph data" onClick={() => dataDialog.current?.close()}>×</button>
       </div>
-      {dataOpen && <GraphData graph={graph} schema={snapshot.schema} onOpenCitation={citation => {
+      {dataOpen && <GraphData graph={graph} onOpenCitation={citation => {
         dataDialog.current?.close();
         onOpenCitation(citation);
       }} />}
@@ -236,12 +236,11 @@ function graphRows(graph: CaseGraph) {
   }).sort((a, b) => a.item.label.localeCompare(b.item.label));
 }
 
-function GraphData({ graph, schema, onOpenCitation }: {
+function GraphData({ graph, onOpenCitation }: {
   graph: CaseGraph;
-  schema: object;
   onOpenCitation: (citation: EvidenceCitation) => void;
 }) {
-  const [view, setView] = useState<'table' | 'graph' | 'schema'>('table');
+  const [view, setView] = useState<'table' | 'raw'>('table');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
   const rows = useMemo(() => graphRows(graph), [graph]);
@@ -251,7 +250,7 @@ function GraphData({ graph, schema, onOpenCitation }: {
   return <>
     <div className="graph-actions">
       <button className="secondary" aria-pressed={view === 'table'} onClick={() => setView('table')}>Table</button>
-      <button className="secondary" aria-pressed={view !== 'table'} onClick={() => setView('graph')}>Advanced</button>
+      <button className="secondary" aria-pressed={view === 'raw'} onClick={() => setView('raw')}>Raw Data</button>
     </div>
     {view === 'table' ? <>
       <div className="graph-filters">
@@ -287,12 +286,6 @@ function GraphData({ graph, schema, onOpenCitation }: {
           </tbody>
         </table>
       </div>
-    </> : <>
-      <div className="graph-actions">
-        <button className="secondary" aria-pressed={view === 'graph'} onClick={() => setView('graph')}>Raw JSON</button>
-        <button className="secondary" aria-pressed={view === 'schema'} onClick={() => setView('schema')}>JSON Schema</button>
-      </div>
-      <pre key={view} tabIndex={0}>{JSON.stringify(view === 'graph' ? graph : schema, null, 2)}</pre>
-    </>}
+    </> : <pre tabIndex={0}>{JSON.stringify(graph, null, 2)}</pre>}
   </>;
 }

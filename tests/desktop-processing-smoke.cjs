@@ -285,7 +285,8 @@ app.whenReady().then(async () => {
   await until(() => select('graph-item-picker', 'inventory-node'), 'select graph entity');
   await until(async () => /Inventory count verified/.test(await body()), 'graph finding details');
   window.setSize(800, 560);
-  assert(await button('Graph data'));
+  assert.equal(await run('document.querySelector("#tab-knowledge-graph").textContent.trim()'), 'Graph');
+  assert(await button('View Graph Data'));
   await until(() => run('!!document.querySelector(".graph-data table") && !document.querySelector(".graph-data pre")'), 'default graph table');
   const graphRows = () => run(`[...document.querySelectorAll('.graph-data tbody tr')].map(row => row.innerText)`);
   assert(await select('graph-data-kind', 'relationship'));
@@ -301,18 +302,17 @@ app.whenReady().then(async () => {
   await until(async () => (await graphRows()).length === 1 && /Source\s+sample.txt/.test((await graphRows())[0]), 'search sources');
   await searchGraph('missing-name');
   await until(async () => /No matching items/.test((await graphRows())[0]), 'empty graph search');
-  assert(await button('Advanced'));
+  assert(await button('Raw Data'));
   await until(() => run('document.querySelector(".graph-data pre")?.textContent.includes("inventory-node")'), 'graph JSON view');
   assert(await run(`(() => {
     const dialog = document.querySelector('dialog.graph-data:modal');
     const box = dialog?.querySelector('pre').getBoundingClientRect();
     return box && box.top > 0 && box.bottom <= innerHeight && box.height > 150 && box.left >= 0 && box.right <= innerWidth;
   })()`));
-  assert(await button('JSON Schema'));
-  await until(() => run('document.querySelector(".graph-data pre")?.textContent.includes("object")'), 'graph schema view');
+  assert.deepEqual(await run(`[...document.querySelectorAll('.graph-data .graph-actions button')].map(b => b.textContent)`), ['Table', 'Raw Data']);
   await run(`document.querySelector('[aria-label="Close graph data"]').click()`);
-  await until(() => run('!document.querySelector(".graph-data pre")'), 'close advanced graph data');
-  assert(await button('Graph data'));
+  await until(() => run('!document.querySelector(".graph-data pre")'), 'close raw graph data');
+  assert(await button('View Graph Data'));
   await until(() => run('!!document.querySelector(".graph-data table")'), 'reopen graph table');
   assert(await select('graph-data-kind', 'entity'));
   await until(async () => (await graphRows()).length === 2, 'filter entities');
