@@ -236,7 +236,9 @@ app.whenReady().then(async () => {
   assert(existsSync(join(profile,'evidence',record.id,'graph.json')));
   assert.equal(calls.filter(x => x.method === 'analysis').length, 4);
   await until(async () => /Knowledge graph updated/.test(await body()), 'graph completed notification');
-  await until(() => run(`document.querySelector('.graph-toolbar')?.innerText.includes('Revision 4')`), 'open graph automatically refreshes to the latest revision');
+  await until(() => run(`document.querySelector('.graph-toolbar')?.innerText.includes('6 nodes')`), 'open graph includes the retried file');
+  assert.doesNotMatch(await run(`document.querySelector('.graph-toolbar').innerText`), /revision/i);
+  assert.equal(JSON.parse(readFileSync(join(profile,'evidence',record.id,'graph.json'))).revision, 4);
   assert.doesNotMatch(await body(), /Refresh graph/);
   assert(await button('Evidence'));
   await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('totals.csv')); if (row) row.click(); return !!row })()`), 'open CSV');
@@ -315,6 +317,7 @@ app.whenReady().then(async () => {
   await until(async () => /No matching items/.test((await graphRows())[0]), 'empty graph search');
   assert(await button('Raw Data'));
   await until(() => run('document.querySelector(".graph-data pre")?.textContent.includes("inventory-node")'), 'graph JSON view');
+  assert.doesNotMatch(await run(`document.querySelector('.graph-data').innerText`), /revision/i);
   assert(await run(`(() => {
     const dialog = document.querySelector('dialog.graph-data:modal');
     const box = dialog?.querySelector('pre').getBoundingClientRect();

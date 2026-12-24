@@ -61,7 +61,9 @@ In **Settings → Graph database**, choose either **Managed local database** or 
 
 After each file is processed, OpenDetective automatically merges duplicate named entities supported by the saved findings, within that file and across other evidence files. Their citations and relationships are carried over to the shared node. The app publishes the updated graph and shows a **Knowledge graph updated** notification, including when you are working elsewhere. The **Graph** tab automatically displays the latest revision. Drag a node or its label to move it, pan or zoom, and select a node or relationship to follow citations.
 
-Open **View Graph Data** to search names, connections, findings and sources. Filter by type, expand **Findings** for supporting details or select a source to open the cited evidence. Choose **Raw Data** to view the graph as JSON.
+Open **View Graph Data** to search names, connections, findings and sources. Filter by type, expand **Findings** for supporting details or select a source to open the cited evidence. Choose **Raw Data** to view the graph as JSON. The app uses the revision number internally to refresh the graph.
+
+**Planned version history.** Group automatic updates from each import into one expandable entry. Show manual edits, removals and restores separately. Let investigators name important checkpoints, preview changes and restore a validated snapshot as a new version. Check that the supporting evidence is still available before restoring.
 
 All cases share a local SQLite database for analysis findings, prepared chunks and processing status. Each case has its own validated `graph.json` and a case-specific vector index in Neo4j. CSV profiles and analysis findings are embedded instead of every raw record. The vector index powers cross-evidence reconciliation and will also serve the subsequent automatic GraphRAG-in-Case-Chat milestone. Existing development cases are not backfilled into the new workflow.
 

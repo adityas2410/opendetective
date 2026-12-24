@@ -145,7 +145,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
     <div className="graph-toolbar">
       <div>
         <strong>Graph</strong>
-        {graph?.revision ? <p className="muted">{graph.nodes.length} nodes · {actualRelationships} relationships · Revision {graph.revision}</p> : null}
+        {graph?.revision ? <p className="muted">{graph.nodes.length} nodes · {actualRelationships} relationships</p> : null}
       </div>
       <div className="graph-actions">
         {graph?.revision ? <button className="secondary" type="button" aria-haspopup="dialog"
@@ -197,7 +197,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
     {graph?.revision ? <dialog ref={dataDialog} className="remove-dialog graph-data" aria-labelledby="graph-data-title"
       onClose={() => setDataOpen(false)}>
       <div className="heading">
-        <h2 id="graph-data-title">Graph data · Revision {graph.revision}</h2>
+        <h2 id="graph-data-title">Graph data</h2>
         <button className="secondary provider-close" type="button" aria-label="Close graph data" onClick={() => dataDialog.current?.close()}>×</button>
       </div>
       {dataOpen && <GraphData graph={graph} onOpenCitation={citation => {
@@ -240,6 +240,7 @@ function GraphData({ graph, onOpenCitation }: {
   graph: CaseGraph;
   onOpenCitation: (citation: EvidenceCitation) => void;
 }) {
+  const { revision: _revision, ...displayGraph } = graph;
   const [view, setView] = useState<'table' | 'raw'>('table');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
@@ -286,6 +287,6 @@ function GraphData({ graph, onOpenCitation }: {
           </tbody>
         </table>
       </div>
-    </> : <pre tabIndex={0}>{JSON.stringify(graph, null, 2)}</pre>}
+    </> : <pre tabIndex={0}>{JSON.stringify(displayGraph, null, 2)}</pre>}
   </>;
 }

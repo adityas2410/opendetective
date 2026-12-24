@@ -390,7 +390,7 @@ function App() {
       {graphSettings && <GraphDatabaseSettings status={graphStatus} onClose={() => setGraphSettings(false)} />}
       {showDiagnostics && <Diagnostics onClose={() => setShowDiagnostics(false)} />}
       {graphNotice && <div className="graph-notification" role="status"><div><strong>Knowledge graph updated</strong>
-        <p>{graphNotice.title ?? 'Case'} · Revision {graphNotice.revision}</p></div>
+        <p>{graphNotice.title ?? 'Case'}</p></div>
         <button className="secondary" onClick={() => openGraph(graphNotice.caseId)}>View graph</button>
         <button className="secondary" aria-label="Dismiss graph notification" onClick={() => setGraphNotice(undefined)}>×</button></div>}
     </>
