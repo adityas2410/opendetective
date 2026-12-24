@@ -144,7 +144,7 @@ def entity_identity(node):
 
 
 def reconcile_entities(graph, findings):
-    """Combine distinct nodes for the same explicit case identity across evidence files.
+    """Combine duplicate nodes for the same explicit identity within and across evidence files.
 
     Exact, named subjects are authoritative here. Semantic similarity alone cannot establish
     identity, and uncertain or unnamed objects remain separate. The graph and its supporting
@@ -163,7 +163,7 @@ def reconcile_entities(graph, findings):
     renamed = False
     for group in groups.values():
         source_ids = {citation["id"] for node, _ in group for finding in node["findings"] for citation in finding["citations"]}
-        if len(source_ids) < 2:
+        if len(group) == 1 and len(source_ids) < 2:
             continue
         # Keep the earliest observed entity's stable ID, so graph selection and existing links survive.
         group.sort(key=lambda pair: (min(order.get(f["id"], len(order)) for f in pair[0]["findings"]), pair[0]["id"]))

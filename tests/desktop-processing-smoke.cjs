@@ -276,17 +276,7 @@ app.whenReady().then(async () => {
   assert(await run('document.querySelector("#tab-knowledge-graph").click(); true'));
   assert.match(await body(), /4 of 4 complete/);
   await until(() => run('Boolean(document.querySelector(".graph-canvas canvas"))'), 'knowledge graph rendered');
-  const analysisCountBeforeReconcile = calls.filter(x => x.method === 'analysis').length;
-  assert(await run(`(() => {
-    const help = document.querySelector('#graph-reconcile-help');
-    const action = document.querySelector('[aria-describedby="graph-reconcile-help"]');
-    if (!help || !action || getComputedStyle(help).visibility !== 'hidden') return false;
-    action.focus();
-    return getComputedStyle(help).visibility === 'visible' && help.textContent.includes('Uses saved findings');
-  })()`));
-  assert(await button('Reconcile entities'));
-  await until(() => run(`document.querySelector('.graph-toolbar')?.innerText.includes('Revision 5')`), 'saved graph reconciliation published');
-  assert.equal(calls.filter(x => x.method === 'analysis').length, analysisCountBeforeReconcile);
+  assert(!await run(`Array.from(document.querySelectorAll('.graph-toolbar button')).some(button => button.textContent.trim() === 'Reconcile entities')`));
   await until(() => select('graph-item-picker', 'inventory-node'), 'select graph entity');
   await until(async () => /Inventory count verified/.test(await body()), 'graph finding details');
   assert(await button('Graph data'));

@@ -146,7 +146,7 @@ class GraphTests(unittest.TestCase):
         self.assertTrue(any(node["kind"] == "observation" and node["findings"][0]["id"] == "f" for node in preserved["nodes"]))
         self.assertTrue(all(edge["kind"] == "citation" for edge in preserved["relationships"]))
 
-    def test_named_entities_reconcile_across_sources_and_keep_citations_and_edges(self):
+    def test_named_entities_reconcile_within_and_across_sources(self):
         evidence = [self.add_file(f"Source {index}") for index in range(3)]
         def finding(identifier, subject, source, uncertainty=None):
             value = {"id": identifier, "kind": "entity", "subject": subject, "text": f"Named {subject}",
@@ -156,6 +156,20 @@ class GraphTests(unittest.TestCase):
                 value["uncertainty"] = uncertainty
             return value
         first = finding("f1", "Cedar Transport", evidence[0])
+        same_file = finding("same-file", "Cedar Transport", evidence[0])
+        initial_findings = {f["id"]: f for f in (first, same_file)}
+        initial_graph = with_sources({"schemaVersion": 2, "caseId": self.case, "revision": 0}, [], [])
+        initial_delta = {"nodes": [
+            {"id": "new:carrier", "kind": "entity", "label": "Cedar Transport, recorded carrier", "findingIds": ["f1"]},
+            {"id": "new:payee", "kind": "entity", "label": "Cedar Transport, payee", "findingIds": ["same-file"]},
+        ], "relationships": [], "merges": []}
+        initial_result = apply_delta(initial_graph, initial_delta, initial_findings, set(initial_findings),
+                                     list(initial_findings.values()), "first-file", set())
+        entities = [node for node in initial_result["nodes"] if node["kind"] == "entity"]
+        self.assertEqual(len(entities), 1)
+        self.assertEqual(entities[0]["label"], "Cedar Transport")
+        self.assertEqual(entities[0]["findings"], [first, same_file])
+        self.assertEqual(len(initial_result["relationships"]), 1)
         second = finding("f2", "Cedar Transport", evidence[1])
         third = finding("f3", "Cedar Transport", evidence[2])
         generic1 = finding("g1", "Metal cabinet", evidence[0])

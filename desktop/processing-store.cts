@@ -215,11 +215,6 @@ export function createProcessingStore(database: DatabaseSync) {
       if (caseId) database.prepare('UPDATE graph_cleanup SET error=NULL WHERE caseId=?').run(caseId);
       else database.exec('UPDATE graph_cleanup SET error=NULL');
     },
-    reconcileGraph(caseId: string) {
-      if (!database.prepare('SELECT 1 FROM graph_publications WHERE caseId=? AND revision>0').get(caseId)) throw new Error('Analyze evidence to create a graph first.');
-      database.prepare(`INSERT INTO graph_cleanup(caseId,deleted,error) VALUES (?,0,NULL)
-        ON CONFLICT(caseId) DO UPDATE SET error=NULL`).run(caseId);
-    },
     fail(id: string, error: string) {
       const job = get(id);
       if (job && (job.status === 'preparing' || job.status === 'analyzing')) {

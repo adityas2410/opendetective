@@ -75,14 +75,3 @@ test('evidence deletion and case deletion queue durable graph cleanup', t => {
   assert.equal(database.prepare("SELECT deleted FROM graph_cleanup WHERE caseId='one'").get().deleted, 1);
   assert.equal(store.nextCleanup().caseId, 'one');
 });
-
-test('reconcile an existing graph through the maintenance queue without changing evidence jobs', t => {
-  const { database, store, configuration } = setup(t);
-  store.enqueue('one','a','batch',configuration);
-  assert.throws(() => store.reconcileGraph('one'), /Analyze evidence/);
-  database.exec("INSERT INTO graph_publications(caseId,revision) VALUES ('one',1)");
-  const before = store.get('a');
-  store.reconcileGraph('one');
-  assert.deepEqual({...store.nextCleanup()}, {caseId:'one'});
-  assert.deepEqual(store.get('a'), before);
-});

@@ -19,7 +19,6 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
 }) {
   const [snapshot, setSnapshot] = useState<GraphSnapshot>();
   const [loading, setLoading] = useState(false);
-  const [reconciling, setReconciling] = useState(false);
   const [error, setError] = useState('');
   const [changedItems, setChangedItems] = useState<Set<string>>(new Set());
   const [refresh, setRefresh] = useState(0);
@@ -141,14 +140,6 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
     if (cy) cy.zoom({ level: cy.zoom() * factor, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
   }
 
-  async function reconcileGraph() {
-    setReconciling(true);
-    setError('');
-    try { await window.knowledgeGraph.reconcile(caseId); setRefresh(value => value + 1); }
-    catch (failure) { setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : 'Could not reconcile entities.'); }
-    finally { setReconciling(false); }
-  }
-
   return <section className="knowledge-graph" aria-label="Case knowledge graph">
     <div className="graph-toolbar">
       <div>
@@ -157,13 +148,6 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
       </div>
       <div className="graph-actions">
         <button className="secondary" type="button" disabled={loading} onClick={() => setRefresh(value => value + 1)}>Refresh graph</button>
-        {graph?.revision ? <div className="graph-reconcile-action">
-          <button className="secondary" type="button" disabled={reconciling || snapshot?.cleanupPending}
-            aria-describedby="graph-reconcile-help" onClick={() => void reconcileGraph()}>Reconcile entities</button>
-          <div className="graph-reconcile-help" id="graph-reconcile-help" role="tooltip">
-            Combines duplicate graph nodes for the same person, company, or place across evidence files. Keeps their citations and connections. Uses saved findings and costs zero API tokens.
-          </div>
-        </div> : null}
         {graph?.revision ? <button className="secondary" type="button" onClick={() => setDataView(value => value ? undefined : 'graph')}
           aria-expanded={Boolean(dataView)}>Graph data</button> : null}
       </div>
