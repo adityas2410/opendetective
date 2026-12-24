@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
 const { createProcessingStore } = require('../dist/main/processing-store.cjs');
+const { createDiagnosticsStore } = require('../dist/main/diagnostics-store.cjs');
 
 function setup(t) {
   const database = new DatabaseSync(':memory:');
@@ -20,6 +21,25 @@ function prepared(database, id) {
   database.prepare(`INSERT INTO evidence_chunks(id,evidenceId,chunkIndex,kind,text,start,end) VALUES (?,?,0,'text','source',1,1)`).run(`${id}:0`, id);
   database.prepare(`UPDATE evidence_processing_jobs SET prepared=1,total=1,status='awaiting approval' WHERE id=?`).run(id);
 }
+
+test('app history combines existing file failures with global and case events', t => {
+  const { database, store, configuration } = setup(t);
+  database.exec("ALTER TABLE cases ADD COLUMN title TEXT DEFAULT 'Sample case'");
+  store.enqueue('one','a','batch',configuration);
+  store.claim();
+  store.fail('a','quota');
+  const diagnostics = createDiagnosticsStore(database);
+  diagnostics.record('Docker', 'engine.failed');
+  diagnostics.record('Chat', 'request.completed', { elapsedMs: 50 }, 'two');
+  const all = { issuesOnly: false, component: '', search: '', day: '' };
+  assert.equal(diagnostics.list(all).events.length, 3);
+  assert.equal(diagnostics.list({ ...all, issuesOnly: true }).events.length, 2);
+  assert.equal(diagnostics.list({ ...all, component: 'Chat' }).events[0].details.elapsedMs, 50);
+  assert.equal(diagnostics.list({ ...all, search: 'A.TXT' }).events[0].caseTitle, 'Sample case');
+  assert.equal(diagnostics.list({ ...all, day: '2000-01-01' }).events.length, 0);
+  database.exec("DELETE FROM cases WHERE id='two'");
+  assert.equal(diagnostics.list({ ...all, component: 'Chat' }).events.length, 0);
+});
 
 test('approve only displayed case jobs and retain unfinished phases across restart', t => {
   const { database, store, configuration } = setup(t);

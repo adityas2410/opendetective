@@ -8,7 +8,8 @@ import type { ChatProgress } from './chat.js';
 
 type ProgressListener<T> = (progress: T) => void;
 
-export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: string, dataDirectory: string) {
+export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: string, dataDirectory: string,
+  onFailure?: (reason: string) => void) {
   const windows = process.platform === 'win32';
   const venvPython = join(projectDirectory, '.venv', ...(windows ? ['Scripts', 'python.exe'] : ['bin', 'python']));
   const python = existsSync(venvPython) ? venvPython : windows ? 'python' : 'python3';
@@ -58,6 +59,7 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
 
   function fail(error: unknown) {
     if (stopping) return;
+    onFailure?.(error === 'Timed out waiting for Python.' ? 'timeout' : 'unexpected stop');
     console.error('Python worker:', error);
     stop();
   }

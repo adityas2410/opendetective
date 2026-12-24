@@ -10,6 +10,8 @@ import { createChatStore } from './chat-store.cjs';
 import { startPythonWorker } from './python-worker.cjs';
 import { createProviderStore } from './provider-store.cjs';
 import { createProcessingStore } from './processing-store.cjs';
+import { createDiagnosticsStore } from './diagnostics-store.cjs';
+import type { DiagnosticFilter } from './processing.js';
 import { createProcessingRunner } from './processing-runner.cjs';
 import { createGraphDatabase } from './graph-database.cjs';
 import type { GraphConnection, GraphSnapshot, GraphUpdate } from './graph.js';
@@ -129,6 +131,8 @@ void app.whenReady().then(() => {
     throw error;
   }
   const chatRequests = new Map<string, string>();
+  const workerFailure = (task: string, caseId?: string) => (reason: string) =>
+    diagnostics.record('Python', 'worker.failed', { task, reason }, caseId);
   const turnWorkers = new Map<string, { turnId: string; worker: ReturnType<typeof startPythonWorker>; canceled: boolean }>();
   let previewWorker: ReturnType<typeof startPythonWorker> | undefined;
   let graphWorker: ReturnType<typeof startPythonWorker> | undefined;
@@ -163,7 +167,7 @@ void app.whenReady().then(() => {
     const build = !job || job.prepared || job.status === 'failed';
     const item = { caseId, id };
     previews.add(item);
-    const worker = previewWorker ??= startPythonWorker(app.getAppPath(), dataDirectory);
+    const worker = previewWorker ??= startPythonWorker(app.getAppPath(), dataDirectory, workerFailure('CSV preview'));
     try {
       return await worker('csv:page', { caseId, evidenceId: id, page, build }, build ? 900_000 : 30_000) as CsvPage;
     } catch (error) {
@@ -177,7 +181,7 @@ void app.whenReady().then(() => {
       if (shuttingDown) throw new Error('OpenDetective is closing.');
       if ('caseId' in params) requireCase(params.caseId);
       if (app.isPackaged) throw new Error('Knowledge Graph is available in the development build.');
-      const worker = graphWorker ??= startPythonWorker(app.getAppPath(), dataDirectory);
+      const worker = graphWorker ??= startPythonWorker(app.getAppPath(), dataDirectory, workerFailure('Graph'));
       try {
         return await worker(method, params, 60_000);
       } catch (error) {
@@ -199,12 +203,19 @@ void app.whenReady().then(() => {
       resume: () => processingRunner?.resume(),
     }, readCsvPage);
   const processingStore = createProcessingStore(database);
+  const diagnostics = createDiagnosticsStore(database);
+  diagnostics.record('Application', 'app.started', { version: app.getVersion() });
+  app.on('render-process-gone', (_event, _contents, details) => {
+    if (details.reason !== 'clean-exit' && !shuttingDown) {
+      diagnostics.record('Application', 'renderer.failed', { reason: details.reason, exitCode: details.exitCode });
+    }
+  });
   const chatStore = createChatStore(database, dataDirectory);
   const availableCase = database.prepare(`
     SELECT id FROM cases WHERE id = ?
     AND id NOT IN (SELECT caseId FROM pending_case_deletions)
   `);
-  const requestPython = app.isPackaged ? undefined : startPythonWorker(app.getAppPath(), dataDirectory);
+  const requestPython = app.isPackaged ? undefined : startPythonWorker(app.getAppPath(), dataDirectory, workerFailure('Providers'));
   const providerStore = createProviderStore(database);
   async function providerConnection(provider: Provider) {
     if (provider !== 'custom') {
@@ -250,9 +261,13 @@ void app.whenReady().then(() => {
     (connection) => graphRequest('graph:test', { graphDatabase: connection }) as Promise<{ version: string }>,
     (status) => {
       if (shuttingDown) return;
+      if (status.state === 'failed' || status.state === 'ready') {
+        diagnostics.record('Neo4j', status.state === 'ready' ? 'connection.ready' : 'connection.failed',
+          { mode: status.mode ?? 'unknown' });
+      }
       for (const window of workspaceWindows()) if (!window.webContents.isDestroyed()) window.webContents.send('graph-db:change', { ...status, pendingCleanup: processingStore.cleanupCount() });
       if (status.state === 'ready') { processingStore.retryCleanup(); processingRunner?.schedule(); }
-    });
+    }, success => diagnostics.record('Docker', success ? 'engine.ready' : 'engine.failed'));
 
   function processingConfiguration(caseId: string) {
     const record = findCase.get(caseId) as CaseRecord | undefined;
@@ -262,7 +277,7 @@ void app.whenReady().then(() => {
   }
 
   const processingRunner = app.isPackaged ? undefined : createProcessingRunner(processingStore, app.getAppPath(), dataDirectory,
-    providerConnection, graphDatabase.connection, notifyProcessing, notifyGraph, graphDatabase.unavailable);
+    providerConnection, graphDatabase.connection, notifyProcessing, notifyGraph, graphDatabase.unavailable, workerFailure('Processing'));
 
   async function caseCatalog(provider: CaseProvider): Promise<CaseModelCatalog> {
     if (!requestPython) throw new Error('Model discovery is available in the development build.');
@@ -362,6 +377,11 @@ void app.whenReady().then(() => {
     if (typeof id !== 'string') throw new Error('Evidence not found.');
     return processingStore.diagnostics(caseId, id);
   });
+  ipcMain.handle('diagnostics:list', (_event, filter: DiagnosticFilter) => {
+    if (typeof filter?.issuesOnly !== 'boolean' || typeof filter.component !== 'string' ||
+        typeof filter.search !== 'string' || typeof filter.day !== 'string') throw new Error('Invalid diagnostics filter.');
+    return diagnostics.list(filter);
+  });
   ipcMain.handle('processing:approve', (_event, caseId: unknown, batchId: unknown, ids: unknown) => {
     requireCase(caseId);
     if (typeof batchId !== 'string' || !Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === 'string')) {
@@ -396,9 +416,13 @@ void app.whenReady().then(() => {
     if (!requestPython) throw new Error('Chat is available in the development build.');
     if (chatRequests.has(chatId)) throw new Error('Wait for the current request in this chat to finish.');
     const turn = method === 'chat:send' ? { turnId: (params as { turnId: string }).turnId,
-      worker: startPythonWorker(app.getAppPath(), dataDirectory), canceled: false } : undefined;
+      worker: startPythonWorker(app.getAppPath(), dataDirectory, workerFailure('Chat', caseId)), canceled: false } : undefined;
     chatRequests.set(chatId, caseId);
-    if (turn) turnWorkers.set(chatId, turn);
+    const started = Date.now();
+    if (turn) {
+      turnWorkers.set(chatId, turn);
+      diagnostics.record('Chat', 'request.started', { turnId: turn.turnId }, caseId);
+    }
     try {
       const catalog = method === 'chat:load' ? undefined : chatEvidence.all(caseId)
         .filter((file) => approvedEvidence === undefined || approvedEvidence.includes(file.id as string));
@@ -409,8 +433,11 @@ void app.whenReady().then(() => {
         touchCase.run(new Date().toISOString(), caseId);
         notifyActivity(caseId);
       }
+      if (turn) diagnostics.record('Chat', 'request.completed', { turnId: turn.turnId, elapsedMs: Date.now() - started }, caseId);
       return result;
     } catch (failure) {
+      if (turn) diagnostics.record('Chat', turn.canceled ? 'request.canceled' : 'request.failed',
+        { turnId: turn.turnId, elapsedMs: Date.now() - started }, caseId);
       if (turn?.canceled) throw new Error('Request canceled. Retry to continue.');
       throw failure;
     } finally {
@@ -476,7 +503,10 @@ void app.whenReady().then(() => {
           mentions.some((id) => !approvedEvidence.includes(id))) throw new Error('Review and approve the evidence sharing scope before sending.');
       approved = approvedEvidence;
     }
-    const connection = await providerConnection(provider);
+    const connection = await providerConnection(provider).catch(error => {
+      diagnostics.record('Chat', 'provider.failed', { turnId, provider }, caseId);
+      throw error;
+    });
     return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId, csvTools: true, ...connection }, (progress) => {
       try {
         if (!event.sender.isDestroyed()) {
@@ -559,7 +589,10 @@ void app.whenReady().then(() => {
       app.quit();
     });
   });
-  app.once('will-quit', () => database.close());
+  app.once('will-quit', () => {
+    diagnostics.record('Application', 'app.stopped');
+    database.close();
+  });
   openWindow();
   void graphDatabase.retry();
   processingRunner?.schedule();

@@ -72,6 +72,19 @@ export interface ProcessedChunk extends EvidenceChunk {
   computations: CsvComputation[];
 }
 
+export interface DiagnosticFilter {
+  issuesOnly: boolean;
+  component: string;
+  search: string;
+  day: string;
+}
+
+export interface DiagnosticRow extends ProcessingDiagnostic {
+  component: string;
+  caseTitle: string | null;
+  fileName: string | null;
+}
+
 export interface ProcessingDiagnostic {
   id: number;
   createdAt: string;
@@ -84,6 +97,7 @@ export interface ProcessingApi {
   list(caseId: string): Promise<ProcessingJob[]>;
   details(caseId: string, evidenceId: string): Promise<ProcessedChunk[]>;
   diagnostics(caseId: string, evidenceId: string): Promise<ProcessingDiagnostic[]>;
+  history(filter: DiagnosticFilter): Promise<{ events: DiagnosticRow[]; more: boolean }>;
   approve(caseId: string, batchId: string, jobIds: string[]): Promise<void>;
   retry(caseId: string, evidenceId: string): Promise<void>;
   cancel(caseId: string, evidenceId: string): Promise<void>;

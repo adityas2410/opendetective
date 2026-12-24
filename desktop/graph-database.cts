@@ -26,7 +26,8 @@ function readExisting(choice: unknown): GraphDatabaseChoice {
 interface StoredConnection { mode: 'managed' | 'existing'; uri: string; databaseName: string; username: string; encrypted: Uint8Array }
 
 export function createGraphDatabase(database: DatabaseSync, dataDirectory: string, secureStorage: () => Promise<boolean>,
-  test: (connection: GraphConnection) => Promise<{ version: string }>, changed: (status: GraphDatabaseStatus) => void) {
+  test: (connection: GraphConnection) => Promise<{ version: string }>, changed: (status: GraphDatabaseStatus) => void,
+  engineChecked?: (success: boolean) => void) {
   database.exec(`CREATE TABLE IF NOT EXISTS graph_database_settings (
     id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL, uri TEXT NOT NULL, databaseName TEXT NOT NULL,
     username TEXT NOT NULL, encrypted BLOB NOT NULL
@@ -71,7 +72,13 @@ export function createGraphDatabase(database: DatabaseSync, dataDirectory: strin
     catch { throw new Error('Docker is installed but its engine is unavailable. Start Docker and retry.'); }
   }
   async function managedConnection(password: string) {
-    await ensureEngine();
+    try {
+      await ensureEngine();
+      engineChecked?.(true);
+    } catch (error) {
+      engineChecked?.(false);
+      throw error;
+    }
     if (stopping) throw new Error('OpenDetective is closing.');
     const found = await docker(['container', 'ls', '-a', '--filter', `name=^/${name}$`, '--format', '{{.Names}}']);
     if (found === name) {
