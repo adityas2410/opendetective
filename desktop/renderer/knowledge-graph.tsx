@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import cytoscape, { type Core, type CoseLayoutOptions, type Position } from 'cytoscape';
 import type { EvidenceCitation } from '../evidence';
-import type { GraphApi, GraphSnapshot } from '../graph';
+import type { CaseGraph, GraphApi, GraphSnapshot } from '../graph';
 
 declare global { interface Window { knowledgeGraph: GraphApi } }
 
@@ -23,7 +23,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
   const [changedItems, setChangedItems] = useState<Set<string>>(new Set());
   const [refresh, setRefresh] = useState(0);
   const [selection, setSelection] = useState('');
-  const [dataView, setDataView] = useState<'graph' | 'schema'>();
+  const [dataOpen, setDataOpen] = useState(false);
   const dataDialog = useRef<HTMLDialogElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const instance = useRef<Core | undefined>(undefined);
@@ -149,7 +149,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
       </div>
       <div className="graph-actions">
         {graph?.revision ? <button className="secondary" type="button" aria-haspopup="dialog"
-          onClick={() => { setDataView('graph'); dataDialog.current?.showModal(); }}>Graph data</button> : null}
+          onClick={() => { setDataOpen(true); dataDialog.current?.showModal(); }}>Graph data</button> : null}
       </div>
     </div>
     {loading && <p className="muted" role="status">Loading saved graph…</p>}
@@ -194,17 +194,105 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
         </aside>
       </div>
     </>}
-    {graph?.revision ? <dialog ref={dataDialog} className="remove-dialog graph-data" aria-labelledby="graph-data-title"
-      onClose={() => setDataView(undefined)}>
+    {snapshot && graph?.revision ? <dialog ref={dataDialog} className="remove-dialog graph-data" aria-labelledby="graph-data-title"
+      onClose={() => setDataOpen(false)}>
       <div className="heading">
         <h2 id="graph-data-title">Graph data · Revision {graph.revision}</h2>
         <button className="secondary provider-close" type="button" aria-label="Close graph data" onClick={() => dataDialog.current?.close()}>×</button>
       </div>
-      <div className="graph-actions">
-        <button className="secondary" type="button" aria-pressed={dataView === 'graph'} onClick={() => setDataView('graph')}>JSON</button>
-        <button className="secondary" type="button" aria-pressed={dataView === 'schema'} onClick={() => setDataView('schema')}>JSON Schema</button>
-      </div>
-      {dataView && <pre key={dataView} tabIndex={0}>{JSON.stringify(dataView === 'graph' ? graph : snapshot?.schema, null, 2)}</pre>}
+      {dataOpen && <GraphData graph={graph} schema={snapshot.schema} onOpenCitation={citation => {
+        dataDialog.current?.close();
+        onOpenCitation(citation);
+      }} />}
     </dialog> : null}
   </section>;
+}
+
+const itemTypes = {
+  entity: ['Entity', 'Entities'],
+  relationship: ['Relationship', 'Relationships'],
+  evidence: ['Source', 'Sources'],
+  observation: ['Observation', 'Observations'],
+  inference: ['Inference', 'Inferences'],
+  question: ['Question', 'Questions'],
+};
+
+function graphRows(graph: CaseGraph) {
+  const labels = new Map(graph.nodes.map(node => [node.id, node.label]));
+  // Show citations as links beside each item instead of repeating them as relationship rows.
+  return [...graph.nodes, ...graph.relationships].flatMap(item => {
+    if (item.kind === 'citation') return [];
+    const citations = new Map<string, EvidenceCitation>();
+    for (const finding of item.findings) {
+      for (const ref of finding.citations) {
+        citations.set(JSON.stringify([ref.id, ref.location, ref.start, ref.end]), ref);
+      }
+    }
+    const sources = [...citations.values()];
+    const connection = 'source' in item ? `${labels.get(item.source)} → ${labels.get(item.target)}` : '';
+    const search = [item.label, connection, ...item.findings.map(finding => finding.text),
+      ...sources.flatMap(ref => [ref.name, ref.location])].join(' ').toLowerCase();
+    return [{ item, kind: item.kind, connection, sources, search }];
+  }).sort((a, b) => a.item.label.localeCompare(b.item.label));
+}
+
+function GraphData({ graph, schema, onOpenCitation }: {
+  graph: CaseGraph;
+  schema: object;
+  onOpenCitation: (citation: EvidenceCitation) => void;
+}) {
+  const [view, setView] = useState<'table' | 'graph' | 'schema'>('table');
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState('');
+  const rows = useMemo(() => graphRows(graph), [graph]);
+  const term = query.trim().toLowerCase();
+  const matches = rows.filter(row => (!kind || row.kind === kind) && row.search.includes(term));
+
+  return <>
+    <div className="graph-actions">
+      <button className="secondary" aria-pressed={view === 'table'} onClick={() => setView('table')}>Table</button>
+      <button className="secondary" aria-pressed={view !== 'table'} onClick={() => setView('graph')}>Advanced</button>
+    </div>
+    {view === 'table' ? <>
+      <div className="graph-filters">
+        <input type="search" aria-label="Search graph data" placeholder="Search names, connections, findings or sources"
+          value={query} onChange={event => setQuery(event.target.value)} />
+        <select id="graph-data-kind" aria-label="Filter by type" value={kind} onChange={event => setKind(event.target.value)}>
+          <option value="">All types</option>
+          {Object.entries(itemTypes).map(([value, labels]) => <option key={value} value={value}>{labels[1]}</option>)}
+        </select>
+        <span className="muted" role="status">{matches.length} of {rows.length}</span>
+      </div>
+      <div className="table-scroll graph-table">
+        <table aria-label="Graph items">
+          <thead><tr><th>Type</th><th>Name or connection</th><th>Sources</th></tr></thead>
+          <tbody>
+            {matches.map(({ item, kind, connection, sources }) => <tr key={item.id}>
+              <td>{itemTypes[kind][0]}</td>
+              <td>
+                <strong>{item.label}</strong>
+                {connection && <div>{connection}</div>}
+                {item.inferred && <div className="muted">Inferred connection</div>}
+                {item.uncertainty && <div className="muted">Uncertainty – {item.uncertainty}</div>}
+                {item.findings.length > 0 && <details>
+                  <summary>Findings ({item.findings.length})</summary>
+                  {item.findings.map(finding => <p key={finding.id}>{finding.text}
+                    {finding.uncertainty && <span> · Uncertainty – {finding.uncertainty}</span>}</p>)}
+                </details>}
+              </td>
+              <td>{sources.map((ref, index) => <button className="graph-source" key={index} type="button"
+                onClick={() => onOpenCitation(ref)}>{ref.name}{ref.location ? ` · ${ref.location}` : ''}</button>)}</td>
+            </tr>)}
+            {!matches.length && <tr><td colSpan={3}>No matching items. Try a different search or type.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </> : <>
+      <div className="graph-actions">
+        <button className="secondary" aria-pressed={view === 'graph'} onClick={() => setView('graph')}>Raw JSON</button>
+        <button className="secondary" aria-pressed={view === 'schema'} onClick={() => setView('schema')}>JSON Schema</button>
+      </div>
+      <pre key={view} tabIndex={0}>{JSON.stringify(view === 'graph' ? graph : schema, null, 2)}</pre>
+    </>}
+  </>;
 }

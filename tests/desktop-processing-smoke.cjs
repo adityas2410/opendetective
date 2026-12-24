@@ -93,6 +93,10 @@ mock.startPythonWorker = () => {
           nodes.push({ id:`evidence:${citation.id}`, kind:'evidence', label:citation.name, findings:[finding] });
           relationships.push({ id:`citation:${citation.id}`, kind:'citation', label:'Cited in', source:'inventory-node', target:`evidence:${citation.id}`, findings:[finding] });
         }
+        if (findings.length) {
+          nodes.push({ id:'stockroom', kind:'entity', label:'Stockroom', findings });
+          relationships.push({ id:'stored-in', kind:'relationship', label:'Stored in', source:'inventory-node', target:'stockroom', findings });
+        }
         writeFileSync(path, JSON.stringify({ caseId:params.caseId, schemaVersion:2, revision, nodes, relationships }));
         db.prepare('INSERT INTO graph_publications(caseId,revision) VALUES (?,?) ON CONFLICT(caseId) DO UPDATE SET revision=excluded.revision').run(params.caseId, revision);
         onProgress({ stage:'complete', graphUpdated:{caseId:params.caseId,revision,nodes:nodes.length,relationships:relationships.length} });
@@ -282,6 +286,22 @@ app.whenReady().then(async () => {
   await until(async () => /Inventory count verified/.test(await body()), 'graph finding details');
   window.setSize(800, 560);
   assert(await button('Graph data'));
+  await until(() => run('!!document.querySelector(".graph-data table") && !document.querySelector(".graph-data pre")'), 'default graph table');
+  const graphRows = () => run(`[...document.querySelectorAll('.graph-data tbody tr')].map(row => row.innerText)`);
+  assert(await select('graph-data-kind', 'relationship'));
+  await until(async () => (await graphRows()).length === 1, 'filter relationships');
+  assert.match((await graphRows())[0], /Stored in[\s\S]*Inventory → Stockroom/);
+  assert(await select('graph-data-kind', 'evidence'));
+  const searchGraph = value => run(`(() => {
+    const field = document.querySelector('.graph-data input[type=search]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await searchGraph('SAMPLE.TXT');
+  await until(async () => (await graphRows()).length === 1 && /Source\s+sample.txt/.test((await graphRows())[0]), 'search sources');
+  await searchGraph('missing-name');
+  await until(async () => /No matching items/.test((await graphRows())[0]), 'empty graph search');
+  assert(await button('Advanced'));
   await until(() => run('document.querySelector(".graph-data pre")?.textContent.includes("inventory-node")'), 'graph JSON view');
   assert(await run(`(() => {
     const dialog = document.querySelector('dialog.graph-data:modal');
@@ -291,8 +311,13 @@ app.whenReady().then(async () => {
   assert(await button('JSON Schema'));
   await until(() => run('document.querySelector(".graph-data pre")?.textContent.includes("object")'), 'graph schema view');
   await run(`document.querySelector('[aria-label="Close graph data"]').click()`);
+  await until(() => run('!document.querySelector(".graph-data pre")'), 'close advanced graph data');
+  assert(await button('Graph data'));
+  await until(() => run('!!document.querySelector(".graph-data table")'), 'reopen graph table');
+  assert(await select('graph-data-kind', 'entity'));
+  await until(async () => (await graphRows()).length === 2, 'filter entities');
   window.setSize(1080, 700);
-  assert(await button('sample.txt · line 1'));
+  assert(await run(`[...document.querySelectorAll('.graph-data .graph-source')].find(b => b.textContent === 'sample.txt · line 1').click(); true`));
   await until(() => run('document.querySelector("#tab-evidence").getAttribute("aria-selected") === "true"'), 'graph citation opens evidence');
   const done = await list();
   const chunks = await run(`window.evidenceProcessing.details(${JSON.stringify(record.id)}, ${JSON.stringify(done[0].id)})`);
