@@ -372,11 +372,6 @@ void app.whenReady().then(() => {
     if (typeof id !== 'string') throw new Error('Evidence not found.');
     return processingStore.details(caseId, id);
   });
-  ipcMain.handle('processing:diagnostics', (_event, caseId: unknown, id: unknown) => {
-    requireCase(caseId);
-    if (typeof id !== 'string') throw new Error('Evidence not found.');
-    return processingStore.diagnostics(caseId, id);
-  });
   ipcMain.handle('diagnostics:list', (_event, filter: DiagnosticFilter) => {
     if (typeof filter?.issuesOnly !== 'boolean' || typeof filter.component !== 'string' ||
         typeof filter.search !== 'string' || typeof filter.day !== 'string') throw new Error('Invalid diagnostics filter.');

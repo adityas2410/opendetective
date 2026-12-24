@@ -82,8 +82,20 @@ textarea { display: block; resize: vertical; }
 .processing-details pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
 .processing-columns { max-height: 180px; overflow: auto; margin: 6px 0; padding-left: 24px; overflow-wrap: anywhere; }
 .processing-details .chat-citation { margin-left: 6px; }
-.processing-diagnostic { border-top: 1px solid #39464d; padding: 8px 0; }
-.processing-diagnostic pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }
+.remove-dialog.diagnostics { width: min(900px, calc(100% - 32px)); max-height: calc(100% - 32px); }
+.diagnostics[open] { display: flex; flex-direction: column; gap: 16px; }
+.diagnostic-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.diagnostic-filters input { width: auto; min-width: 0; }
+.diagnostic-filters input[type=search] { flex: 1 1 180px; }
+.diagnostic-filters select { font: inherit; color: inherit; background: #101519; border: 1px solid #52636c; border-radius: 6px; padding: 8px; }
+.diagnostic-history { overflow-y: auto; min-height: 0; max-height: 60vh; }
+.diagnostic-event { border-top: 1px solid #39464d; padding: 12px 4px; overflow-wrap: anywhere; }
+.diagnostic-event summary { cursor: pointer; line-height: 1.6; }
+.diagnostic-event time { float: right; color: #acb8c0; font-size: .88rem; }
+.diagnostic-event dl { margin: 10px 0 0; padding: 12px; background: #101519; border-radius: 6px; }
+.diagnostic-event dl div { display: grid; grid-template-columns: 32% 1fr; gap: 10px; padding: 3px; }
+.diagnostic-event dt { color: #acb8c0; }
+.diagnostic-event dd { margin: 0; }
 .remove-dialog { max-height: calc(100% - 32px); overflow-y: auto; }
 .remove-dialog p { white-space: pre-line; }
 .actions { margin-top: 16px; justify-content: flex-end; }

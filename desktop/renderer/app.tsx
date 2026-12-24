@@ -9,6 +9,7 @@ import { CaseChatSidebar } from './case-chat-sidebar';
 import { CaseModelFields } from './case-models';
 import { ProviderSettingsDialog } from './provider-settings';
 import { GraphDatabaseSettings } from './graph-database-settings';
+import { Diagnostics } from './diagnostics';
 import type { GraphDatabaseStatus, GraphUpdate } from '../graph';
 import type { Provider } from '../providers';
 import './styles.css';
@@ -132,6 +133,7 @@ function App() {
   const [settingsProvider, setSettingsProvider] = useState<Provider>();
   const [providerRevision, setProviderRevision] = useState(0);
   const [graphSettings, setGraphSettings] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [graphStatus, setGraphStatus] = useState<GraphDatabaseStatus>({ state: 'unconfigured' });
   const [graphNotice, setGraphNotice] = useState<GraphUpdate>();
   const [graphTarget, setGraphTarget] = useState<{ caseId: string; request: number }>();
@@ -276,6 +278,7 @@ function App() {
           <button type="button" aria-label="Graph database" onClick={() => chooseSettings(() => setGraphSettings(true))}>
             <span>Graph database</span><span className="settings-graph-status muted"><i className={`graph-db-indicator ${graphStatus.state}`} aria-hidden="true" />{graphStatusLabel}</span>
           </button>
+          <button type="button" onClick={() => chooseSettings(() => setShowDiagnostics(true))}>Diagnostics</button>
         </div>
         </div>
       </header>
@@ -385,6 +388,7 @@ function App() {
       {settingsProvider && <ProviderSettingsDialog initialProvider={settingsProvider}
         onClose={() => setSettingsProvider(undefined)} onChange={() => setProviderRevision((revision) => revision + 1)} />}
       {graphSettings && <GraphDatabaseSettings status={graphStatus} onClose={() => setGraphSettings(false)} />}
+      {showDiagnostics && <Diagnostics onClose={() => setShowDiagnostics(false)} />}
       {graphNotice && <div className="graph-notification" role="status"><div><strong>Knowledge graph updated</strong>
         <p>{graphNotice.title ?? 'Case'} · Revision {graphNotice.revision}</p></div>
         <button className="secondary" onClick={() => openGraph(graphNotice.caseId)}>View graph</button>

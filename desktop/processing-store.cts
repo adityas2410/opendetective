@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { CaseProvider } from './cases.js';
-import { preparationVersion, type ProcessedChunk, type ProcessingDiagnostic, type ProcessingJob, type ProcessingStatus } from './processing.js';
+import { preparationVersion, type ProcessedChunk, type ProcessingJob, type ProcessingStatus } from './processing.js';
 
 interface JobConfiguration {
   provider: CaseProvider;
@@ -144,7 +144,6 @@ export function createProcessingStore(database: DatabaseSync) {
   const pendingStep = database.prepare(`SELECT kind, start, end FROM evidence_chunks
     WHERE evidenceId = ? AND analyzed = 0 ORDER BY chunkIndex LIMIT 1`);
   const chunkFindings = database.prepare('SELECT payload, provider, model FROM evidence_findings WHERE chunkId = ? ORDER BY ordinal');
-  const diagnosticRows = database.prepare('SELECT id, createdAt, stage, event, details FROM processing_diagnostics WHERE jobId=? ORDER BY id DESC LIMIT 200');
   const addDiagnostic = database.prepare('INSERT INTO processing_diagnostics(jobId,createdAt,stage,event,details) VALUES (?,?,?,?,?)');
   const approveJob = database.prepare(`UPDATE evidence_processing_jobs SET approved = 1,
     status = CASE WHEN status = 'awaiting approval' THEN 'queued' ELSE status END, updatedAt = ?
@@ -250,10 +249,6 @@ export function createProcessingStore(database: DatabaseSync) {
       return chunks.all(id).map((row) => ({ ...row, analyzed: Boolean(row.analyzed), computations: JSON.parse(row.computations as string),
         findings: chunkFindings.all(row.id).map((finding) => ({ ...JSON.parse(finding.payload as string),
           provider: finding.provider, model: finding.model })) })) as unknown as ProcessedChunk[];
-    },
-    diagnostics(caseId: string, id: string): ProcessingDiagnostic[] {
-      if (get(id)?.caseId !== caseId) return [];
-      return diagnosticRows.all(id).map(row => ({ ...row, details: JSON.parse(row.details as string) })) as unknown as ProcessingDiagnostic[];
     },
   };
 }

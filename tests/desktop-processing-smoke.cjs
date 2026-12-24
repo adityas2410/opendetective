@@ -210,9 +210,20 @@ app.whenReady().then(async () => {
   await until(async () => /Analyzing.*(?:Review text|Analyze CSV dataset|Review image)/.test(await body()), 'visible active analysis step');
   assert(await run('Boolean(document.querySelector(".processing-progress"))'));
   await until(async () => (await list()).some(j => j.status === 'failed'), 'failed status');
-  await until(() => run(`(() => { const row = [...document.querySelectorAll('.processing-row')].find(row => row.innerText.includes('totals.csv')); const action = row && [...row.querySelectorAll('button')].find(button => button.textContent === 'Diagnostics'); if (action) action.click(); return !!action; })()`), 'open failed job diagnostics');
-  await until(() => run(`document.querySelector('dialog[open]')?.innerText.includes('job failed')`), 'persisted failure diagnostics');
   assert.match(await body(), /Synthetic retryable failure/);
+  assert(!await run(`[...document.querySelectorAll('.processing-row button')].some(b => /Diagnostics|View details/i.test(b.textContent))`));
+  assert(await button('Settings'));
+  await until(() => run('document.querySelector("#settings-menu").matches(":popover-open")'), 'open settings for diagnostics');
+  assert(await button('Diagnostics'));
+  await until(() => run(`document.querySelector('dialog.diagnostics[open]')?.innerText.includes('job failed')`), 'persisted failure diagnostics');
+  assert.match(await run(`document.querySelector('.diagnostic-history').innerText`), /totals.csv/);
+  assert(await run(`(() => {
+    const field = document.querySelector('.diagnostic-filters select');
+    field.value = 'all';
+    field.dispatchEvent(new Event('change', {bubbles:true}));
+    return true;
+  })()`));
+  await until(() => run(`document.querySelector('.diagnostic-history')?.innerText.includes('app started')`), 'app and processing history');
   await run(`document.querySelector('[aria-label="Close diagnostics"]').click()`);
   await until(async () => (await list()).some(j => j.status === 'complete'), 'first graph published in the background');
   assert(existsSync(join(profile,'evidence',record.id,'graph.json')));
@@ -339,6 +350,9 @@ app.whenReady().then(async () => {
   await until(() => canceledOnce, 'turn started');
   await until(() => button('Cancel'), 'cancel running calculation');
   await until(async () => /Request canceled/.test(await body()), 'canceled status');
+  const chatHistory = await run(`window.evidenceProcessing.history({issuesOnly:false,component:'Chat',search:'Processing smoke test',day:''})`);
+  assert.deepEqual(chatHistory.events.map(row => row.event), ['request.canceled', 'request.started', 'request.completed', 'request.started']);
+  assert.doesNotMatch(JSON.stringify(chatHistory), /Check the total|Cancel this calculation|Synthetic reply|synthetic-password/);
   window.reload();
   await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'case reopen');
   await until(async () => /4 of 4 complete/.test(await body()), 'retained status');
