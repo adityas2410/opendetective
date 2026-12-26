@@ -146,6 +146,50 @@ class GraphTests(unittest.TestCase):
         self.assertTrue(any(node["kind"] == "observation" and node["findings"][0]["id"] == "f" for node in preserved["nodes"]))
         self.assertTrue(all(edge["kind"] == "citation" for edge in preserved["relationships"]))
 
+    def test_recover_source_links_from_saved_relationships_and_exact_csv_records(self):
+        from opendetective.csv_store import ensure_csv_store
+        from opendetective.graph_generation import check_case_graph
+
+        source = self.data / str(uuid4())
+        source.write_text("author,organization,document\nSam Green,Aster Publishing,D-10\n"
+                          "Sam Green,Other Firm,D-11\nSamantha Green,Aster Publishing,D-12\n", encoding="utf8")
+        ensure_csv_store(source)
+        source.unlink()  # Only the existing data store is available during the checks.
+
+        def finding(key, text, row):
+            return {"id": key, "kind": "observation", "text": text, "provider": "openai", "model": "synthetic",
+                    "citations": [{"id": source.name, "name": "catalog.csv", "start": row, "end": row,
+                                   "location": f"row {row}"}]}
+
+        fact = {**finding("link", "Sam Green works for Aster Publishing.", 1), "kind": "relationship",
+                "subject": "Sam Green", "predicate": "works for", "object": "Aster Publishing",
+                "citations": [{"id": "report", "name": "memo.pdf", "start": 1, "end": 1, "location": "page 1"}]}
+        saved = [fact, finding("correct", "Sam Green wrote D-10 for Aster Publishing.", 2),
+                 finding("different", "Sam Green wrote D-11 for Other Firm.", 3),
+                 finding("mismatch", "Sam Green wrote D-12 for Aster Publishing.", 4),
+                 finding("uncertain", "Did Sam Green write for Aster Publishing?", 2)]
+        saved[-1]["kind"] = "question"
+        findings = {f["id"]: f for f in saved}
+        nodes = [{"id": "writer", "kind": "entity", "label": "Sam Green", "findings": [fact]},
+                 {"id": "press", "kind": "entity", "label": "Aster Publishing", "findings": [saved[1]]},
+                 {"id": "records", "kind": "observation", "label": "Records", "findings": saved}]
+        base = {"schemaVersion": 2, "caseId": self.case, "revision": 1}
+        graph = with_sources(base, nodes, [])
+        result = check_case_graph(graph, findings, self.data)
+        for node in result["nodes"]:
+            if node["kind"] == "entity":
+                self.assertEqual({f["id"] for f in node["findings"]}, {"link", "correct"})
+        self.assertEqual(check_case_graph(result, findings, self.data), result)
+        other = {**nodes[0], "id": "another-author", "uncertainty": "Possible namesake"}
+        ambiguous = check_case_graph(with_sources(base, [*nodes, other], []), findings, self.data)
+        writers = [n for n in ambiguous["nodes"] if n["label"] == "Sam Green"]
+        self.assertEqual(len(writers), 2)
+        self.assertTrue(all(node["findings"] == [fact] for node in writers))
+        citations = [e for e in result["relationships"] if e["source"] == "writer" and e["kind"] == "citation"]
+        self.assertEqual(len(citations), 2)
+        after_removal = check_case_graph(result, {"link": fact}, self.data)
+        self.assertFalse(any(n["label"] == "catalog.csv" for n in after_removal["nodes"]))
+
     def test_observations_need_independent_shared_references_to_merge(self):
         def record(key, code, name):
             return {"id": key, "kind": "observation", "text": f"Order {code} for {name}",

@@ -11,6 +11,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from .chat import chat_model, parse_decision, provider_key
 from .chat_sources import ChatError
+from .csv_store import cited_cells
 from .diagnostics import traced_model_call
 from .graph import GraphError, stable_id, validate_graph
 from .model_errors import error_diagnostics, provider_status, request_timed_out, request_too_large
@@ -274,6 +275,76 @@ def reconcile_entities(graph, findings):
     result = with_sources(graph, list(nodes.values()), edges)
     validate_graph(result, findings)
     return result
+
+
+def repair_citations(graph, findings, directory):
+    """Attach existing source findings to unambiguous entity nodes without changing the findings."""
+    nodes, edges = semantic_items(graph)
+    candidates = {}
+    for node in nodes:
+        if node["kind"] == "entity":
+            candidates.setdefault(normalized_name(node["label"]), []).append(node)
+    entities = {name: group[0] for name, group in candidates.items() if len(group) == 1
+                and not group[0].get("inferred") and not group[0].get("uncertainty")
+                and specific_name(group[0]["label"])}
+    if not entities:
+        return graph
+
+    # Limit the audit to findings represented in the current graph. A different
+    # job may already have saved findings for a file awaiting approval or indexing.
+    represented = {f["id"] for item in (*nodes, *edges) for f in item["findings"]}
+    support = {name: {f["id"]: f for f in node["findings"]} for name, node in entities.items()}
+    partners = {}
+    rows = {}
+    for fid, finding in findings.items():
+        if fid not in represented or finding.get("uncertainty") or finding["kind"] in ("inference", "question"):
+            continue
+        subject = normalized_name(finding.get("subject", ""))
+        target = normalized_name(finding.get("object", ""))
+        if finding["kind"] == "relationship" and subject != target and subject in entities and target in entities:
+            partners.setdefault(subject, set()).add(target)
+            partners.setdefault(target, set()).add(subject)
+        if len(finding["citations"]) != 1:
+            continue
+        ref = finding["citations"][0]
+        if PurePath(ref["name"]).suffix.lower() == ".csv":
+            if ref["start"] == ref["end"] and ref["start"] > 1:
+                rows.setdefault(ref["id"], {}).setdefault(ref["start"], []).append(fid)
+        elif finding["kind"] in ("entity", "relationship"):
+            for name in (subject, target):
+                if name in entities:
+                    support[name][fid] = finding
+
+    for source, records in rows.items():
+        for number, cells in cited_cells(directory, source, set(records)):
+            # Match complete cells regardless of column names. A shared name
+            # needs a second participant from an independently saved relationship.
+            values = {normalized_name(cell) for cell in cells if cell}
+            names = values & entities.keys()
+            for fid in records[number]:
+                description = normalized_name(findings[fid]["text"])
+                for name in names:
+                    if fid in support[name] or not re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", description):
+                        continue
+                    explicit = findings[fid]["kind"] == "entity" and normalized_name(findings[fid]["subject"]) == name
+                    if explicit or not values.isdisjoint(partners.get(name, ())):
+                        support[name][fid] = findings[fid]
+
+    changed = {}
+    for name, references in support.items():
+        node = entities[name]
+        if len(references) > len(node["findings"]):
+            changed[node["id"]] = {**node, "findings": list(references.values())}
+    if not changed:
+        return graph
+    result = with_sources(graph, [changed.get(node["id"], node) for node in nodes], edges)
+    validate_graph(result, findings)
+    return result
+
+
+def check_case_graph(graph, findings, directory):
+    current = reconcile_entities(prune_graph(graph, findings), findings)
+    return repair_citations(current, findings, directory)
 
 
 def key_terms(finding):

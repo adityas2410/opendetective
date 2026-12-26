@@ -108,6 +108,18 @@ def _build(source: Path, path: Path, evidence_id: str) -> None:
         db.execute("CHECKPOINT")
 
 
+def cited_cells(directory: Path, evidence_id: str, rows: set[int]):
+    """Read only cited records from an existing store. Never prepare or rebuild a dataset."""
+    path = directory / f"csv-{UUID(evidence_id)}" / "data.duckdb"
+    if not rows or not path.is_file():
+        return
+    with _connect(path, read_only=True) as db:
+        records = db.execute("SELECT row_number, cells FROM source_rows WHERE row_number IN (SELECT unnest(?::BIGINT[]))",
+                             [sorted(rows)])
+        while batch := records.fetchmany(100):
+            yield from batch
+
+
 def ensure_csv_store(source: Path) -> CsvStore:
     evidence_id = str(UUID(source.name))
     if not source.is_file() or source.resolve().parent != source.parent.resolve():
