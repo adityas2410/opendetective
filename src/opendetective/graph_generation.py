@@ -4,6 +4,7 @@ import json
 import re
 import unicodedata
 from copy import deepcopy
+from itertools import combinations
 from pathlib import PurePath
 
 from jsonschema import Draft202012Validator
@@ -190,13 +191,13 @@ def corroborated_duplicates(nodes):
             continue
         if specific_name(node["label"]):
             by_name.setdefault(normalized_name(node["label"]), []).append(node)
-    for name, pair in by_name.items():
-        if len(pair) != 2:
+    for name, group in by_name.items():
+        if len(group) < 2:
             continue
         mention = re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)")
-        references = []
-        for node in pair:
-            records = {}
+        by_token = {}
+        records = [{} for _ in group]
+        for index, node in enumerate(group):
             for finding in node["findings"]:
                 if finding["kind"] in ("inference", "question") or finding.get("uncertainty"):
                     continue
@@ -205,13 +206,30 @@ def corroborated_duplicates(nodes):
                     continue
                 for token in terms:
                     if token != name and re.fullmatch(r"(?=.*[a-z])(?=.*\d)[a-z0-9_-]{5,}", token):
-                        records.setdefault(token, set()).add(finding["id"])
-            references.append(records)
-        left, right = references
-        shared = left.keys() & right.keys()
-        # Two identifiers from one record alone are insufficient corroboration.
-        if len(shared) >= 2 and all(len(set().union(*(side[t] for t in shared))) >= 2 for side in references):
-            yield pair
+                        by_token.setdefault(token, set()).add(index)
+                        records[index].setdefault(token, set()).add(finding["id"])
+
+        # Only compare candidates that share a record reference. A single
+        # transaction containing several identifiers still counts as one finding.
+        matches = {}
+        compared = set()
+        for candidates in by_token.values():
+            for left, right in combinations(sorted(candidates), 2):
+                if (left, right) in compared:
+                    continue
+                compared.add((left, right))
+                a, b = records[left], records[right]
+                shared = a.keys() & b.keys()
+                if len(shared) < 2 or any(len(set().union(*(side[t] for t in shared))) < 2 for side in (a, b)):
+                    continue
+                matches.setdefault(left, {left}).add(right)
+                matches.setdefault(right, {right}).add(left)
+
+        # If A matches B and B matches C, require A to match C independently.
+        # Leave overlapping groups alone rather than guessing based on import order.
+        for index, peers in matches.items():
+            if index == min(peers) and all(matches[other] == peers for other in peers):
+                yield [group[i] for i in sorted(peers)]
 
 
 def reconcile_entities(graph, findings):
@@ -246,12 +264,14 @@ def reconcile_entities(graph, findings):
         if identity:
             key, name = identity
             groups.setdefault(key, []).append((node, name))
-    for pair in corroborated_duplicates(nodes.values()):
-        key = normalized_name(pair[0]["label"])
-        if any(node not in pair for node, _ in groups.get(key, [])):
+    confirmed = []
+    for cluster in corroborated_duplicates(nodes.values()):
+        key = normalized_name(cluster[0]["label"])
+        if any(node not in cluster for node, _ in groups.get(key, [])):
             continue
-        groups[key] = [(node, node["label"]) for node in pair]
-    for group in groups.values():
+        groups.pop(key, None)
+        confirmed.append([(node, node["label"]) for node in cluster])
+    for group in (*groups.values(), *confirmed):
         source_ids = {citation["id"] for node, _ in group for finding in node["findings"] for citation in finding["citations"]}
         ids = {node["id"] for node, _ in group}
         if any(not ids.isdisjoint(neighbors.get(identifier, ())) for identifier in ids):

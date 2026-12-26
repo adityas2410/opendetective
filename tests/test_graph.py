@@ -190,6 +190,38 @@ class GraphTests(unittest.TestCase):
         after_removal = check_case_graph(result, {"link": fact}, self.data)
         self.assertFalse(any(n["label"] == "catalog.csv" for n in after_removal["nodes"]))
 
+    def test_same_label_groups_merge_only_independently_supported_members(self):
+        def check(records, expected):
+            findings, nodes = {}, []
+            for i, codes in enumerate(records):
+                support = []
+                for j, code in enumerate(codes):
+                    key = f"f{i}-{j}"
+                    finding = {"id": key, "kind": "observation", "text": f"Dispatch {code} for Maple Harbor",
+                               "citations": [{"id": str(i), "name": f"{i}.txt", "start": j + 1,
+                                              "end": j + 1, "location": None}],
+                               "provider": "openai", "model": "test"}
+                    findings[key] = finding
+                    support.append(finding)
+                nodes.append({"id": f"n{i}", "kind": "entity", "label": "Maple Harbor", "findings": support})
+            base = {"schemaVersion": 2, "caseId": self.case, "revision": 1}
+            for order in (nodes, nodes[::-1]):
+                graph = with_sources(base, order, [])
+                result = reconcile_entities(graph, findings)
+                actual = [sorted({c["id"] for f in node["findings"] for c in f["citations"]})
+                          for node in result["nodes"] if node["kind"] == "entity"]
+                self.assertEqual(sorted(actual), expected)
+                self.assertEqual(reconcile_entities(result, findings), result)
+
+        first = ["BL-731", "WH-489"]
+        second = ["ZX-777", "MX-112"]
+        check([first, ["BL-731"], first], [["0", "2"], ["1"]])
+        check([first, first, first], [["0", "1", "2"]])
+        check([first, second, first, second], [["0", "2"], ["1", "3"]])
+        # The middle node has support for both identities, but the ends have none in common.
+        check([first, first + second, second], [["0"], ["1"], ["2"]])
+        check([["BL-731 WH-489"], ["BL-731 WH-489"], ["BL-731"]], [["0"], ["1"], ["2"]])
+
     def test_observations_need_independent_shared_references_to_merge(self):
         def record(key, code, name):
             return {"id": key, "kind": "observation", "text": f"Order {code} for {name}",
