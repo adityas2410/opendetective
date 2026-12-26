@@ -6,10 +6,11 @@ const initial: DiagnosticFilter = { issuesOnly: true, component: '', search: '',
 function EventRow({ row }: { row: DiagnosticRow }) {
   const { component, event, stage, fileName, caseTitle, createdAt, details } = row;
   const context = [caseTitle, fileName].filter(Boolean).join(' · ');
-  const issue = /\.(failed|warning)$/.test(event);
+  const issue = row.resolution === 'open';
   return <details className="diagnostic-event">
     <summary>
-      <span className={issue ? 'processing-failed' : ''}>{component} · {stage && stage + ' · '}<strong>{event.replaceAll('.', ' ')}</strong></span>
+      <span className={issue ? 'processing-failed' : ''}>{component} · {stage && stage + ' · '}<strong>{event.replaceAll('.', ' ')}</strong>
+        {row.resolution === 'resolved' && ' · Resolved'}</span>
       <time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>
       {context && <div className="muted">{context}</div>}
     </summary>

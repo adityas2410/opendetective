@@ -80,6 +80,7 @@ export interface DiagnosticFilter {
 }
 
 export interface DiagnosticRow {
+  resolution: 'open' | 'resolved' | 'history' | null;
   component: string;
   caseTitle: string | null;
   fileName: string | null;

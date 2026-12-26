@@ -7,7 +7,7 @@ import { MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, caseModelConfiguration, caseP
   type CaseDetails, type CaseModelCatalog, type CaseModelConfiguration, type CaseProvider, type CaseRecord } from './cases.js';
 import { registerEvidence } from './evidence-store.cjs';
 import { createChatStore } from './chat-store.cjs';
-import { startPythonWorker } from './python-worker.cjs';
+import { startPythonWorker, type WorkerHealth } from './python-worker.cjs';
 import { createProviderStore } from './provider-store.cjs';
 import { createProcessingStore } from './processing-store.cjs';
 import { createDiagnosticsStore } from './diagnostics-store.cjs';
@@ -131,8 +131,11 @@ void app.whenReady().then(() => {
     throw error;
   }
   const chatRequests = new Map<string, string>();
-  const workerFailure = (task: string, caseId?: string) => (reason: string) =>
-    diagnostics.record('Python', 'worker.failed', { task, reason }, caseId);
+  const workerHealth = (task: string, defaultCase?: string): WorkerHealth => (state, caseId = defaultCase) => {
+    if (shuttingDown) return;
+    if (state === 'ready') diagnostics.workerReady(task, caseId);
+    else diagnostics.record('Python', 'worker.failed', { task, reason: state }, caseId);
+  };
   const turnWorkers = new Map<string, { turnId: string; worker: ReturnType<typeof startPythonWorker>; canceled: boolean }>();
   let previewWorker: ReturnType<typeof startPythonWorker> | undefined;
   let graphWorker: ReturnType<typeof startPythonWorker> | undefined;
@@ -167,7 +170,7 @@ void app.whenReady().then(() => {
     const build = !job || job.prepared || job.status === 'failed';
     const item = { caseId, id };
     previews.add(item);
-    const worker = previewWorker ??= startPythonWorker(app.getAppPath(), dataDirectory, workerFailure('CSV preview'));
+    const worker = previewWorker ??= startPythonWorker(app.getAppPath(), dataDirectory, workerHealth('CSV preview'));
     try {
       return await worker('csv:page', { caseId, evidenceId: id, page, build }, build ? 900_000 : 30_000) as CsvPage;
     } catch (error) {
@@ -181,7 +184,7 @@ void app.whenReady().then(() => {
       if (shuttingDown) throw new Error('OpenDetective is closing.');
       if ('caseId' in params) requireCase(params.caseId);
       if (app.isPackaged) throw new Error('Knowledge Graph is available in the development build.');
-      const worker = graphWorker ??= startPythonWorker(app.getAppPath(), dataDirectory, workerFailure('Graph'));
+      const worker = graphWorker ??= startPythonWorker(app.getAppPath(), dataDirectory, workerHealth('Graph'));
       try {
         return await worker(method, params, 60_000);
       } catch (error) {
@@ -215,7 +218,7 @@ void app.whenReady().then(() => {
     SELECT id FROM cases WHERE id = ?
     AND id NOT IN (SELECT caseId FROM pending_case_deletions)
   `);
-  const requestPython = app.isPackaged ? undefined : startPythonWorker(app.getAppPath(), dataDirectory, workerFailure('Providers'));
+  const requestPython = app.isPackaged ? undefined : startPythonWorker(app.getAppPath(), dataDirectory, workerHealth('Providers'));
   const providerStore = createProviderStore(database);
   async function providerConnection(provider: Provider) {
     if (provider !== 'custom') {
@@ -277,7 +280,7 @@ void app.whenReady().then(() => {
   }
 
   const processingRunner = app.isPackaged ? undefined : createProcessingRunner(processingStore, app.getAppPath(), dataDirectory,
-    providerConnection, graphDatabase.connection, notifyProcessing, notifyGraph, graphDatabase.unavailable, workerFailure('Processing'));
+    providerConnection, graphDatabase.connection, notifyProcessing, notifyGraph, graphDatabase.unavailable, workerHealth('Processing'));
 
   async function caseCatalog(provider: CaseProvider): Promise<CaseModelCatalog> {
     if (!requestPython) throw new Error('Model discovery is available in the development build.');
@@ -411,7 +414,7 @@ void app.whenReady().then(() => {
     if (!requestPython) throw new Error('Chat is available in the development build.');
     if (chatRequests.has(chatId)) throw new Error('Wait for the current request in this chat to finish.');
     const turn = method === 'chat:send' ? { turnId: (params as { turnId: string }).turnId,
-      worker: startPythonWorker(app.getAppPath(), dataDirectory, workerFailure('Chat', caseId)), canceled: false } : undefined;
+      worker: startPythonWorker(app.getAppPath(), dataDirectory, workerHealth('Chat', caseId)), canceled: false } : undefined;
     chatRequests.set(chatId, caseId);
     const started = Date.now();
     if (turn) {

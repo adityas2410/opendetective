@@ -233,6 +233,17 @@ app.whenReady().then(async () => {
   await until(() => button('Retry'), 'retry UI');
   await until(async () => (await list()).every(j => j.status === 'complete'), 'complete after retry');
   await until(async () => /4 of 4 complete/.test(await body()), 'summary updated');
+  assert(await button('Settings'));
+  await until(() => run('document.querySelector("#settings-menu").matches(":popover-open")'), 'reopen settings after retry');
+  assert(await button('Diagnostics'));
+  await until(() => run(`document.querySelector('.diagnostic-history')?.innerText.includes('No issues found')`), 'retry cleared the issue');
+  await run(`(() => {
+    const field = document.querySelector('.diagnostic-filters select');
+    field.value = 'all';
+    field.dispatchEvent(new Event('change', {bubbles:true}));
+  })()`);
+  await until(() => run(`document.querySelector('.diagnostic-history')?.innerText.includes('job failed · Resolved')`), 'resolved history retained');
+  await run(`document.querySelector('[aria-label="Close diagnostics"]').click()`);
   assert(existsSync(join(profile,'evidence',record.id,'graph.json')));
   assert.equal(calls.filter(x => x.method === 'analysis').length, 4);
   await until(async () => /Knowledge graph updated/.test(await body()), 'graph completed notification');

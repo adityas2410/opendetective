@@ -41,6 +41,54 @@ test('app history combines existing file failures with global and case events', 
   assert.equal(diagnostics.list({ ...all, component: 'Chat' }).events.length, 0);
 });
 
+test('failed retries leave one issue per file and saved completion resolves earlier failures across restarts', t => {
+  const { database, store, configuration } = setup(t);
+  database.exec("ALTER TABLE cases ADD COLUMN title TEXT DEFAULT 'Iceberg'");
+  store.enqueue('one','a','batch',configuration);
+  store.claim();
+  database.exec(`INSERT INTO processing_diagnostics(jobId,createdAt,stage,event,details)
+    VALUES ('a','2026-12-24T01:00:00Z','analyzing','stage.failed','{}')`);
+  store.fail('a','quota');
+  const diagnostics = createDiagnosticsStore(database);
+  const issues = { issuesOnly: true, component: '', search: '', day: '' };
+  assert.deepEqual(diagnostics.list(issues).events.map(row => row.event), ['job.failed']);
+  store.retry('one','a',configuration);
+  assert.equal(diagnostics.list(issues).events.length, 0);
+  store.claim();
+  store.fail('a','timeout');
+  assert.equal(diagnostics.list(issues).events.length, 1);
+  database.exec("UPDATE evidence_processing_jobs SET status='complete' WHERE id='a'");
+  assert.equal(diagnostics.list(issues).events.length, 0);
+  const history = diagnostics.list({ ...issues, issuesOnly: false }).events;
+  assert.equal(history.length, 3);
+  assert(history.every(row => row.resolution === 'resolved'));
+  diagnostics.record('Chat', 'request.failed', { turnId: 'original' }, 'one');
+  diagnostics.record('Python', 'worker.failed', { task: 'Processing' }, 'one');
+  diagnostics.record('Docker', 'engine.failed');
+  database.exec("DELETE FROM evidence WHERE caseId='one'; DELETE FROM cases WHERE id='one'");
+  assert.equal(database.prepare('SELECT count(*) AS n FROM processing_diagnostics').get().n, 0);
+  assert.equal(database.prepare('SELECT count(*) AS n FROM app_diagnostics WHERE caseId IS NOT NULL').get().n, 0);
+  assert.deepEqual(diagnostics.list(issues).events.map(row => row.component), ['Docker']);
+});
+
+test('recovery is scoped to the same service, case, worker task or chat turn', t => {
+  const { database } = setup(t);
+  database.exec("ALTER TABLE cases ADD COLUMN title TEXT DEFAULT 'Sample'");
+  const log = createDiagnosticsStore(database);
+  const issues = { issuesOnly: true, component: '', search: '', day: '' };
+  log.record('Docker', 'engine.failed');
+  log.record('Python', 'worker.failed', { task: 'Graph' }, 'one');
+  log.record('Chat', 'request.failed', { turnId: 'a' }, 'one');
+  log.record('Neo4j', 'connection.ready');
+  log.workerReady('Graph', 'two');
+  log.record('Chat', 'request.completed', { turnId: 'b' }, 'one');
+  assert.equal(log.list(issues).events.length, 3);
+  log.record('Docker', 'engine.ready');
+  log.workerReady('Graph', 'one');
+  log.record('Chat', 'request.completed', { turnId: 'a' }, 'one');
+  assert.equal(log.list(issues).events.length, 0);
+});
+
 test('approve only displayed case jobs and retain unfinished phases across restart', t => {
   const { database, store, configuration } = setup(t);
   store.enqueue('one','a','batch',configuration); store.enqueue('two','b','batch',configuration);

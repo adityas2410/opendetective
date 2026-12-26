@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { CaseProvider } from './cases.js';
 import type { GraphConnection, GraphUpdate } from './graph.js';
 import { preparationVersion, type ProcessingJob } from './processing.js';
-import { startPythonWorker } from './python-worker.cjs';
+import { startPythonWorker, type WorkerHealth } from './python-worker.cjs';
 import type { createProcessingStore } from './processing-store.cjs';
 
 type Store = ReturnType<typeof createProcessingStore>;
@@ -13,7 +13,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export function createProcessingRunner(store: Store, projectDirectory: string, dataDirectory: string,
   connection: (provider: CaseProvider) => Promise<{ apiKey?: string }>, graphConnection: () => Promise<GraphConnection | undefined>,
   changed: (caseId: string) => void, graphUpdated: (update: GraphUpdate) => void, unavailable: (message: string) => void,
-  onWorkerFailure: (reason: string) => void) {
+  onWorkerHealth: WorkerHealth) {
   let worker: ReturnType<typeof startPythonWorker<Progress>> | undefined;
   let running = false;
   let current: ProcessingJob | undefined;
@@ -48,7 +48,7 @@ export function createProcessingRunner(store: Store, projectDirectory: string, d
     const credentials = job.approved ? await connection(job.provider).catch(() => ({ providerUnavailable: true })) : {};
     const graphDatabase = job.approved ? await graphConnection().catch(() => undefined) : undefined;
     if (canceled || stopped) return;
-    worker ??= startPythonWorker<Progress>(projectDirectory, dataDirectory, onWorkerFailure);
+    worker ??= startPythonWorker<Progress>(projectDirectory, dataDirectory, onWorkerHealth);
     const result = await worker('processing:run', { caseId: job.caseId, evidenceId: job.id,
       preparationVersion: preparationVersion(job.format), graphDatabase, ...credentials }, 3_600_000, event => progress(job.caseId, event)) as { status: string };
     if (!canceled && !stopped && result.status === 'complete') clearCheckpoint(job.caseId, job.id);
@@ -57,7 +57,7 @@ export function createProcessingRunner(store: Store, projectDirectory: string, d
   async function cleanup(caseId: string) {
     const graphDatabase = await graphConnection();
     if (canceled || stopped) return;
-    worker ??= startPythonWorker<Progress>(projectDirectory, dataDirectory, onWorkerFailure);
+    worker ??= startPythonWorker<Progress>(projectDirectory, dataDirectory, onWorkerHealth);
     await worker('graph:cleanup', { caseId, graphDatabase }, 120_000, event => progress(caseId, event));
   }
 

@@ -8,8 +8,10 @@ import type { ChatProgress } from './chat.js';
 
 type ProgressListener<T> = (progress: T) => void;
 
+export type WorkerHealth = (state: 'timeout' | 'unexpected stop' | 'ready', caseId?: string) => void;
+
 export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: string, dataDirectory: string,
-  onFailure?: (reason: string) => void) {
+  onHealth?: WorkerHealth) {
   const windows = process.platform === 'win32';
   const venvPython = join(projectDirectory, '.venv', ...(windows ? ['Scripts', 'python.exe'] : ['bin', 'python']));
   const python = existsSync(venvPython) ? venvPython : windows ? 'python' : 'python3';
@@ -24,6 +26,7 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
     reject: (error: Error) => void;
     onProgress?: ProgressListener<TProgress>;
     sandbox?: AbortController;
+    caseId?: string;
   }>();
   let nextId = 0;
   let stopping = false;
@@ -59,7 +62,10 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
 
   function fail(error: unknown) {
     if (stopping) return;
-    onFailure?.(error === 'Timed out waiting for Python.' ? 'timeout' : 'unexpected stop');
+    const reason = error === 'Timed out waiting for Python.' ? 'timeout' : 'unexpected stop';
+    const affected = new Set([...pending.values()].map(request => request.caseId));
+    if (!affected.size) affected.add(undefined);
+    for (const caseId of affected) onHealth?.(reason, caseId);
     console.error('Python worker:', error);
     stop();
   }
@@ -98,7 +104,10 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
       }
       pending.delete(response.id);
       if (typeof response.error === 'string') request.reject(new Error(response.error));
-      else request.resolve(response.result);
+      else {
+        onHealth?.('ready', request.caseId);
+        request.resolve(response.result);
+      }
     } catch (error) {
       fail(error);
     }
@@ -114,6 +123,7 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
       if (typeof caseId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(caseId)) cases.add(caseId);
       const timeout = setTimeout(() => fail('Timed out waiting for Python.'), timeoutMs);
       pending.set(id, {
+        caseId: typeof caseId === 'string' ? caseId : undefined,
         resolve: (result) => { clearTimeout(timeout); resolve(result); },
         reject: (error) => { clearTimeout(timeout); reject(error); },
         onProgress,
