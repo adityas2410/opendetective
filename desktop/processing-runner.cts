@@ -50,7 +50,8 @@ export function createProcessingRunner(store: Store, projectDirectory: string, d
     if (canceled || stopped) return;
     worker ??= startPythonWorker<Progress>(projectDirectory, dataDirectory, onWorkerHealth);
     const result = await worker('processing:run', { caseId: job.caseId, evidenceId: job.id,
-      preparationVersion: preparationVersion(job.format), graphDatabase, ...credentials }, 3_600_000, event => progress(job.caseId, event)) as { status: string };
+      preparationVersion: preparationVersion(job.format), prepareOnly: !job.approved,
+      graphDatabase, ...credentials }, 3_600_000, event => progress(job.caseId, event)) as { status: string };
     if (!canceled && !stopped && result.status === 'complete') clearCheckpoint(job.caseId, job.id);
   }
 

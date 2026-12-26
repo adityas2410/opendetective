@@ -166,10 +166,14 @@ def run_processing(data: Path, request: dict, env_file: Path, on_progress=None):
             return {}
 
         def authorize(_state):
-            if not active()["approved"]:
-                db.execute("UPDATE evidence_processing_jobs SET status='awaiting approval',updatedAt=? WHERE id=?", (now(), evidence_id))
-                report({"stage": "awaiting approval"})
-                interrupt("awaiting approval")
+            if request.get("prepareOnly") or not active()["approved"]:
+                # Approval can arrive after Electron claimed this job without
+                # credentials. Reclaim it with both connections before analysis.
+                with transaction(db):
+                    status = "queued" if active()["approved"] else "awaiting approval"
+                    db.execute("UPDATE evidence_processing_jobs SET status=?,updatedAt=? WHERE id=?", (status, now(), evidence_id))
+                report({"stage": status})
+                interrupt(status)
             active(True)
             return {}
 

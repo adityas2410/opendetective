@@ -81,6 +81,21 @@ class GraphTests(unittest.TestCase):
                              "findingIds": [finding["id"] for finding in context["newFindings"]]}], "relationships": [], "merges": []}
         return AIMessage(content=json.dumps(result))
 
+    def test_approval_after_claim_requires_fresh_credentials_before_analysis(self):
+        eid = self.add_file("Local preparation only.", approved=False)
+        request = {"caseId": self.case, "evidenceId": eid, "preparationVersion": 1}
+        # Approval arrives while the original preparation request is in flight.
+        self.database.execute("UPDATE evidence_processing_jobs SET approved=1 WHERE id=?", (eid,))
+        with patch("opendetective.processing_workflow.analyze_chunk") as analyze:
+            result = run_processing(self.data, {**request, "prepareOnly": True}, self.data / ".env")
+            self.assertEqual(result["status"], "queued")
+            analyze.assert_not_called()
+            self.database.execute("UPDATE evidence_processing_jobs SET status='analyzing' WHERE id=?", (eid,))
+            analyze.side_effect = RuntimeError("stop at analysis")
+            with self.assertRaisesRegex(RuntimeError, "stop at analysis"):
+                self.run_job(eid)
+            self.assertEqual(analyze.call_args.args[1]["apiKey"], "synthetic")
+
     def test_end_to_end_approval_and_failed_embedding_reuse(self):
         eid = self.add_file("Cedar owns inventory A.", approved=False)
         model = Mock(invoke=Mock(side_effect=self.graph_reply))
