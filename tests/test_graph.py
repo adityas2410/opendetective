@@ -146,6 +146,46 @@ class GraphTests(unittest.TestCase):
         self.assertTrue(any(node["kind"] == "observation" and node["findings"][0]["id"] == "f" for node in preserved["nodes"]))
         self.assertTrue(all(edge["kind"] == "citation" for edge in preserved["relationships"]))
 
+    def test_observations_need_independent_shared_references_to_merge(self):
+        def record(key, code, name):
+            return {"id": key, "kind": "observation", "text": f"Order {code} for {name}",
+                    "citations": [{"id": key, "name": key + ".txt", "start": 1, "end": 1, "location": None}],
+                    "provider": "openai", "model": "test"}
+
+        findings = {}
+        nodes = []
+        for index, (code, name) in enumerate([("RX-301", "Blue Harbor"), ("RX-301", "Blue Harbor"),
+                                              ("RX-301", "Jamie Park"), ("RX-709", "Jamie Park")]):
+            f = record(str(index), code, name)
+            findings[f["id"]] = f
+            nodes.append({"id": f"n{index}", "label": name, "kind": "entity", "findings": [f]})
+        base = {"schemaVersion": 2, "caseId": self.case, "revision": 1}
+        graph = with_sources(base, nodes, [])
+        self.assertEqual(reconcile_entities(graph, findings), graph)
+        for i in (0, 1):
+            f = record(f"more{i}", "TX-892", "Blue Harbor")
+            findings[f["id"]] = f
+            nodes[i]["findings"].append(f)
+        result = reconcile_entities(with_sources(base, nodes, []), findings)
+        entities = [n for n in result["nodes"] if n["kind"] == "entity"]
+        self.assertEqual(sorted(n["label"] for n in entities), ["Blue Harbor", "Jamie Park", "Jamie Park"])
+        self.assertEqual(len(next(n for n in entities if n["label"] == "Blue Harbor")["findings"]), 4)
+        self.assertEqual(reconcile_entities(result, findings), result)
+
+    def test_file_alias_retains_authored_edges_after_rebuild(self):
+        f = {"id": "seen", "kind": "observation", "text": "An open door.",
+             "citations": [{"id": "photo", "name": "Room.jpg", "start": 1, "end": 1, "location": None}],
+             "provider": "openai", "model": "test"}
+        nodes = [{"id": "alias", "kind": "entity", "label": "Room.jpg", "findings": [f]},
+                 {"id": "door", "kind": "observation", "label": "Door", "findings": [f]}]
+        edge = {"id": "edge", "kind": "relationship", "source": "alias", "target": "door", "label": "shows", "findings": [f]}
+        graph = with_sources({"schemaVersion": 2, "caseId": self.case, "revision": 1}, nodes, [edge])
+        result = reconcile_entities(graph, {"seen": f})
+        self.assertEqual(len(result["nodes"]), 2)
+        self.assertIn({**edge, "source": "evidence:photo"}, result["relationships"])
+        self.assertEqual(prune_graph(result, {"seen": f}), result)
+        self.assertFalse(prune_graph(result, {})["nodes"])
+
     def test_incident_number_links_photo_and_report_from_saved_findings(self):
         def observation(identifier, filename, text):
             return {"id": identifier, "kind": "observation", "text": text, "provider": "openai", "model": "synthetic",

@@ -73,8 +73,10 @@ class GraphFindingError(GraphError):
 def semantic_items(graph):
     nodes = [node for node in graph["nodes"] if node["kind"] != "evidence"]
     node_ids = {node["id"] for node in nodes}
+    # Preserve authored file-to-item relationships. File-to-file incident links
+    # and citations are derived again from the remaining evidence.
     edges = [edge for edge in graph["relationships"] if edge["kind"] == "relationship"
-             and edge["source"] in node_ids and edge["target"] in node_ids]
+             and (edge["source"] in node_ids or edge["target"] in node_ids)]
     return nodes, edges
 
 
@@ -120,6 +122,8 @@ def with_sources(graph, nodes, edges):
                     source["findings"].append(finding)
                 endpoints = [item["source"], item["target"]] if "source" in item else [item["id"]]
                 for endpoint in endpoints:
+                    if endpoint == source_id:
+                        continue
                     edge_id = stable_id("citation", endpoint, source_id)
                     reference = citation_edges.setdefault(edge_id, {"id": edge_id, "kind": "citation", "label": "Cited in",
                                                                      "source": endpoint, "target": source_id, "findings": []})
@@ -140,6 +144,7 @@ def prune_graph(graph, findings):
 
     nodes = list(retained(nodes))
     ids = {node["id"] for node in nodes}
+    ids.update(f"evidence:{c['id']}" for f in findings.values() for c in f["citations"])
     edges = [edge for edge in retained(edges) if edge["source"] in ids and edge["target"] in ids]
     return with_sources(graph, nodes, edges)
 
@@ -176,26 +181,80 @@ def entity_identity(node):
     return None
 
 
+def corroborated_duplicates(nodes):
+    """Check pairs sharing a label against repeated record IDs in their own findings."""
+    by_name = {}
+    for node in nodes:
+        if node["kind"] != "entity" or node.get("inferred") or node.get("uncertainty"):
+            continue
+        if specific_name(node["label"]):
+            by_name.setdefault(normalized_name(node["label"]), []).append(node)
+    for name, pair in by_name.items():
+        if len(pair) != 2:
+            continue
+        mention = re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)")
+        references = []
+        for node in pair:
+            records = {}
+            for finding in node["findings"]:
+                if finding["kind"] in ("inference", "question") or finding.get("uncertainty"):
+                    continue
+                terms = key_terms(finding)
+                if name not in terms and not mention.search(normalized_name(finding["text"])):
+                    continue
+                for token in terms:
+                    if token != name and re.fullmatch(r"(?=.*[a-z])(?=.*\d)[a-z0-9_-]{5,}", token):
+                        records.setdefault(token, set()).add(finding["id"])
+            references.append(records)
+        left, right = references
+        shared = left.keys() & right.keys()
+        # Two identifiers from one record alone are insufficient corroboration.
+        if len(shared) >= 2 and all(len(set().union(*(side[t] for t in shared))) >= 2 for side in references):
+            yield pair
+
+
 def reconcile_entities(graph, findings):
     """Combine duplicate nodes for the same explicit identity within and across evidence files.
 
-    Exact, named subjects are authoritative here. Semantic similarity alone cannot establish
-    identity, and uncertain or unnamed objects remain separate. The graph and its supporting
-    findings are the inputs; this operation never generates new facts or embeddings.
+    Use explicit identities or corroborating record references. No model calls are needed.
     """
     node_list, edge_list = semantic_items(graph)
     nodes = {node["id"]: deepcopy(node) for node in node_list}
+    order = {identifier: index for index, identifier in enumerate(findings)}
+    remapped = {}
+    renamed = False
+    neighbors = {}
+    for edge in edge_list:
+        if edge["source"] != edge["target"]:
+            neighbors.setdefault(edge["source"], set()).add(edge["target"])
+    # Only fold a filename alias if its findings and file identity survive
+    # independently of the alias when the next update rebuilds source nodes.
+    supported = {f["id"] for item in (*node_list, *edge_list) if item["kind"] != "entity" for f in item["findings"]}
+    for node in node_list:
+        if node["kind"] != "entity" or node.get("inferred") or node.get("uncertainty"):
+            continue
+        citations = [c for f in node["findings"] for c in f["citations"]]
+        if (citations and all(c["name"] == node["label"] and c["id"] == citations[0]["id"] for c in citations)
+                and all(f["id"] in supported for f in node["findings"])):
+            remapped[node["id"]] = f"evidence:{citations[0]['id']}"
+            del nodes[node["id"]]
+
     groups = {}
     for node in nodes.values():
         identity = entity_identity(node)
         if identity:
             key, name = identity
             groups.setdefault(key, []).append((node, name))
-    order = {identifier: index for index, identifier in enumerate(findings)}
-    remapped = {}
-    renamed = False
+    for pair in corroborated_duplicates(nodes.values()):
+        key = normalized_name(pair[0]["label"])
+        if any(node not in pair for node, _ in groups.get(key, [])):
+            continue
+        groups[key] = [(node, node["label"]) for node in pair]
     for group in groups.values():
         source_ids = {citation["id"] for node, _ in group for finding in node["findings"] for citation in finding["citations"]}
+        ids = {node["id"] for node, _ in group}
+        if any(not ids.isdisjoint(neighbors.get(identifier, ())) for identifier in ids):
+            continue
         if len(group) == 1 and len(source_ids) < 2:
             continue
         # Keep the earliest observed entity's stable ID, so graph selection and existing links survive.
@@ -238,7 +297,8 @@ def relevant_context(graph, additions, findings, semantic_ids):
     selected.sort(key=lambda node: node["id"] not in named_matches)
     selected = selected[:24]
     selected_ids = {node["id"] for node in selected}
-    selected_edges = [edge for edge in edges if edge["source"] in selected_ids or edge["target"] in selected_ids][:24]
+    selected_edges = [edge for edge in edges if not edge["source"].startswith("evidence:") and not edge["target"].startswith("evidence:")
+                      and (edge["source"] in selected_ids or edge["target"] in selected_ids)][:24]
     endpoints = {edge[field] for edge in selected_edges for field in ("source", "target")}
     selected.extend(node for node in nodes if node["id"] in endpoints - selected_ids)
     context_ids = list(dict.fromkeys([*(f["id"] for f in related), *(f["id"] for item in (*selected, *selected_edges) for f in item["findings"])]))
