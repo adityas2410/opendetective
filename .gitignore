@@ -1,0 +1,24 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+node_modules/
+*.egg-info/
+data/
+cases/
+
+# Local agent instructions, planning and research notes
+/AGENTS.md
+/REQUIREMENTS.md
+/RESEARCH.md
+
+# Local test cases and evidence
+/LIVE_TEST_NOTES.md
+/EVIDENCE_TO_GRAPH.md
+/TEST_CASE_ICEBERG_MURDERS.md
+/test-evidence/
