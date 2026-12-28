@@ -130,6 +130,30 @@ class GraphTests(unittest.TestCase):
             self.assertNotIn("synthetic", json.dumps([dict(row) for row in diagnostic_events]))
             self.assertNotIn(b"synthetic", (self.data / "evidence" / self.case / f"processing-{eid}.sqlite").read_bytes())
 
+    def test_chat_uses_saved_analysis_without_reprocessing(self):
+        from opendetective.chat_search import search_case
+        source = self.add_file("Cedar inventory shipment")
+        catalog = {source: {"name": "inventory.txt"}}
+
+        def retrieve(settings=None):
+            return search_case(self.data, self.case, catalog, "Cedar inventory", settings or {},
+                               self.data / ".env", lambda *_: False)
+
+        self.assertEqual(retrieve()[0], [])
+        with patch("opendetective.processing_workflow.analyze_chunk", side_effect=analysis) as analyzed, \
+                patch("opendetective.processing_workflow.embed_documents", side_effect=GraphError("Offline")) as embed:
+            with self.assertRaises(GraphError):
+                self.run_job(source)
+            findings, coverage = retrieve()
+            self.assertTrue(coverage)
+            self.assertEqual(findings[0]["citations"][0]["id"], source)
+            self.database.execute("UPDATE evidence_search_chunks SET indexed=1 WHERE evidenceId=?", (source,))
+            with patch("opendetective.chat_search.graph_rows", side_effect=OSError("offline")):
+                self.assertEqual(retrieve({"graphDatabase": self.config})[0], findings)
+            self.assertEqual(retrieve()[0], findings)
+            self.assertEqual(analyzed.call_count, 1)
+            self.assertEqual(embed.call_count, 1)
+
     def test_schema_and_scope_reject_unsupplied_findings(self):
         eid = self.add_file("Cedar owns inventory A.")
         # Provide a saved finding of this case to the graph validator.
@@ -417,10 +441,12 @@ class GraphTests(unittest.TestCase):
                                  "embeddingModel": "text-embedding-3-small"}
                 with patch("opendetective.vector_index.embedding_model") as encoder:
                     encoder.return_value.embed_query.return_value = [1.0, 0.1, 0.0]
-                    hits, status = search_case(self.data, self.case, catalog, "Cedar", configuration,
+                    hits, status = search_case(self.data, self.case, catalog, "unrelated-keyword", configuration,
                                                self.data / ".env", lambda *_: True)
                     self.assertFalse(status)
                     self.assertEqual({ref["id"] for hit in hits for ref in hit["citations"]}, {first, second})
+                    shared = [hit.get("graphEntityIds", []) for hit in hits]
+                    self.assertTrue(set(shared[0]).intersection(shared[1]))
                     encoder.return_value.embed_query.assert_called_once()
                 self.database.execute("DELETE FROM evidence WHERE id=?", (first,))
                 self.database.execute("INSERT INTO graph_cleanup VALUES (?,0,NULL)", (self.case,))

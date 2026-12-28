@@ -13,8 +13,10 @@ WITH node, score
 WHERE node.workspace=$workspace AND node.caseId=$caseId AND node.evidenceId IN $allowed
   AND node.provider=$provider AND node.embeddingModel=$model
 OPTIONAL MATCH (node)<-[:OD_SUPPORTED_BY]-(a:ODGraphNode {workspace:$workspace,caseId:$caseId})
+WHERE a.kind <> 'evidence'
 OPTIONAL MATCH (a)-[r:OD_RELATIONSHIP]-(b:ODGraphNode {workspace:$workspace,caseId:$caseId})
 RETURN node.id AS hit, node.findingIds AS direct, node.evidenceId AS source,
+       CASE WHEN a.kind='entity' THEN a.id END AS entity,
        a.findingIds AS shared, r.findingIds AS related, b.findingIds AS adjacent,
        r.label AS relation, r.inferred AS inferred, r.uncertainty AS uncertainty, score
 ORDER BY score DESC LIMIT 80
@@ -25,6 +27,8 @@ def graph_rows(data, case_id, sources, query, settings, env_file, review):
     from neo4j_graphrag.retrievers import VectorCypherRetriever
     from .vector_index import embedding_model
 
+    if settings.get("providerUnavailable"):
+        return [], "Case embedding provider unavailable."
     workspace = workspace_id(data)
     index, _ = index_names(workspace, case_id)
     driver, database = graph_connection(settings.get("graphDatabase"))
@@ -49,8 +53,10 @@ def graph_rows(data, case_id, sources, query, settings, env_file, review):
 def rank_results(query, findings, locations, rows, catalog):
     """Keep support IDs grouped by graph item. Never use a shared label to infer identity."""
     weights = {}
+    groups = {}
     links = []
     terms = set(re.findall(r"[\w-]{3,}", query.casefold()))
+    terms.difference_update("the what which this that have from with were about and for who was how are can does case".split())
     for key, item in findings.items():
         if locations[key]["evidenceId"] not in catalog:
             continue
@@ -65,6 +71,12 @@ def rank_results(query, findings, locations, rows, catalog):
             for key in ids:
                 if key in weights:
                     weights[key] = max(weights[key], bonus + row["score"])
+        # Group by published entity ID, never by display name. Only expose
+        # support that resolves to a current, in-scope original finding.
+        if row.get("entity"):
+            for key in row["shared"] or []:
+                if key in weights:
+                    groups.setdefault(key, set()).add(row["entity"])
         support = row["related"]
         if support and row["relation"] and all(key in weights for key in support):
             link = (row["relation"], tuple(support), row["inferred"], row["uncertainty"])
@@ -76,6 +88,8 @@ def rank_results(query, findings, locations, rows, catalog):
         finding = findings[key]
         results.append({k: finding[k] for k in ("text", "subject", "predicate", "object", "inferred",
                                                  "uncertainty", "kind", "citations") if k in finding})
+        if key in groups:
+            results[-1]["graphEntityIds"] = sorted(groups[key])
     for label, ids, inferred, uncertainty in links:
         if set(ids).issubset(selected):
             results.append({"relationship": label, "inferred": inferred, "uncertainty": uncertainty,
@@ -94,10 +108,13 @@ def search_case(data, case_id, catalog, query, settings, env_file, review):
             "SELECT DISTINCT evidenceId FROM evidence_search_chunks WHERE caseId=? AND indexed=1", (case_id,))}
         partial = {r[0] for r in db.execute(
             "SELECT evidenceId FROM evidence_search_chunks WHERE caseId=? AND indexed=0", (case_id,))}
+        partial.update(r[0] for r in db.execute(
+            "SELECT id FROM evidence_processing_jobs WHERE caseId=? AND status!='complete'", (case_id,)))
     rows, status = [], "Indexing incomplete."
     if indexed.intersection(catalog) and settings.get("graphDatabase"):
         try:
-            rows, status = graph_rows(data, case_id, catalog, query, settings, env_file, review)
+            allowed = {key: catalog[key] for key in catalog if key in indexed}
+            rows, status = graph_rows(data, case_id, allowed, query, settings, env_file, review)
         except Exception as error:
             logging.getLogger(__name__).warning("Chat graph retrieval unavailable (%s)", type(error).__name__)
             status = "Graph search unavailable."

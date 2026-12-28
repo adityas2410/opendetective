@@ -11,11 +11,12 @@ class RetrievalTests(unittest.TestCase):
         findings = {key: {"text": text, "citations": [{"id": key, "start": row, "end": row}]}
                     for key, text, row in (("a", "Shipment A-12", 4), ("b", "Payment", 7), ("c", "Private", 9))}
         locations = {k: {"evidenceId": k} for k in findings}
-        hit = dict(source="a", direct=["a"], shared=["a", "b", "c"], related=["c"], adjacent=[],
+        hit = dict(source="a", entity="merged", direct=["a"], shared=["a", "b", "c"], related=["c"], adjacent=[],
                    relation="Unapproved", score=.91)
         hits = chat_search.rank_results("Shipment", findings, locations, [hit], {"a": {}, "b": {}})
         self.assertEqual([h["citations"][0]["start"] for h in hits], [4, 7])
-        self.assertEqual(chat_search.rank_results("Shipment", findings, locations, [], {"a": {}}), hits[:1])
+        self.assertEqual([h["graphEntityIds"] for h in hits], [["merged"], ["merged"]])
+        self.assertEqual(chat_search.rank_results("Shipment", findings, locations, [], {"a": {}}), [findings["a"]])
 
     def test_query_embedding_only_after_online_index_and_review(self):
         settings = {"provider": "openai", "embeddingModel": "case-model"}
