@@ -136,7 +136,7 @@ void app.whenReady().then(() => {
     if (state === 'ready') diagnostics.workerReady(task, caseId);
     else diagnostics.record('Python', 'worker.failed', { task, reason: state }, caseId);
   };
-  const turnWorkers = new Map<string, { turnId: string; worker: ReturnType<typeof startPythonWorker>; canceled: boolean }>();
+  const turnWorkers = new Map<string, { turnId: string; worker: ReturnType<typeof startPythonWorker>; pendingReview?: string; canceled: boolean }>();
   let previewWorker: ReturnType<typeof startPythonWorker> | undefined;
   let graphWorker: ReturnType<typeof startPythonWorker> | undefined;
   let graphQueue: Promise<unknown> = Promise.resolve();
@@ -444,6 +444,17 @@ void app.whenReady().then(() => {
     }
   }
 
+  ipcMain.handle('chat:review', (_event, caseId: unknown, chatId: unknown, turnId: unknown,
+    token: unknown, approved: unknown) => {
+    requireCase(caseId);
+    if (typeof chatId !== 'string' || chatRequests.get(chatId) !== caseId) return;
+    const turn = turnWorkers.get(chatId);
+    if (!turn || turn.turnId !== turnId || typeof token !== 'string' || turn.pendingReview !== token ||
+        typeof approved !== 'boolean') return;
+    turn.pendingReview = undefined;
+    turn.worker.review(token, approved);
+  });
+
   ipcMain.handle('chat:cancel', async (_event, caseId: unknown, chatId: unknown, turnId: unknown) => {
     requireCase(caseId);
     if (typeof chatId !== 'string' || chatRequests.get(chatId) !== caseId) return;
@@ -505,9 +516,22 @@ void app.whenReady().then(() => {
       diagnostics.record('Chat', 'provider.failed', { turnId, provider }, caseId);
       throw error;
     });
-    return chat('chat:send', caseId, chatId, { provider, model, message: message.trim(), mentions, turnId, csvTools: true, ...connection }, (progress) => {
+    const record = findCase.get(caseId) as unknown as CaseRecord;
+    const configuration = caseModelConfiguration(record);
+    const retrieval = configuration && {
+      provider: configuration.provider, embeddingModel: configuration.embeddingModel,
+      graphDatabase: graphDatabase.status().state === 'ready' ? await graphDatabase.connection().catch(() => undefined) : undefined,
+      ...await providerConnection(configuration.provider).catch(() => ({ providerUnavailable: true })),
+    };
+    return chat('chat:send', caseId, chatId, { provider, model, retrieval,
+      caseContext: { title: record.title, description: record.description }, message: message.trim(), mentions, turnId, csvTools: true, ...connection }, (progress) => {
       try {
         if (!event.sender.isDestroyed()) {
+          if (progress.stage === 'review') {
+            const turn = turnWorkers.get(chatId);
+            if (!turn || turn.turnId !== turnId) return;
+            turn.pendingReview = progress.token;
+          }
           event.sender.send('chat:progress', { caseId, chatId, turnId, progress } satisfies ChatProgressEvent);
         }
       } catch {

@@ -26,7 +26,7 @@ const mock = require('../dist/main/python-worker.cjs');
 mock.startPythonWorker = () => {
   const worker = ++workerIndex;
   let close;
-  let rejectActive;
+  let rejectActive, replyToReview;
   const closed = new Promise(resolve => { close = resolve; });
   const request = async (method, params = {}, _timeout, onProgress = () => {}) => {
     calls.push({ worker, method, params });
@@ -41,6 +41,20 @@ mock.startPythonWorker = () => {
     if (method === 'chat:load') return { provider: 'gemini', model: 'test-flash-lite', messages: [] };
     if (method === 'chat:models') return [{ id: 'test-flash-lite', name: 'Small test model' }];
     if (method === 'chat:send') {
+      if (params.message === 'Check the total') {
+        assert(params.caseContext.title);
+        assert(params.caseContext.description);
+        assert.equal(params.retrieval.provider, 'gemini');
+        for (const kind of ['embedding', 'evidence']) {
+          const token = randomUUID();
+          const approved = await new Promise(resolve => {
+            replyToReview = (received, decision) => { assert.equal(received, token); resolve(decision); };
+            onProgress({ stage: 'review', token, kind, recipient: 'Synthetic provider',
+              items: kind === 'embedding' ? ['Find receipts'] : [{type: 'text', text: 'inventory.csv, row 2: A,5'}] });
+          });
+          assert.equal(approved, kind === 'embedding');
+        }
+      }
       if (params.message === 'Cancel this calculation' && !canceledOnce) {
         canceledOnce = true;
         return new Promise((_resolve, reject) => { rejectActive = reject; });
@@ -109,7 +123,7 @@ mock.startPythonWorker = () => {
     }
     throw new Error(`Unexpected request ${method}`);
   };
-  return Object.assign(request, { stop: () => { rejectActive?.(new Error('Worker stopped')); close(); }, closed });
+  return Object.assign(request, { review: (token, approved) => replyToReview(token, approved), stop: () => { rejectActive?.(new Error('Worker stopped')); close(); }, closed });
 };
 require('../dist/main/main.cjs');
 async function until(check, label) {
@@ -355,6 +369,10 @@ app.whenReady().then(async () => {
   await until(async () => /Review model sharing/.test(await body()), 'chat sharing');
   assert.equal(calls.filter(x => x.method === 'chat:send').length, 0);
   assert(await button('Send message'));
+  await until(async () => /Find receipts/.test(await body()), 'embedding text review');
+  assert(await button('Approve and send'));
+  await until(async () => /inventory.csv, row 2: A,5/.test(await body()), 'evidence preview');
+  assert(await button('Decline and continue'));
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
   assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, files.length);
   assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'analysis').worker);

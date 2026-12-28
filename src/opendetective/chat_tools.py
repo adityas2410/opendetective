@@ -1,0 +1,163 @@
+"""Turn-local native Case Chat tools. No provider messages or credentials enter checkpoints."""
+
+import json
+import sqlite3
+from pathlib import Path
+
+from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.tools import StructuredTool
+
+from .chat_sources import ChatError, read_excerpt
+from .chat_search import search_case
+
+
+def evidence_tools():
+    def read_evidence(id: str, start: int = 1, end: int | None = None):
+        """Read a case file by ID. Specify original 1-based page, row or line range. Omit end for remainder."""
+
+    def search_case_graph(query: str):
+        """Discover connected findings, timelines or semantic matches across evidence. Use a standalone query."""
+
+    return [StructuredTool.from_function(read_evidence), StructuredTool.from_function(search_case_graph)]
+
+
+class TurnTools:
+    def __init__(self, directory: Path, request, catalog, env_file, report):
+        self.directory = directory
+        self.request = request
+        self.catalog = catalog
+        self.env_file = env_file
+        self.report = report
+        self.ranges = []
+        self.checked = []
+        self.computations = []
+        self.cache = {}
+        self.declined = set()
+        self.csv_calls = 0
+        self.count = 0
+        selected = set(request.get("mentions", []))
+        self.sources = [f for f in catalog.values() if f["format"] == "csv" and f["id"] in selected]
+        if not self.sources:
+            self.sources = [f for f in catalog.values() if f["format"] == "csv"]
+        self.tools = evidence_tools() if catalog else []
+        if self.sources and request.get("csvTools"):
+            from .csv_agent import csv_tools
+            self.tools.extend(csv_tools(directory, self.sources))
+        self.by_name = {tool.name: tool for tool in self.tools}
+
+    def review(self, kind, recipient, items):
+        key = (kind, recipient)
+        if key in self.declined:
+            return False
+        review = self.request.get("review")
+        if not review or not review(kind, recipient, items):
+            self.declined.add(key)
+            return False
+        return True
+
+    def label(self, source, start, end):
+        from .chat import source_label
+        item = dict(id=source["id"], name=source["name"], format=source["format"], start=start, end=end)
+        if item not in self.checked:
+            self.checked.append(item)
+        return source_label(self.checked.index(item) + 1, item)
+
+    def read(self, args):
+        from .chat import read_requests
+        specs = read_requests([args], self.catalog, self.ranges)
+        if not specs:
+            raise ChatError("Unknown file or invalid range. Ask for a specific source.")
+        spec = specs[0]
+        source = self.catalog[spec["id"]]
+        self.report({"stage": "checking", "files": [source["name"]]})
+        excerpt = read_excerpt(self.directory, source, spec)
+        self.ranges.append(excerpt.excerpt)
+        return [self.label(source, excerpt.excerpt["start"], excerpt.excerpt["end"]), excerpt.block]
+
+    def search(self, query):
+        if not isinstance(query, str) or not 0 < len(query.strip()) <= 2000:
+            raise ChatError("Supply a short, specific search question.")
+        self.report({"stage": "searching"})
+        hits, coverage = search_case(self.directory.parent.parent, self.request["caseId"], self.catalog,
+                                     query, self.request.get("retrieval") or {}, self.env_file, self.review)
+        for hit in hits:
+            hit["sources"] = [self.label(self.catalog[c["id"]], c["start"], c["end"])
+                              for c in hit.pop("citations")]
+        return [json.dumps({"coverage": coverage, "findings": hits}, ensure_ascii=False)]
+
+    def calculate(self, call):
+        if self.csv_calls >= 3:
+            raise ChatError("The calculation limit was reached.")
+        self.csv_calls += 1
+        self.report({"stage": "calculating"})
+        computation = self.by_name[call["name"]].invoke(call["args"])
+        labels = [self.label(self.catalog[r["id"]], r["start"], r["end"]) for r in computation["references"]]
+        self.computations.append(computation)
+        return [json.dumps({"sources": labels, **{k: computation[k] for k in ("id", "value", "references")}},
+                           ensure_ascii=False)]
+
+    def execute(self, call):
+        name, args = call["name"], call["args"]
+        if name not in self.by_name or not isinstance(args, dict):
+            raise ChatError("Unavailable tool.")
+        if name == "read_evidence":
+            return self.read(args)
+        if name == "search_case_graph":
+            return self.search(args.get("query"))
+        return self.calculate(call)
+
+    def batch(self, calls):
+        """Stage results locally until the investigator has reviewed this whole batch."""
+        pending, preview, media = [], [], []
+        before = len(self.checked), len(self.computations)
+        recipient = self.request["provider"] + " / " + self.request["model"]
+        if self.request.get("custom"):
+            recipient += " (" + self.request["custom"]["url"] + ")"
+        hosted = self.request["provider"] != "ollama"
+        for call in calls:
+            self.count += 1
+            args = call["args"]
+            if call["name"] == "search_case_graph" and isinstance(args.get("query"), str):
+                args = " ".join(args["query"].casefold().split())
+            key = json.dumps([call["name"], args], sort_keys=True)
+            if hosted and ("evidence", recipient) in self.declined:
+                pending.append((call, "Evidence sharing declined. Answer from approved context."))
+                continue
+            if key in self.cache:
+                pending.append((call, self.cache[key]))
+                continue
+            try:
+                result = self.execute(call)
+                parts = []
+                for block in result:
+                    if isinstance(block, str):
+                        parts.append(block)
+                    elif block["type"] == "text":
+                        parts.append(block["text"])
+                    else:
+                        media.extend([{"type": "text", "text": parts[0]}, block])
+                        parts.append("Visual evidence attached in the following message.")
+                        preview.append(block)
+                value = "\n".join(parts)
+                preview.append({"type": "text", "text": value})
+                self.cache[key] = value
+            except (ChatError, ValueError, OSError, TypeError, KeyError, sqlite3.Error) as error:
+                if isinstance(error, ChatError) and call["name"] == "read_evidence" and str(error).startswith("Could not read"):
+                    raise
+                # A failed CSV query can include a cell value in its error. Do not
+                # forward local exception details as an unreviewed tool result.
+                value = "Invalid arguments or unavailable evidence. Check the catalog, range or query."
+                if isinstance(error, ChatError) and call["name"] == "read_evidence":
+                    value = str(error)
+            pending.append((call, value))
+        if hosted and preview and not self.review("evidence", recipient, preview):
+            del self.checked[before[0]:]
+            del self.computations[before[1]:]
+            media.clear()
+            self.cache.clear()
+            pending = [(call, "Sharing declined. Answer from approved context and explain the gap.") for call in calls]
+        messages = [ToolMessage(content=value, tool_call_id=call["id"], name=call["name"])
+                    for call, value in pending]
+        if media:
+            messages.append(HumanMessage(content=media))
+        return messages

@@ -20,8 +20,17 @@ export interface ChatModel {
   name: string;
 }
 
+export type ChatReview = {
+  stage: 'review';
+  token: string;
+  kind: 'embedding' | 'evidence';
+  recipient: string;
+  items: Array<string | { type: 'text'; text: string } | { type: 'file' | 'image'; base64: string; mime_type: string }>;
+};
+
 export type ChatProgress =
-  | { stage: 'planning' | 'searching' }
+  | ChatReview
+  | { stage: 'planning' | 'searching' | 'calculating' }
   | { stage: 'checking'; files: string[] };
 
 export interface ChatProgressEvent {
@@ -40,6 +49,7 @@ export interface ChatApi {
   models(provider: string): Promise<ChatModel[]>;
   send(caseId: string, chatId: string, provider: string, model: string, message: string,
     mentions: string[], turnId: string, approvedEvidence?: string[]): Promise<Conversation>;
+  review(caseId: string, chatId: string, turnId: string, token: string, approved: boolean): Promise<void>;
   cancel(caseId: string, chatId: string, turnId: string): Promise<void>;
   onProgress(listener: (event: ChatProgressEvent) => void): () => void;
 }

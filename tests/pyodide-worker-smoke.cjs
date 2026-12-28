@@ -53,10 +53,10 @@ const server = createServer((req, res) => {
     const background = request.model === 'gpt-4o-mini';
     const finished = calculated || (background && queried);
     const result = background ? { summary: 'The inventory totals 20.', findings: [{ kind: 'observation', text: 'Total is 20', citations: [{ start: 2, end: 3 }] }] }
-      : { action: 'answer', text: 'The total is 20 [[E1|rows 2–3]].' };
+      : 'The total is 20 [[E1|rows 2–3]].';
     const method = queried ? { name: 'analyze_csv', arguments: JSON.stringify({ code, query: intermediate }) }
       : { name: 'query_csv', arguments: JSON.stringify({ sql: query }) };
-    const message = finished ? { role: 'assistant', content: JSON.stringify(result) }
+    const message = finished ? { role: 'assistant', content: background ? JSON.stringify(result) : result }
       : { role: 'assistant', content: null, tool_calls: [{ id: queried ? 'call2' : 'call1', type: 'function', function: method }] };
     res.writeHead(200, { 'Content-Type': 'application/json' });
     if (responses) {
@@ -88,7 +88,9 @@ app.whenReady().then(async () => {
   try {
     const response = await worker('chat:send', { caseId, chatId: caseId, provider: 'custom', model: 'test-model',
       custom: { url: endpoint, model: 'test-model' },
-      message: 'Total @inventory.csv', mentions: [source.id], catalog: [source], csvTools: true, turnId: randomUUID() }, 120_000);
+      message: 'Total @inventory.csv', mentions: [source.id], catalog: [source], csvTools: true, turnId: randomUUID() }, 120_000, progress => {
+        if (progress.stage === 'review') worker.review(progress.token, true);
+      });
     assert(receivedCalculation, JSON.stringify(response));
     assert(receivedQuery);
     assert.match(response.messages.at(-1).text, /20/);

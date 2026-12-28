@@ -8,7 +8,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
 
 if TYPE_CHECKING:
     from .chat import ChatProgress
@@ -27,6 +27,13 @@ def main() -> None:
         def report(progress: ChatProgress) -> None:
             print(json.dumps({"id": request_id, "progress": progress}), flush=True)
 
+        def review(kind, recipient, items):
+            token = str(uuid4())
+            prompt = {"stage": "review", "token": token, "kind": kind, "recipient": recipient, "items": items}
+            print(json.dumps({"id": request_id, "progress": prompt}), flush=True)
+            reply = json.loads(sys.stdin.readline())
+            return isinstance(reply, dict) and reply.get("review") == token and reply.get("approved") is True
+
         def sandbox(payload: dict) -> dict:
             print(json.dumps({"id": request_id, "sandbox": payload}), flush=True)
             reply = json.loads(sys.stdin.readline())
@@ -36,6 +43,8 @@ def main() -> None:
 
         try:
             if isinstance(request, dict) and request.get("method") in ("chat:send", "processing:run"):
+                if request["method"] == "chat:send":
+                    request["review"] = review
                 from .csv_sandbox import sandbox_executor
                 token = sandbox_executor.set(sandbox)
                 try:

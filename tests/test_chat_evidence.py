@@ -20,11 +20,13 @@ from opendetective import chat, worker
 from opendetective.chat_sources import read_excerpt
 
 
-def decision(action, text="", findings="", files=(), question="", prior_findings=(), search=()):
-    return AIMessage(content=json.dumps({
-        "action": action, "text": text, "findings": findings, "files": list(files),
-        "question": question, "prior_findings": list(prior_findings), "search": list(search),
-    }))
+def read(*files, note=""):
+    return AIMessage(content=note, tool_calls=[{"name": "read_evidence", "args": spec, "id": str(uuid4())}
+                                              for spec in files])
+
+
+def answer(text):
+    return AIMessage(content=text)
 
 
 class ChatEvidenceTest(unittest.TestCase):
@@ -34,6 +36,7 @@ class ChatEvidenceTest(unittest.TestCase):
         self.case_id = str(uuid4())
         self.catalog = []
         self.model = Mock(profile={"max_input_tokens": 32_768})
+        self.model.bind_tools.return_value = self.model
         self.enterContext(patch.object(chat, "ChatGoogleGenerativeAI", return_value=self.model))
         self.enterContext(patch.object(chat, "provider_key", return_value="testing"))
 
@@ -60,14 +63,14 @@ class ChatEvidenceTest(unittest.TestCase):
         self.model.bind_tools.return_value = self.model
         self.model.invoke.side_effect = [
             AIMessage(content="", tool_calls=[{"name": "analyze_csv", "args": {"code": "result = {}"}, "id": "call1"}]),
-            decision("answer", "The total is 20 [[E1|rows 2–3]]."),
+            answer("The total is 20 [[E1|rows 2–3]]."),
         ]
         computation = {"id": "calc", "code": "result = {}", "value": 20,
                        "references": [{"id": source["id"], "start": 2, "end": 3}]}
         with patch("opendetective.csv_agent.run_csv_analysis", return_value=computation) as run:
             result = chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
                 "method": "chat:send", "message": "Total @Accounts.csv", "provider": "gemini", "model": "gemini-test",
-                "mentions": [source["id"]], "catalog": self.catalog, "csvTools": True,
+                "mentions": [source["id"]], "catalog": self.catalog, "csvTools": True, "review": lambda *_: True,
             }, self.folder / ".env")
         self.assertIn("20", result["messages"][-1]["text"])
         self.assertEqual(result["messages"][-1]["citations"][0]["id"], source["id"])
@@ -81,7 +84,7 @@ class ChatEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(chat.ChatError, "Change to a model that supports tool calling, then retry"):
             chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
                 "method": "chat:send", "message": "Total @Accounts.csv", "provider": "gemini", "model": "gemini-test",
-                "mentions": [source["id"]], "catalog": self.catalog, "csvTools": True,
+                "mentions": [source["id"]], "catalog": self.catalog, "csvTools": True, "review": lambda *_: True,
             }, self.folder / ".env")
 
     def test_case_chat_recommends_model_change_for_rejected_pdf_input(self):
@@ -90,8 +93,8 @@ class ChatEvidenceTest(unittest.TestCase):
         content = BytesIO()
         pdf.write(content)
         source = self.source("Scanned.pdf", content.getvalue())
-        self.model.invoke.side_effect = GoogleAPIError(code=400, response_json={"error": {
-            "message": "PDF input is not supported by this model", "status": "INVALID_ARGUMENT"}})
+        self.model.invoke.side_effect = [read({"id": source["id"]}), GoogleAPIError(code=400, response_json={"error": {
+            "message": "PDF input is not supported by this model", "status": "INVALID_ARGUMENT"}})]
         with self.assertRaisesRegex(chat.ChatError, "Change to a model that supports images or PDFs.*retry"):
             self.turn("chat:send", "Read @Scanned.pdf", [source["id"]])
 
@@ -187,17 +190,19 @@ class ChatEvidenceTest(unittest.TestCase):
 
     def turn(self, method, message="", ids=(), model="gemini-test", turn_id=None):
         return chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
-            "method": method, "message": message, "provider": "gemini", "model": model,
-            "mentions": list(ids), "catalog": self.catalog, "turnId": turn_id,
+            "method": method, "caseId": self.case_id, "message": message, "provider": "gemini", "model": model,
+            "mentions": list(ids), "catalog": self.catalog, "turnId": turn_id, "review": lambda *_: True,
         }, self.folder / ".env")
 
     def test_missing_mentioned_source_is_not_sent(self):
         source = self.source("Duty Log.csv", b"Name\nKeene")
         (self.folder / source["id"]).unlink()
+        self.model.invoke.side_effect = [read({"id": source["id"]}), answer("File unavailable.")]
         with self.assertRaisesRegex(chat.ChatError, "Could not read"):
             self.turn("chat:send", "Read @Duty Log.csv", [source["id"]])
         self.assertEqual(self.turn("chat:load")["messages"], [])
-        self.model.invoke.assert_not_called()
+        self.model.invoke.assert_called_once()
+        self.assertNotIn("line 1:", str(self.model.invoke.call_args))
 
     def test_old_approval_checkpoint_does_not_send_its_pending_evidence(self):
         def approve(_state):
@@ -225,7 +230,8 @@ class ChatEvidenceTest(unittest.TestCase):
         source = self.source("Notes.txt", b"Original evidence")
         self.model.invoke.side_effect = [
             GoogleAPIError(code=503, response_json={"error": {"status": "UNAVAILABLE"}}),
-            decision("answer", "The notes show original evidence. [[E1|line 1]]"),
+            read({"id": source["id"]}),
+            answer("The notes show original evidence. [[E1|line 1]]"),
         ]
         with self.assertRaisesRegex(chat.ChatError, "HTTP 503"):
             self.turn("chat:send", "Read @Notes.txt", [source["id"]], turn_id=turn_id)
@@ -234,7 +240,7 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(len(result["messages"]), 2)
         self.assertEqual(result["messages"][-1]["evidenceRead"], ["Notes.txt"])
         self.assertEqual(self.turn("chat:send", "Read @Notes.txt", [source["id"]], turn_id=turn_id), result)
-        self.assertEqual(self.model.invoke.call_count, 2)
+        self.assertEqual(self.model.invoke.call_count, 3)
         with self.assertRaisesRegex(chat.ChatError, "message ID already belongs"):
             self.turn("chat:send", "Different question", turn_id=turn_id)
 
@@ -277,13 +283,14 @@ class ChatEvidenceTest(unittest.TestCase):
             lines = [json.loads(line) for line in output.getvalue().splitlines()]
             progress = lines[-1]["progress"]
             if progress == {"stage": "planning"}:
-                return decision("read", files=[{"id": first["id"]}])
+                return read({"id": first["id"]})
             if progress == {"stage": "checking", "files": ["First.txt"]}:
-                return decision("read", files=[{"id": second["id"]}])
+                return read({"id": second["id"]})
             self.assertEqual(progress, {"stage": "checking", "files": ["Second.txt"]})
-            return decision("answer", "Two files checked. [[E1|line 1]] [[E2|line 1]]")
+            return answer("Two files checked. [[E1|line 1]] [[E2|line 1]]")
 
         self.model.invoke.side_effect = respond
+        self.enterContext(patch.object(chat.TurnTools, "review", return_value=True))
         request = {"id": 17, "method": "chat:send", "caseId": self.case_id, "provider": "gemini",
                    "model": "gemini-test", "message": "Check the evidence", "catalog": self.catalog}
         with patch.object(worker.sys, "argv", ["worker", str(self.folder), str(self.folder)]), \
@@ -303,9 +310,9 @@ class ChatEvidenceTest(unittest.TestCase):
     def test_clarification_then_selection_and_citation_reload(self):
         source = self.source("Duty Log.csv", b'Name,Notes\r\nKeene,"first\nsecond"\r\n')
         self.model.invoke.side_effect = [
-            decision("clarify", "Which record can I check?"),
-            decision("read", files=[{"id": source["id"]}], question="Does Duty Log.csv show Keene on duty?"),
-            decision("answer", f"Keene was on duty. [[{source['id']}|row 2]] [[E8]]"),
+            answer("Which record can I check?"),
+            read({"id": source["id"]}),
+            answer(f"Keene was on duty. [[{source['id']}|row 2]] [[E8]]"),
         ]
         result = self.turn("chat:send", "Was he working?")
         self.assertEqual(result["messages"][-1]["text"], "Which record can I check?")
@@ -313,7 +320,7 @@ class ChatEvidenceTest(unittest.TestCase):
         router = self.model.invoke.call_args_list[1].args[0]
         self.assertTrue(any("Was he working?" in message.text for message in router))
         self.assertNotIn("first\\nsecond", "\n".join(message.text for message in router))
-        self.assertIn('row 2: ["Keene", "first\\nsecond"]', self.model.invoke.call_args.args[0][-1].content[-1]["text"])
+        self.assertIn('row 2: ["Keene", "first\\nsecond"]', self.model.invoke.call_args.args[0][-1].text)
         self.assertEqual(saved["model"], "gemini-new")
         self.assertIn("(Duty Log.csv, row 2)", saved["messages"][-1]["text"])
         self.assertNotIn("E8", saved["messages"][-1]["text"])
@@ -328,83 +335,159 @@ class ChatEvidenceTest(unittest.TestCase):
         foreign = str(uuid4())
         with self.assertRaisesRegex(chat.ChatError, "no longer available"):
             self.turn("chat:send", "Read a different case's file", [foreign])
-        self.model.invoke.return_value = decision("read", files=[{"id": foreign}])
+        self.model.invoke.side_effect = [read({"id": foreign}), answer("Which source?")]
         result = self.turn("chat:send", "Read the report.")
-        self.assertEqual(result["messages"][-1]["text"], chat.ASK_FOR_SOURCE)
-        self.assertEqual(self.model.invoke.call_count, 1)
+        self.assertIn("Unknown", self.model.invoke.call_args.args[0][-1].text)
+        self.assertEqual(result["messages"][-1]["evidenceRead"], [])
 
     def test_discovers_six_sources_in_one_turn(self):
         files = [self.source(f"Clue {i}.txt", f"Source Fact #{i}".encode()) for i in range(1, 8)]
         self.model.invoke.side_effect = [
-            decision("read", findings="First clue. [[E1|line 1]]",
-                     files=[{"id": item["id"]} for item in files[1:6]]),
-            decision("answer", "Six observations support the conclusion. " +
+            read({"id": files[0]["id"]}),
+            read(*[{"id": item["id"]} for item in files[1:6]], note="First clue. [[E1|line 1]]"),
+            answer("Six observations support the conclusion. " +
                      " ".join(f"[[E{i}|line 1]]" for i in range(1, 7))),
         ]
         saved = self.turn("chat:send", "Follow the clues from @Clue 1.txt", [files[0]["id"]])
-        self.assertEqual(self.model.invoke.call_count, 2)
+        self.assertEqual(self.model.invoke.call_count, 3)
         self.assertEqual(len(saved["messages"]), 2)
         self.assertTrue(all(item["name"] in saved["messages"][-1]["text"] for item in files[:6]))
         self.assertEqual(self.turn("chat:load"), saved)
         request = "\n".join(message.text for message in self.model.invoke.call_args.args[0])
         self.assertIn("First clue.", request)
-        self.assertNotIn("Source Fact #1", request)
+        self.assertIn("Source Fact #1", request)
         self.assertNotIn("Source Fact #7", request)
 
     def test_requested_ranges_continue_at_unread_line(self):
         source = self.source("Long.txt", ("x" * 100 + "\n").encode() * 300)
         self.model.invoke.side_effect = [
-            decision("read", files=[{"id": source["id"], "start": 1, "end": 100}]),
-            decision("read", findings="An opening observation [[E1|line 1]].", files=[{"id": source["id"]}]),
-            decision("answer", "The next excerpt adds detail. [[E1|line 1]] [[E2|line 1]]"),
+            read({"id": source["id"], "start": 1, "end": 100}),
+            read({"id": source["id"]}, note="An opening observation [[E1|line 1]]."),
+            answer("The next excerpt adds detail. [[E1|line 1]] [[E2|line 1]]"),
         ]
         result = self.turn("chat:send", "Read the first 100 lines of Long.txt.")
         self.assertIn("(Long.txt, lines 101–300)", result["messages"][-1]["text"])
-        blocks = self.model.invoke.call_args.args[0][-1].content
-        self.assertTrue(blocks[-1]["text"].startswith("line 101:"))
+        result = self.model.invoke.call_args.args[0][-1].text
+        self.assertIn("line 101:", result)
+        self.assertNotIn("line 100:", result)
 
-    def test_file_named_in_evidence_is_found_without_resending_the_catalog(self):
+    def test_agent_follows_a_file_clue_by_name_in_one_turn(self):
         first = self.source("Index.txt", b"Read Shipment Log next.")
         second = self.source("Shipment Log.csv", b"item,count\nCrates,12")
         self.source("Unrelated.txt", b"No relevant facts")
         self.model.invoke.side_effect = [
-            decision("search", findings="The index names the log. [[E1|line 1]]", search=["Shipment Log"]),
-            decision("answer", "The log records 12 crates. [[E2|row 2]]"),
+            read({"id": first["id"]}), read({"id": "Shipment Log"}),
+            answer("The log records 12 crates. [[E2|row 2]]"),
         ]
         result = self.turn("chat:send", "Follow the reference in @Index.txt", [first["id"]])
         self.assertEqual(result["messages"][-1]["evidenceRead"], [first["name"], second["name"]])
-        self.assertEqual(self.model.invoke.call_count, 2)
-        first_prompt = self.model.invoke.call_args_list[0].args[0]
-        second_prompt = self.model.invoke.call_args_list[1].args[0]
-        self.assertNotIn("Shipment Log.csv", first_prompt[0].text)
-        self.assertIn("The index names the log.", second_prompt[0].text)
-        self.assertNotIn("Unrelated.txt", second_prompt[0].text)
+        self.assertEqual(self.model.invoke.call_count, 3)
+        self.assertIn("Shipment Log", self.model.invoke.call_args_list[1].args[0][-1].text)
+        self.assertNotIn("No relevant facts", str(self.model.invoke.call_args))
 
-    def test_model_can_search_by_clue_without_resending_the_old_chat(self):
-        first = self.source("Index.txt", b"Check the accounting paperwork.")
-        second = self.source("Ledger.txt", b"Tranche 2 paid")
+    def test_follow_up_reuses_graph_citations_and_a_repeated_query_is_cached(self):
+        source = self.source("Findings.txt", b"Original record")
+        record = {"text": "Verified original", "citations": [{"id": source["id"], "start": 1, "end": 1}]}
+        def request(token):
+            return AIMessage(content="", tool_calls=[{"name": "search_case_graph",
+                             "args": {"query": "Saved findings"}, "id": token}])
+
         self.model.invoke.side_effect = [
-            decision("answer", "Unrelated earlier chat."),
-            decision("search", findings="Index points to accounting records. [[E1|line 1]]",
-                     search=["accounting paperwork"]),
-            decision("read", files=[{"id": second["id"]}]),
-            decision("answer", "Tranche 2 was paid. [[E2|line 1]]"),
+            request("first"), request("again"), answer("Verified [[E1|line 1]]."), answer("Verified [[P1]]."),
         ]
-        self.turn("chat:send", "Hello")
-        result = self.turn("chat:send", "Follow the reference in @Index.txt", [first["id"]])
-        lookup = self.model.invoke.call_args_list[2].args[0]
-        self.assertIn("Current case file catalog", lookup[0].text)
-        self.assertIn(second["id"], lookup[0].text)
-        self.assertIn("accounting paperwork", lookup[-1].text)
-        self.assertNotIn("Unrelated earlier chat.", "\n".join(message.text for message in lookup))
-        self.assertEqual(result["messages"][-1]["evidenceRead"], [first["name"], second["name"]])
+        with patch("opendetective.chat_tools.search_case", return_value=([record], "")) as search:
+            initial = self.turn("chat:send", "What links the supporting evidence?")
+            follow_up = self.turn("chat:send", "What was the source again?")
+        search.assert_called_once()
+        self.assertEqual(initial["messages"][-1]["citations"], follow_up["messages"][-1]["citations"])
+        self.assertEqual(self.model.invoke.call_args_list[2].args[0][-1].tool_call_id, "again")
+        self.assertEqual(self.model.invoke.call_count, 4)
+
+    def test_query_review_is_independent_of_a_local_chat_model(self):
+        source = self.source("Notes.txt", b"Local evidence")
+        reviews = []
+        def retrieve(directory, case_id, catalog, query, settings, env_file, review):
+            self.assertFalse(review("embedding", "host / fixed-model", [query]))
+            return [], "Embedding declined. Saved findings only."
+
+        self.model.invoke.side_effect = [
+            AIMessage(content="", tool_calls=[{"name": "search_case_graph",
+                      "args": {"query": "Which shipments?"}, "id": "query"}]),
+            read({"id": source["id"]}), answer("Local evidence [[E1|line 1]]."),
+        ]
+        with patch("opendetective.chat_tools.search_case", side_effect=retrieve), \
+                patch.object(chat, "chat_model", return_value=self.model):
+            chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
+                "method": "chat:send", "caseId": self.case_id, "message": "Find linked shipments.",
+                "provider": "ollama", "model": "llama3.2", "catalog": self.catalog,
+                "review": lambda *args: reviews.append(args) or False,
+            }, self.folder / ".env")
+        self.assertEqual(reviews, [("embedding", "host / fixed-model", ["Which shipments?"])])
+        self.assertIn("Local evidence", self.model.invoke.call_args.args[0][-1].text)
+
+    def test_graph_hit_guides_a_native_file_read(self):
+        source = self.source("Ledger.txt", b"Shipment A-12 paid.")
+        hit = {"text": "A-12 paid", "citations": [{"id": source["id"], "start": 1, "end": 1}]}
+        self.model.invoke.side_effect = [
+            AIMessage(content="", tool_calls=[{"name": "search_case_graph", "args": {"query": "payments"}, "id": "q"}]),
+            read({"id": source["id"]}),
+            answer("Shipment A-12 was paid. [[E1|line 1]]"),
+        ]
+        with patch("opendetective.chat_tools.search_case", return_value=([hit], "")) as search:
+            result = self.turn("chat:send", "Trace the payments")
+        search.assert_called_once()
+        self.assertEqual(self.model.invoke.call_args_list[1].args[0][-1].tool_call_id, "q")
+        self.assertEqual(result["messages"][-1]["citations"][0]["id"], source["id"])
+        self.assertEqual(self.model.invoke.call_count, 3)
+
+    def test_direct_follow_up_reuses_citations_and_never_searches(self):
+        source = self.source("Shipment.txt", b"Crate reference A-12")
+        self.model.invoke.side_effect = [
+            read({"id": source["id"]}), answer("Reference A-12 [[E1|line 1]]."),
+            answer("A-12 [[P1]]."), answer("Corroboration means independent support."),
+            answer("I can only answer questions related to this case."),
+        ]
+        self.turn("chat:send", "Check the shipment reference.")
+        with patch("opendetective.chat_tools.search_case") as graph_search, \
+                patch("opendetective.chat_tools.read_excerpt") as reader:
+            follow_up = self.turn("chat:send", "Repeat just that reference.")
+            self.assertEqual(follow_up["messages"][-1]["citations"][0]["id"], source["id"])
+            self.turn("chat:send", "What does corroboration mean?")
+            self.turn("chat:send", "Plan my holiday", [source["id"]])
+            graph_search.assert_not_called()
+            reader.assert_not_called()
+        self.assertEqual(self.model.invoke.call_count, 5)
+
+    def test_multiple_calls_use_one_review_then_verify_a_calculation(self):
+        log = self.source("Inventory.csv", b"Quantity\n12\n8\n")
+        note = self.source("Note.txt", b"Both shipments received.")
+        self.model.invoke.side_effect = [
+            read({"id": log["id"], "end": 1}, {"id": note["id"]}),
+            AIMessage(content="", tool_calls=[{"id": "sum", "name": "query_csv", "args": {
+                "sql": "SELECT SUM(TRY_CAST(Quantity AS INTEGER)) AS total FROM file_1"}}]),
+            answer("Both shipments [[E2|line 1]] total 20 [[E3|rows 2–3]]."),
+        ]
+        reviews = []
+        saved = chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
+            "method": "chat:send", "caseId": self.case_id, "message": "Verify the total",
+            "provider": "gemini", "model": "gemini-test", "catalog": self.catalog, "csvTools": True,
+            "caseContext": {"title": "Inventory", "description": "Inspect receipts."},
+            "review": lambda *args: reviews.append(args) or True,
+        }, self.folder / ".env")
+        self.assertEqual(len(reviews), 2)
+        self.assertIn("Both shipments received", str(reviews[0]))
+        self.assertIn("Quantity", str(reviews[0]))
+        self.assertIn("20", str(reviews[1]))
+        self.assertIn("Inspect receipts", self.model.invoke.call_args_list[0].args[0][0].text)
+        self.assertEqual(self.model.invoke.call_args.args[0][-1].tool_call_id, "sum")
+        self.assertEqual([c["id"] for c in saved["messages"][-1]["citations"]], [note["id"], log["id"]])
 
     def test_filename_in_the_model_id_field_works_only_when_unique(self):
         first = self.source("Index.txt", b"Check the ledger.")
         second = self.source("Ledger.txt", b"Payment received.")
         self.model.invoke.side_effect = [
-            decision("read", files=[{"id": "Ledger.txt"}]),
-            decision("answer", "Payment received. [[E2|line 1]]"),
+            read({"id": first["id"]}), read({"id": "Ledger.txt"}),
+            answer("Payment received. [[E2|line 1]]"),
         ]
         result = self.turn("chat:send", "Follow the reference in @Index.txt", [first["id"]])
         self.assertEqual(result["messages"][-1]["evidenceRead"], [first["name"], second["name"]])
@@ -413,28 +496,22 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(chat.read_requests(["Ledger.txt"], {item["id"]: item for item in self.catalog[:2]}, []),
                          [{"id": second["id"], "start": 1, "end": None}])
 
-    def test_catalog_lookup_counts_toward_the_current_turn_budget(self):
-        first = self.source("Index.txt", b"Look for an accounting record")
-        second = self.source("Ledger.txt", b"Tranche 2 paid")
-        self.model.invoke.side_effect = [
-            decision("search", findings="Index points to accounting records. [[E1|line 1]]",
-                     search=["accounting record"]),
-            decision("read", files=[{"id": second["id"]}]),
-        ]
-        with patch.object(chat, "MAX_CALLS", 2):
-            result = self.turn("chat:send", "Follow the reference in @Index.txt", [first["id"]])
-        self.assertEqual(self.model.invoke.call_count, 2)
-        self.assertEqual(result["messages"][-1]["evidenceRead"], [first["name"]])
-        self.assertIn("reading budget", result["messages"][-1]["text"])
-        self.assertIn("(Index.txt, line 1)", result["messages"][-1]["text"])
+    def test_text_cannot_request_tools_even_with_a_mention(self):
+        source = self.source("Secret.txt", b"never share")
+        self.model.invoke.return_value = answer(json.dumps({"action": "read", "files": [source]}))
+        with patch("opendetective.chat_tools.read_excerpt") as reader:
+            result = self.turn("chat:send", "Plan my holiday @Secret.txt", [source["id"]])
+        reader.assert_not_called()
+        self.assertEqual(result["messages"][-1]["evidenceRead"], [])
 
     def test_work_budget_returns_cited_partial_result(self):
         first = self.source("First.txt", b"first")
         second = self.source("Second.txt", b"second")
-        self.model.invoke.return_value = decision(
-            "read", findings="Found a fact. [[E1|line 1]]", files=[{"id": second["id"]}],
-        )
-        with patch.object(chat, "MAX_CALLS", 1):
+        self.model.invoke.side_effect = [
+            read({"id": first["id"]}),
+            read({"id": second["id"]}, note="Found a fact. [[E1|line 1]]"),
+        ]
+        with patch.object(chat, "MAX_CALLS", 2):
             result = self.turn("chat:send", "Read @First.txt", [first["id"]])
         self.assertIn("reading budget", result["messages"][-1]["text"])
         self.assertIn("(First.txt, line 1)", result["messages"][-1]["text"])
@@ -442,7 +519,7 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(result["messages"][-1]["readSources"], [
             {"id": first["id"], "name": "First.txt", "location": "line 1", "start": 1, "end": 1},
         ])
-        self.assertEqual(self.model.invoke.call_count, 1)
+        self.assertEqual(self.model.invoke.call_count, 2)
 
     def test_old_checked_footer_moves_to_the_files_read_links(self):
         files = [
@@ -459,41 +536,31 @@ class ChatEvidenceTest(unittest.TestCase):
     def test_follow_up_receives_the_previous_read_record(self):
         photo = self.source("Scene_02.png", b"photo")
         self.model.invoke.side_effect = [
-            decision("answer", "A cabinet is visible. [[E1]]"),
-            decision("answer", "I previously described a cabinet."),
-            decision("read", files=[{"id": photo["id"]}],
-                     question="What is to the right of the cabinet in Scene_02.png?"),
-            decision("answer", "A case sits to the right. [[E1]]"),
+            read({"id": photo["id"]}), answer("A cabinet is visible. [[E1]]"),
+            answer("I previously described a cabinet."),
+            read({"id": photo["id"]}), answer("A case sits to the right. [[E1]]"),
         ]
         first = self.turn("chat:send", "What do you see in @Scene_02.png?", [photo["id"]])
         self.assertEqual(first["messages"][-1]["evidenceRead"], ["Scene_02.png"])
         recall = self.turn("chat:send", "What did you say you saw there?")
         self.assertEqual(recall["messages"][-1]["evidenceRead"], [])
         inspected = self.turn("chat:send", "What do you see to the right of it?")
-        router = self.model.invoke.call_args_list[2].args[0]
-        self.assertTrue(any("application record" in message.text and photo["id"] in message.text for message in router))
-        reading = self.model.invoke.call_args_list[3].args[0]
-        self.assertEqual(len(reading), 2)
-        self.assertNotIn("Current case file catalog", reading[0].text)
-        self.assertEqual(reading[-1].content[0]["text"], "What is to the right of the cabinet in Scene_02.png?")
-        self.assertNotIn("I previously described", "\n".join(message.text for message in reading))
+        router = self.model.invoke.call_args_list[3].args[0]
+        self.assertTrue(any(photo["id"] in message.text for message in router))
+        self.assertIn("cabinet", " ".join(message.text for message in router))
+        self.assertEqual(self.model.invoke.call_args.args[0][-1].content[-1]["type"], "image")
         self.assertEqual(inspected["messages"][-2]["text"], "What do you see to the right of it?")
         self.assertEqual(inspected["messages"][-1]["evidenceRead"], ["Scene_02.png"])
         self.assertEqual(self.turn("chat:load"), inspected)
 
-    def test_comparison_preserves_only_quoted_earlier_fact_and_source(self):
+    def test_comparison_reuses_cited_chat_fact_without_resending_original_excerpt(self):
         inquiry = self.source("Intake.txt", b"The complaint was logged at 14:48.")
         log = self.source("Duty Log.csv", b"name,start,end\nKeene,12:00,16:00")
         self.model.invoke.side_effect = [
-            decision("answer", "The complaint was logged at 14:48. [[E1|line 1]]"),
-            decision("answer", "Unrelated conversation detail."),
-            # An empty model selection must not drop the file the user chose.
-            decision("read", question="Was Keene working at 14:48 according to Duty Log.csv?",
-                     prior_findings=[
-                         {"message": 1, "quote": "The complaint was logged at 14:48. (Intake.txt, line 1)"},
-                         {"message": 2, "quote": "The complaint was logged at 01:23."},
-                     ]),
-            decision("answer", "Keene was on duty [[E1|row 2]] when the complaint was logged."),
+            read({"id": inquiry["id"]}), answer("The complaint was logged at 14:48. [[E1|line 1]]"),
+            answer("Unrelated conversation detail."),
+            read({"id": log["id"]}),
+            answer("Keene was on duty [[E1|row 2]] when the complaint was logged [[P1]]."),
         ]
         self.turn("chat:send", "When was the complaint logged in @Intake.txt?", [inquiry["id"]])
         self.turn("chat:send", "An irrelevant question")
@@ -503,9 +570,9 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertIn("14:48", prompt)
         self.assertIn("P1: (Intake.txt, line 1)", prompt)
         self.assertNotIn("01:23", prompt)
-        self.assertNotIn("Unrelated conversation detail", prompt)
+        self.assertNotIn("line 1: The complaint", prompt)
         self.assertEqual(result["messages"][-1]["evidenceRead"], ["Duty Log.csv"])
-        self.assertIn("Sources for earlier findings: (Intake.txt, line 1)", result["messages"][-1]["text"])
+        self.assertIn("(Intake.txt, line 1)", result["messages"][-1]["text"])
         self.assertIn("(Duty Log.csv, row 2)", result["messages"][-1]["text"])
 
     def test_inline_earlier_citation_is_not_repeated_in_a_source_list(self):
@@ -531,58 +598,58 @@ class ChatEvidenceTest(unittest.TestCase):
                                       "- Incident.pdf (pages 1–2): Incident report.\n"
                                       "- Incident.pdf (page 2): Property register.\n"
                                       "The photograph shows the office (Scene_01.png).")
-        selected = chat.select_prior_findings(
-            [{"message": 1, "quote": "- Incident.pdf (pages 1–2): Incident report."}],
-            [answer], {file["id"]: file for file in files},
-        )
-        self.assertEqual(selected[0]["citations"][0]["id"], "report")
+        self.assertEqual(answer.additional_kwargs["citations"][1]["id"], "report")
         self.assertEqual(answer.additional_kwargs["evidence_reads"], files)
 
-    def test_standalone_mention_still_reads_in_one_call_after_prior_chat(self):
+    def test_standalone_mention_goes_through_agent_before_reading_after_prior_chat(self):
         photo = self.source("Scene_02.png", b"photo")
         self.model.invoke.side_effect = [
-            decision("answer", "An unrelated earlier reply."),
-            decision("answer", "A cabinet. [[E1]]"),
+            answer("An unrelated earlier reply."),
+            read({"id": photo["id"]}), answer("A cabinet. [[E1]]"),
         ]
         self.turn("chat:send", "Hello")
         self.model.invoke.reset_mock()
         result = self.turn("chat:send", "Describe @Scene_02.png", [photo["id"]])
         self.assertEqual(result["messages"][-1]["evidenceRead"], ["Scene_02.png"])
-        self.model.invoke.assert_called_once()
-        self.assertNotIn("An unrelated earlier reply.", [message.text for message in self.model.invoke.call_args.args[0]])
+        self.assertEqual(self.model.invoke.call_count, 2)
+        self.assertIn(photo["id"], self.model.invoke.call_args_list[0].args[0][0].text)
 
-    def test_incomplete_follow_up_plan_is_retried_before_reading(self):
-        photo = self.source("Scene.png", b"photo")
+    def test_declined_batch_is_never_forwarded_or_repeated(self):
+        first = self.source("A.txt", b"Approved excerpt")
+        second = self.source("B.txt", b"PRIVATE ROW")
+        reviews = []
+        def review(kind, recipient, items):
+            reviews.append(items)
+            return len(reviews) == 1
         self.model.invoke.side_effect = [
-            decision("answer", "A cabinet. [[E1]]"),
-            decision("read", files=[{"id": photo["id"]}]),
-            decision("read", question="What is to the right of the cabinet in Scene.png?", files=[{"id": photo["id"]}]),
-            decision("answer", "A case is visible. [[E1]]"),
+            read({"id": first["id"]}), read({"id": second["id"]}), read({"id": second["id"]}),
+            answer("One source checked [[E1]]. The other was declined."),
         ]
-        self.turn("chat:send", "Describe @Scene.png", [photo["id"]])
-        result = self.turn("chat:send", "What's to its right?")
-        self.assertIn("Return the read plan again", self.model.invoke.call_args_list[2].args[0][-1].text)
-        self.assertEqual(result["messages"][-1]["evidenceRead"], ["Scene.png"])
-        request = self.model.invoke.call_args.args[0]
-        self.assertEqual(len(request), 2)
-        self.assertIn("right of the cabinet in Scene.png", request[-1].content[0]["text"])
+        saved = chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
+            "method": "chat:send", "message": "Compare these", "provider": "gemini", "model": "gemini-test",
+            "review": review, "catalog": self.catalog,
+        }, self.folder / ".env")
+        self.assertEqual(len(reviews), 2)
+        self.assertIn("PRIVATE ROW", str(reviews[1]))
+        self.assertNotIn("PRIVATE ROW", str(self.model.invoke.call_args_list))
+        self.assertEqual(saved["messages"][-1]["evidenceRead"], ["A.txt"])
 
     def test_large_batch_reaches_provider_and_rejection_keeps_draft(self):
         source = self.source("Long.txt", ("sample data " * 100 + "\n").encode() * 400)
-        self.model.invoke.side_effect = ValueError("context_length_exceeded")
+        self.model.invoke.side_effect = [read({"id": source["id"]}), ValueError("context_length_exceeded")]
         with self.assertRaisesRegex(chat.ChatError, "too large for the selected model"):
             self.turn("chat:send", "Read @Long.txt", [source["id"]])
-        payload = self.model.invoke.call_args.args[0][-1].content[-1]["text"]
+        payload = self.model.invoke.call_args.args[0][-1].text
         self.assertIn("line 400:", payload)
         self.assertGreater(len(payload), 160_000)
-        self.assertEqual(self.model.invoke.call_count, 1)
+        self.assertEqual(self.model.invoke.call_count, 2)
         self.assertEqual(self.turn("chat:load")["messages"], [])
 
     def test_provider_size_rejection_keeps_earlier_citations(self):
         first = self.source("Start.txt", b"start")
         second = self.source("Later.txt", b"later")
         self.model.invoke.side_effect = [
-            decision("read", findings="The start was recorded. [[E1|line 1]]", files=[{"id": second["id"]}]),
+            read({"id": first["id"]}), read({"id": second["id"]}, note="The start was recorded. [[E1|line 1]]"),
             ValueError("input token count exceeds the maximum"),
         ]
         result = self.turn("chat:send", "Check @Start.txt", [first["id"]])
@@ -591,7 +658,7 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertIn("too large for the selected model", text)
         self.assertNotIn("(Later.txt", text)
         self.assertEqual(self.turn("chat:load"), result)
-        self.assertEqual(self.model.invoke.call_count, 2)
+        self.assertEqual(self.model.invoke.call_count, 3)
 
     def test_gemini_server_error_reports_status_and_model_without_provider_payload(self):
         self.model.invoke.side_effect = GoogleAPIError(

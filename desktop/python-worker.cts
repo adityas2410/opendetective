@@ -143,5 +143,10 @@ export function startPythonWorker<TProgress = ChatProgress>(projectDirectory: st
     queue = result.catch(() => undefined);
     return result;
   };
-  return Object.assign(send, { stop, closed });
+  function review(token: string, approved: boolean) {
+    if (!stopping && pending.size === 1) {
+      worker.stdin.write(JSON.stringify({ review: token, approved }) + '\n');
+    }
+  }
+  return Object.assign(send, { stop, closed, review });
 }

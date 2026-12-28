@@ -90,6 +90,8 @@ contextBridge.exposeInMainWorld('investigationChat', {
   models: (provider) => ipcRenderer.invoke('chat:models', provider),
   send: (caseId, chatId, provider, model, message, mentions, turnId, approvedEvidence) =>
     ipcRenderer.invoke('chat:send', caseId, chatId, provider, model, message, mentions, turnId, approvedEvidence),
+  review: (caseId, chatId, turnId, token, approved) =>
+    ipcRenderer.invoke('chat:review', caseId, chatId, turnId, token, approved),
   cancel: (caseId, chatId, turnId) => ipcRenderer.invoke('chat:cancel', caseId, chatId, turnId),
   onProgress: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, progress: ChatProgressEvent) => listener(progress);

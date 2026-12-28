@@ -1,10 +1,19 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { remarkChatCitations } from './chat-markdown';
 import type { ChatApi, ChatModel, ChatProgress, Conversation } from '../chat';
 import type { EvidenceCitation, EvidenceRecord } from '../evidence';
 import { providers, type Provider } from '../providers';
 import { ConfirmationDialog } from './confirmation-dialog';
+
+const PdfPreview = lazy(() => import('./pdf-preview'));
+
+function ReviewMedia({ type, base64, mime_type }: { type: string; base64: string; mime_type: string }) {
+  const bytes = useRef<Uint8Array | undefined>(undefined);
+  if (type === 'image') return <img src={`data:${mime_type};base64,${base64}`} alt="Selected evidence" />;
+  bytes.current ??= Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+  return <Suspense fallback="Loading selected pages…"><PdfPreview bytes={bytes.current} /></Suspense>;
+}
 
 interface Mention {
   id: string;
@@ -34,6 +43,8 @@ export function chatError(error: unknown) {
 function progressText(progress?: ChatProgress) {
   switch (progress?.stage) {
     case 'checking': return 'Checking ' + progress.files.join(', ') + '…';
+    case 'review': return 'Waiting for sharing review…';
+    case 'calculating': return 'Calculating CSV results…';
     case 'searching': return 'Finding more files…';
     case 'planning': return 'Understanding your question…';
     default: return 'Preparing your request…';
@@ -293,6 +304,13 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
 
   const modelName = models.find((entry) => entry.id === model)?.name ?? model;
 
+  const review = outgoing?.progress?.stage === 'review' && !outgoing.error ? outgoing.progress : undefined;
+  function respond(approved: boolean) {
+    if (!outgoing || !review) return;
+    void window.investigationChat.review(caseId, chatId, outgoing.message.id, review.token, approved)
+      .catch(failure => setError(chatError(failure)));
+  }
+
   return (
     <div className="chat-thread" hidden={!active}>
       <div className="chat-transcript" ref={transcript} aria-live="polite" onScroll={({ currentTarget }) => {
@@ -438,8 +456,18 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
           <button className="primary" disabled={!!outgoing || checkingScope || Boolean(sharing) || !provider || !model || !message.trim()}>Send</button>
         </form>
       )}
+      {active && review && outgoing && <ConfirmationDialog key={review.token}
+        title={review.kind === 'embedding' ? 'Review embedding search text' : 'Review selected evidence'}
+        description={`Send to ${review.recipient}? Declining lets Chat continue with previously approved information.`}
+        action="Approve and send" actionClass="primary" cancelLabel="Decline and continue"
+        onCancel={() => respond(false)} onConfirm={() => respond(true)}>
+        <div className="chat-review">{review.items.map((item, index) =>
+          typeof item === 'string' || item.type === 'text'
+            ? <pre key={index}>{typeof item === 'string' ? item : item.text}</pre>
+            : <ReviewMedia key={index} {...item} />)}</div>
+      </ConfirmationDialog>}
       {active && sharing && <ConfirmationDialog title="Review model sharing"
-        description={`Provider: ${providers.find(({ id }) => id === sharing.provider)?.name ?? sharing.provider}\nModel: ${sharing.model}\n\nThe current message and prior chat context may be sent, along with the case file list and relevant material from:\n${sharing.scope.map(({ name }) => name).join('\n') || 'No files'}\n\nCSV computations run locally. Selected results may be sent to the model.`}
+        description={`Provider: ${providers.find(({ id }) => id === sharing.provider)?.name ?? sharing.provider}\nModel: ${sharing.model}\n\nSend the message, recent conversation, case title, investigation description and the following file list. Review selected evidence and calculations before sharing them. Hosted embedding searches require separate approval.\n${sharing.scope.map(({ name }) => name).join('\n') || 'No files'}`}
         action="Send message" actionClass="primary" onCancel={() => setSharing(undefined)} onConfirm={approveSharing} />}
     </div>
   );

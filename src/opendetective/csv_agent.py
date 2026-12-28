@@ -12,16 +12,20 @@ from .csv_query import QUERY_DESCRIPTION, run_csv_query, table_mapping
 from .model_errors import CSV_MODEL_ERROR, csv_request_error, rejected_feature
 
 
-def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict],
-                  invoke, *, require_computation=False, maximum_calls=4):
+def csv_tools(directory: Path, sources: list[dict]):
     def analyze_csv(code: str, query: str | None = None) -> dict:
         return run_csv_analysis(directory, sources, code, query)
 
     def query_csv(sql: str) -> dict:
         return run_csv_query(directory, sources, sql)
 
-    tools = [StructuredTool.from_function(analyze_csv, name="analyze_csv", description=TOOL_DESCRIPTION),
+    return [StructuredTool.from_function(analyze_csv, name="analyze_csv", description=TOOL_DESCRIPTION),
              StructuredTool.from_function(query_csv, name="query_csv", description=QUERY_DESCRIPTION)]
+
+
+def csv_tool_loop(model, messages: list, directory: Path, sources: list[dict],
+                  invoke, *, require_computation=False, maximum_calls=4):
+    tools = csv_tools(directory, sources)
     by_name = {tool.name: tool for tool in tools}
     try:
         bound = model.bind_tools(tools)
