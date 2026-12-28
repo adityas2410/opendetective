@@ -411,6 +411,17 @@ class GraphTests(unittest.TestCase):
                     rows = session.run("MATCH (n:ODEvidenceChunk {workspace:$workspace}) RETURN n.caseId AS caseId,count(n) AS n", workspace=workspace_id(self.data)).data()
                     self.assertEqual({r["caseId"]: r["n"] for r in rows}, {self.case: 2, other_case: 1})
                     self.assertEqual(session.run("MATCH (n:ODGraphRevision {workspace:$workspace,caseId:$case}) RETURN n.revision AS revision", workspace=workspace_id(self.data), case=self.case).single()["revision"], 2)
+                from opendetective.chat_search import search_case
+                catalog = {key: {"name": key} for key in (first, second)}
+                configuration = {"graphDatabase": self.config, "provider": "openai",
+                                 "embeddingModel": "text-embedding-3-small"}
+                with patch("opendetective.vector_index.embedding_model") as encoder:
+                    encoder.return_value.embed_query.return_value = [1.0, 0.1, 0.0]
+                    hits, status = search_case(self.data, self.case, catalog, "Cedar", configuration,
+                                               self.data / ".env", lambda *_: True)
+                    self.assertFalse(status)
+                    self.assertEqual({ref["id"] for hit in hits for ref in hit["citations"]}, {first, second})
+                    encoder.return_value.embed_query.assert_called_once()
                 self.database.execute("DELETE FROM evidence WHERE id=?", (first,))
                 self.database.execute("INSERT INTO graph_cleanup VALUES (?,0,NULL)", (self.case,))
                 cleanup_graph(self.data, self.case, self.config, self.events.append)
