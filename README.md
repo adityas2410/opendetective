@@ -16,7 +16,7 @@ Open **Settings → Graph database** in the top bar and connect Neo4j using one 
 
 ### Model providers
 
-Case-level configuration currently discovers investigation and embedding model catalogs from Gemini, OpenAI, OpenRouter and local Ollama. Choose the two model types from the same provider. Provider connections for individual Case Chat sessions are configured separately. Model discovery loads catalog metadata without generating embeddings or model responses.
+Case-level configuration discovers investigation and embedding model catalogs from Gemini, OpenAI, OpenRouter and local Ollama. Choose the two model types from the same provider. Provider connections for individual Case Chat sessions are configured separately. Model discovery loads catalog metadata without generating embeddings or model responses.
 
 **Gemini, OpenAI, Claude, Grok, or OpenRouter.** Open **Settings → API providers** and enter or edit any keys you want to use. To remove a configured key, clear its field. Select **Save changes** once to apply your edits together. The app stores saved keys using OS-protected encryption in its local data directory. Use the eye icon to show or hide a key.
 
@@ -54,7 +54,7 @@ Select **Import Evidence** to add one or more TXT, PDF, CSV or image files. Open
 
 OpenDetective prepares CSV evidence in a local, case-scoped DuckDB analytical store while preserving the original file and record numbers. The evidence viewer loads pages of records from this store and can jump directly to a cited row. Background analysis and Case Chat choose DuckDB for full-dataset queries, joins and aggregations, and the bundled Pyodide/pandas sandbox for specialized Python computations. A DuckDB query can supply a bounded intermediate dataset to pandas automatically. Both run locally without additional software setup. Long operations can be canceled and retried.
 
-DuckDB reads disk-backed data and does not impose the former 32 MiB source-file limit. Python transfers remain bounded to 32 MiB and the model receives compact results. Large-file throughput depends on workstation resources and query complexity. Prepared chunks, analytical computations and citations are saved locally in SQLite for later indexing and graph construction.
+DuckDB can query CSV files larger than 32 MiB directly from disk. Python transfers remain bounded to 32 MiB and the model receives compact results. Large-file throughput depends on workstation resources and query complexity. Prepared chunks, analytical computations and citations are saved locally in SQLite for later indexing and graph construction.
 
 ### Set up and use the knowledge graph
 
@@ -71,9 +71,7 @@ For same-name groups of any size, the app checks pairs that lack explicit entity
 
 Open **View Graph Data** to search names, connections, findings and sources. Filter by type, expand **Findings** for supporting details or select a source to open the cited evidence. Choose **Raw Data** to view the graph as JSON. The app uses the revision number internally to refresh the graph.
 
-**Planned version history.** Group automatic updates from each import into one expandable entry. Show manual edits, removals and restores separately. Let investigators name important checkpoints, preview changes and restore a validated snapshot as a new version. Check that the supporting evidence is still available before restoring.
-
-All cases share a local SQLite database for analysis findings, prepared chunks and processing status. Each case has its own validated `graph.json` and a case-specific vector index in Neo4j. CSV profiles and analysis findings are embedded instead of every raw record. The vector index powers cross-evidence reconciliation and Case Chat searches for connections across files. Existing development cases are not backfilled into the new workflow.
+All cases share a local SQLite database for analysis findings, prepared chunks and processing status. Each case has its own validated `graph.json` and a case-specific vector index in Neo4j. CSV profiles and analysis findings are embedded instead of every raw record. The vector index powers cross-evidence reconciliation and Case Chat searches for connections across files. Opening an older case does not automatically index previously imported files.
 
 The sections below describe the earlier terminal-first design.
 
