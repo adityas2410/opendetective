@@ -3,7 +3,7 @@ import Markdown from 'react-markdown';
 import { remarkChatCitations } from './chat-markdown';
 import type { ChatApi, ChatModel, ChatProgress, Conversation } from '../chat';
 import type { EvidenceCitation, EvidenceRecord } from '../evidence';
-import { providers, type Provider } from '../providers';
+import { providers } from '../providers';
 import { ConfirmationDialog } from './confirmation-dialog';
 
 const PdfPreview = lazy(() => import('./pdf-preview'));
@@ -62,13 +62,12 @@ function CitationButton({ source, onOpen, children }: {
 }
 
 export function InvestigationChat({ caseId, chatId, active, onSendingChange, onOpenCitation,
-  onOpenProviders, providerRevision }: {
+  providerRevision }: {
   caseId: string;
   chatId: string;
   active: boolean;
   onSendingChange: (chatId: string, sending: boolean) => void;
   onOpenCitation: (citation: EvidenceCitation) => void;
-  onOpenProviders: (provider: Provider) => void;
   providerRevision: number;
 }) {
   const [conversation, setConversation] = useState<Conversation>();
@@ -360,8 +359,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                   <p>{outgoing.message.text.trim()}</p>
                 </li>
                 {outgoing.error === undefined ? (
-                  <li className="chat-turn-status muted"><p role="status">{progressText(outgoing.progress)}</p>
-                    <button type="button" className="secondary" onClick={() => void window.investigationChat.cancel(caseId, chatId, outgoing.message.id).catch(failure => setError(chatError(failure)))}>Cancel</button></li>
+                  <li className="chat-turn-status muted"><p role="status">{progressText(outgoing.progress)}</p></li>
                 ) : (
                   <li className="chat-turn-status">
                     <p role="alert">{outgoing.error}</p>
@@ -425,8 +423,6 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
               </button>}
             </div>
             {modelError && <p role="alert">{modelError}</p>}
-            <button className="secondary chat-provider-connect" type="button"
-              onClick={() => onOpenProviders(providers.find(({ id }) => id === provider)?.id ?? 'gemini')}>Connect a model</button>
           </div>
           <label htmlFor={`${fieldId}-message`}>Message</label>
           <textarea id={`${fieldId}-message`} ref={composer} rows={3} value={message} maxLength={12000}

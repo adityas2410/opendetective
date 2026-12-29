@@ -240,7 +240,6 @@ textarea { display: block; resize: vertical; }
 .provider-footer { position: sticky; bottom: -24px; display: grid; justify-items: center; gap: 8px;
   margin-bottom: -24px; padding: 12px 0 16px; border-top: 1px solid #39464d; background: #192126; }
 .provider-footer p { margin: 0; }
-.chat-provider-connect { margin-top: 8px; }
 .danger { border: 1px solid transparent; border-radius: 7px; padding: 9px 15px; font-weight: 600; background: #ffbfb3; color: #351913; }
 .danger:hover { background: #ffab9a; }
 .preview-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }

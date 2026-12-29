@@ -42,7 +42,7 @@ Select **Save changes**, then choose **Custom endpoint** in a new Case Chat. Ope
 
 ### Open a case chat
 
-Open a case and select **Open Chat**. The sidebar lists the case’s chats and lets you create, rename, or delete them. An existing conversation appears as **Chat 1**. Open a chat, select a provider, and choose a model. **Connect a model** opens the same provider settings from Case Chat. Each chat saves its own history locally, and its provider stays fixed after the first reply.
+Open a case and select **Open Chat**. The sidebar lists the case’s chats and lets you create, rename, or delete them. An existing conversation appears as **Chat 1**. Open a chat, select a provider, and choose a model. Manage connections in **Settings** under **API providers**. Each chat saves its own history locally, and its provider stays fixed after the first reply.
 
 Ask about a connection across files or select a source with **@** and specify a page, row or line. Choose a model that supports tool calling. Case Chat can search the graph, inspect the original files and run CSV calculations in one turn. Follow a citation to check the source. If indexing is incomplete or Neo4j is offline, Chat can use saved local findings and inspect specific files.
 

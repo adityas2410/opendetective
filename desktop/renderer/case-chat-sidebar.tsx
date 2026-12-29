@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MAX_CHAT_TITLE_LENGTH, type ChatSession } from '../chat';
 import type { EvidenceCitation } from '../evidence';
-import type { Provider } from '../providers';
 import { ConfirmationDialog } from './confirmation-dialog';
 import { chatError, InvestigationChat } from './investigation-chat';
 
-export function CaseChatSidebar({ caseId, open, onClose, onOpenCitation, onOpenProviders, providerRevision }: {
+export function CaseChatSidebar({ caseId, open, onClose, onOpenCitation, providerRevision }: {
   caseId: string;
   open: boolean;
   onClose: () => void;
   onOpenCitation: (citation: EvidenceCitation) => void;
-  onOpenProviders: (provider: Provider) => void;
   providerRevision: number;
 }) {
   const [sessions, setSessions] = useState<ChatSession[]>();
@@ -170,7 +168,7 @@ export function CaseChatSidebar({ caseId, open, onClose, onOpenCitation, onOpenP
       {/* Mounted threads keep their own draft and in-flight response while you switch chats. */}
       {sessions?.filter(({ id }) => visited.includes(id)).map(({ id }) => (
         <InvestigationChat key={id} caseId={caseId} chatId={id} active={open && id === activeId}
-          onSendingChange={reportSending} onOpenCitation={onOpenCitation} onOpenProviders={onOpenProviders}
+          onSendingChange={reportSending} onOpenCitation={onOpenCitation}
           providerRevision={providerRevision} />
       ))}
       {deleting && <ConfirmationDialog title={`Delete “${deleting.title}”?`}

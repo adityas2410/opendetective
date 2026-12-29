@@ -19,7 +19,7 @@ writeFileSync(files[3], Buffer.from('JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovUHJvZHV
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files });
 let workerIndex = 0;
 let failed = false;
-let canceledOnce = false;
+let failedOnce = false;
 const calls = [];
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const mock = require('../dist/main/python-worker.cjs');
@@ -55,9 +55,10 @@ mock.startPythonWorker = () => {
           assert.equal(approved, kind === 'embedding');
         }
       }
-      if (params.message === 'Cancel this calculation' && !canceledOnce) {
-        canceledOnce = true;
-        return new Promise((_resolve, reject) => { rejectActive = reject; });
+      if (params.message === 'Check a calculation' && !failedOnce) {
+        failedOnce = true;
+        await wait(450);
+        throw new Error('Synthetic calculation failed');
       }
       return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai', text: 'Synthetic reply'}] };
     }
@@ -376,15 +377,16 @@ app.whenReady().then(async () => {
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
   assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, files.length);
   assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'analysis').worker);
-  await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Cancel this calculation'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
-  await until(() => button('Send'), 'send cancelable turn');
-  await until(() => button('Send message'), 'approve cancelable turn');
-  await until(() => canceledOnce, 'turn started');
-  await until(() => button('Cancel'), 'cancel running calculation');
-  await until(async () => /Request canceled/.test(await body()), 'canceled status');
+  await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Check a calculation'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+  await until(() => button('Send'), 'send second turn');
+  await until(() => button('Send message'), 'approve second turn');
+  await until(() => failedOnce, 'turn started');
+  assert.equal(await run("Boolean(document.querySelector('.chat-turn-status button'))"), false);
+  assert.doesNotMatch(await body(), /Connect a model/);
+  await until(async () => /Synthetic calculation failed/.test(await body()), 'failure status');
   const chatHistory = await run(`window.evidenceProcessing.history({issuesOnly:false,component:'Chat',search:'Processing smoke test',day:''})`);
-  assert.deepEqual(chatHistory.events.map(row => row.event), ['request.canceled', 'request.started', 'request.completed', 'request.started']);
-  assert.doesNotMatch(JSON.stringify(chatHistory), /Check the total|Cancel this calculation|Synthetic reply|synthetic-password/);
+  assert.deepEqual(chatHistory.events.map(row => row.event), ['request.failed', 'request.started', 'request.completed', 'request.started']);
+  assert.doesNotMatch(JSON.stringify(chatHistory), /Check the total|Check a calculation|Synthetic reply|synthetic-password/);
   window.reload();
   await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'case reopen');
   await until(async () => /4 of 4 complete/.test(await body()), 'retained status');
@@ -395,7 +397,7 @@ app.whenReady().then(async () => {
   await run(`window.evidence.remove(${JSON.stringify(record.id)}, ${JSON.stringify(csv.id)})`);
   assert.equal(existsSync(derived), false);
   assert.equal(existsSync(files[1]), true);
-  console.log('PASS: automatic graph publication and refresh, notification, approval, failure and retry, previews, graph citations, chat cancellation and reopened case');
+  console.log('PASS: automatic graph publication and refresh, notification, approval, failure and retry, previews, graph citations, chat failure and reopened case');
   app.quit();
 }).catch(error => { console.error(error); app.exit(1); });
 setTimeout(() => { console.error('Smoke test timed out'); app.exit(1); }, 60000).unref();

@@ -341,7 +341,7 @@ function App() {
                 </div>
               </div>
               <CaseChatSidebar caseId={activeCase.id} open={chatOpen} onClose={closeChat}
-                onOpenCitation={(citation) => setOpenCitation({ ...citation })} onOpenProviders={setSettingsProvider}
+                onOpenCitation={(citation) => setOpenCitation({ ...citation })}
                 providerRevision={providerRevision} />
             {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
               description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."
