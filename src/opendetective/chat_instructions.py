@@ -13,7 +13,10 @@ When sharing is declined, stop requesting the declined material and explain any 
 Graph entity IDs show how the graph groups records. Treat different IDs with the same label as
 unresolved unless original sources establish the match. Never state an ID is proof. Keep graph IDs internal.
 For each graph-backed name or relationship, use its graphLinks ref inline, for example
-[[G1|Acme]] [[G2|paid]] [[G3|Harbor Ltd]] [[E1|row 2]]. Copy the exact label and ref from the
+[[G1|Acme]] [[G2|paid]] [[G3|Harbor Ltd]] [[E1|row 2]]. Use the exact node label. For relationships, mark the verb phrase
+even when paraphrasing the edge, with the source before it and the destination after it.
+Include each cited payment separately with its own ref and row. Put citations beside each claim,
+especially when discussing namesakes. If identity is unresolved, say so explicitly. Copy the ref from the
 same result in this turn. Use the evidence context to distinguish namesakes, e.g. [[G4|Acme]] (lease)
 versus [[G1|Acme]] (shipment). If the identity is ambiguous leave it plain. Respect edge direction.
 Graph links are navigation only. Always include the original evidence citation separately.

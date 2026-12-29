@@ -23,6 +23,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from openai import DefaultHttpxClient, OpenAI
 
 from .chat_instructions import INSTRUCTIONS
+from .chat_grounding import bind_links
 from .chat_tools import TurnTools
 from .chat_sources import MEDIA_TYPES, ChatError, Evidence, Excerpt, ReadRequest, location, read_excerpt
 from .model_errors import provider_status, rejected_feature, request_too_large, VISUAL_MODEL_ERROR
@@ -293,24 +294,6 @@ def quote_contains_citation(quote: str, citation: Citation) -> bool:
     return re.search(source_name_pattern(citation["name"]) + suffix, quote) is not None
 
 
-GRAPH_LINK = re.compile(r"\[\[([Gg]\d{1,8})\|([^\[\]\r\n]+)\]\]")
-
-
-def graph_links(text, available):
-    """Bind only exact, turn-local graph references. Never resolve names in prose."""
-    used = {}
-
-    def replace(match):
-        ref, label = match[1].upper(), match[2].strip()
-        target = available.get(ref)
-        if not target or target["label"].casefold() != label.casefold():
-            return label
-        used[ref] = target
-        return f"[{label}](#{ref})"
-
-    return GRAPH_LINK.sub(replace, text), used
-
-
 def cited_reply(text: str, checked: list[Checked], prior: list[Citation]) -> AIMessage:
     citations: list[Citation] = []
 
@@ -540,8 +523,17 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
         if state["stop"]:
             text += f"\n\n{state['stop']}"
         prior = state["prior_citations"]
-        text, references = graph_links(text, tools.graph_refs)
         reply = cited_reply(text, state["checked"], prior)
+        references = {}
+        if tools.searches or "[[G" in reply.text or "[[g" in reply.text:
+            reply.content, references = bind_links(
+                reply.text, tools.graph_refs, reply.additional_kwargs["citations"], tools.link_audit)
+            # Local checkpoint only. Do not send the audit or stable IDs to a provider.
+            reply.additional_kwargs["graphAudit"] = {
+                "offered": {ref: {key: value for key, value in item.items() if key != "supportText"}
+                            for ref, item in tools.graph_refs.items()},
+                "decisions": tools.link_audit,
+            }
         if references:
             reply.additional_kwargs["graphLinks"] = references
 

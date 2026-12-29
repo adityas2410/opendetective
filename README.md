@@ -52,6 +52,10 @@ To withdraw approval, open **Model Settings** in the chat and select **Revoke sh
 
 Click an underlined name or relationship in a Case Chat answer to open it in **Graph**. A name centers the selected node. A relationship highlights the connection and both endpoints. The details panel shows direction, findings and original citations. Hover over the link to see the supporting filename when names repeat. If a graph update removes the item, use the file citations in the answer to check the original evidence.
 
+When names repeat, Chat checks proposed graph links against the cited evidence. A claim that points to a single supported entry can link there. If the match is ambiguous, the name stays plain. A shared name alone cannot establish identity. For payments, Chat can show a separate directed link for each supported transaction. Check the row under **Graph references** to distinguish payments between the same parties.
+
+For troubleshooting, the local chat database saves the graph references offered during a search, their supporting source locations, and which links were used, corrected or rejected. These details are available for new searches only.
+
 Expand **Sources used** beneath an answer to review the evidence for that turn. **Graph references** lists each linked node and relationship once. Click a name or relationship to open it in **Graph**. The filename beneath each link helps distinguish namesakes. New relationship links show the direction from one node to the other.
 
 **Knowledge graph** means a graph search returned matching evidence. **Saved findings** means keywords matched findings saved during file processing. Each search groups the results by filename. Click a row, page or line to inspect that location. **Files read** lists the original files Chat opened directly. CSV calculations appear separately.

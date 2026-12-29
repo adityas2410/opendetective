@@ -5,7 +5,7 @@ import re
 import sqlite3
 from contextlib import closing
 
-from .graph import graph_connection, index_names, read_findings, workspace_id
+from .graph import GraphError, graph_connection, index_names, load_saved_graph, read_findings, workspace_id
 
 # The library supplies node and score. Graph labels are navigation hints, never sources.
 TRAVERSAL = """
@@ -53,7 +53,30 @@ def graph_rows(data, case_id, sources, query, settings, env_file, review):
         return results.records, ""
 
 
-def rank_results(query, findings, locations, rows, catalog, activity=None):
+def expand_support(graph, selected, findings, nodes, links):
+    """Join retrieved findings to their published targets without matching names."""
+    revision = graph["revision"]
+    labels = {node["id"]: node["label"] for node in graph["nodes"]}
+    for node in graph["nodes"]:
+        if node["kind"] == "evidence":
+            continue
+        for finding in node["findings"]:
+            key = finding["id"]
+            if key in selected:
+                nodes.setdefault(key, {})[node["id"]] = {
+                    "id": node["id"], "kind": node["kind"], "label": node["label"],
+                    "findingId": key, "revision": revision,
+                }
+    for edge in graph["relationships"]:
+        ids = [f["id"] for f in edge["findings"]]
+        if edge["kind"] != "relationship" or not selected.intersection(ids) or not set(ids).issubset(findings):
+            continue
+        links[edge["id"]] = dict(related=ids, revision=revision, origin=edge["source"], destination=edge["target"],
+                                 nodeId=edge["source"], nodeLabel=labels[edge["source"]], otherLabel=labels[edge["target"]],
+                                 relation=edge["label"], inferred=edge.get("inferred"), uncertainty=edge.get("uncertainty"))
+
+
+def rank_results(query, findings, locations, rows, catalog, activity=None, graph=None):
     """Keep support IDs grouped by graph item. Never use a shared label to infer identity."""
     weights = {}
     nodes = {}
@@ -93,11 +116,29 @@ def rank_results(query, findings, locations, rows, catalog, activity=None):
         support = row["related"]
         if row.get("edgeId") and support and row["relation"] and all(key in weights for key in support):
             links[row["edgeId"]] = row
-    selected = [k for k in sorted(weights, key=weights.get, reverse=True) if weights[k] > 0][:18]
+    # Reserve space for the highest-ranked findings from different files before
+    # allowing many findings from one file to crowd out supporting records.
+    ranked = [k for k in sorted(weights, key=weights.get, reverse=True) if weights[k] > 0]
+    counts = {}
+    preferred = set()
+    for key in ranked:
+        file_id = locations[key]["evidenceId"]
+        counts[file_id] = counts.get(file_id, 0) + 1
+        if counts[file_id] <= 4:
+            preferred.add(key)
+        if len(preferred) == 18:
+            break
+    for key in ranked:
+        if len(preferred) == 18:
+            break
+        preferred.add(key)
+    selected = [key for key in ranked if key in preferred]
     if activity is not None:
         activity["saved"] = bool(keyword_matches.intersection(selected))
         if activity["graph"] == "searched":
             activity["graph"] = "matched" if graph_matches.intersection(selected) else "empty"
+    if graph:
+        expand_support(graph, set(selected), weights, nodes, links)
     results = []
     for key in selected:
         finding = findings[key]
@@ -107,14 +148,16 @@ def rank_results(query, findings, locations, rows, catalog, activity=None):
             results[-1]["targets"] = list(nodes[key].values())
     for edge_id, row in links.items():
         ids = row["related"]
-        if set(ids).issubset(selected):
+        # Keep the complete support for a cross-file edge when only one end ranks in the top 18.
+        if set(ids).intersection(selected):
             target = {"id": edge_id, "kind": "relationship", "label": row["relation"],
                       "source": row["origin"], "target": row["destination"],
                       "revision": row["revision"], "findingId": ids[0]}
             start, end = row["nodeLabel"], row["otherLabel"]
             if row["origin"] != row["nodeId"]:
                 start, end = end, start
-            target.update({"from": start, "to": end})
+            target.update({"from": start, "to": end, "inferred": row["inferred"],
+                           "supportText": [findings[key].get("text", "") for key in ids]})
             results.append({"relationship": row["relation"], "from": start, "to": end, "targets": [target],
                             "inferred": row["inferred"], "uncertainty": row["uncertainty"],
                             "citations": [c for key in ids for c in findings[key]["citations"]]})
@@ -163,4 +206,12 @@ def search_case(data, case_id, catalog, query, settings, env_file, review, activ
         status += " Incomplete index coverage: " + ", ".join(missing[:15])
     if not rows:
         status += " Searching saved local findings only. Use direct reads for missing details."
-    return rank_results(query, findings, locations, rows, catalog, activity), status.strip()
+    graph = None
+    if rows:
+        try:
+            snapshot = load_saved_graph(data, case_id)
+            if all(row.get("revision") == snapshot["revision"] for row in rows):
+                graph = snapshot
+        except (GraphError, ValueError, OSError):
+            logging.getLogger(__name__).warning("Additional graph references unavailable")
+    return rank_results(query, findings, locations, rows, catalog, activity, graph), status.strip()

@@ -428,6 +428,16 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(reply["graphLinks"]["G1"]["id"], "private-node")
         self.assertEqual(reply["graphLinks"]["G2"]["id"], "private-edge")
         self.assertEqual(reply["graphLinks"]["G2"]["caseId"], self.case_id)
+        self.assertNotIn("graphAudit", reply)
+        # The audit stays in the local checkpoint, outside the renderer and model history.
+        from langgraph.checkpoint.sqlite import SqliteSaver
+        with SqliteSaver.from_conn_string(str(self.folder / "chat.sqlite")) as saver:
+            state = saver.get({"configurable": {"thread_id": self.case_id}})
+            audit = state["channel_values"]["messages"][-1].additional_kwargs["graphAudit"]
+        self.assertEqual(set(audit["offered"]), {"G1", "G2"})
+        self.assertEqual(audit["offered"]["G1"]["support"][0]["id"], source["id"])
+        self.assertNotIn("supportText", str(audit))
+        self.assertTrue(any(d.get("reason") == "label-mismatch" for d in audit["decisions"]))
         self.assertEqual(self.turn("chat:load")["messages"][-1], reply)
         follow = self.turn("chat:send", "What was the source?")["messages"][-1]
         self.assertNotIn("#G1", self.model.invoke.call_args.args[0][-2].text)

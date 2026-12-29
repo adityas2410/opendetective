@@ -8,7 +8,7 @@ from pathlib import Path
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
-from .chat_sources import ChatError, read_excerpt
+from .chat_sources import ChatError, location, read_excerpt
 from .chat_search import search_case
 
 
@@ -32,6 +32,7 @@ class TurnTools:
         self.searches = []
         self.graph_refs = {}
         self.graph_keys = {}
+        self.link_audit = []
         self.ranges = []
         self.checked = []
         self.computations = []
@@ -71,6 +72,46 @@ class TurnTools:
         self.ranges.append(excerpt.excerpt)
         return [self.label(source, excerpt.excerpt["start"], excerpt.excerpt["end"]), excerpt.block]
 
+    def prepare_hits(self, hits):
+        """Expose only turn-local handles. Keep the finding and source index in the worker."""
+        offered = []
+        for hit in hits:
+            targets = hit.pop("targets", [])
+            labels = Counter((t["kind"], t["label"].casefold()) for t in targets)
+            citations = hit.pop("citations")
+            hit["sources"] = [self.label(self.catalog[c["id"]], c["start"], c["end"]) for c in citations]
+            for item in targets:
+                if labels[item["kind"], item["label"].casefold()] != 1:
+                    self.link_audit.append({"reason": "ambiguous-finding", "id": item["id"]})
+                    continue
+                key = (item["revision"], item["kind"], item["id"])
+                if key not in self.graph_keys:
+                    ref = f"G{len(self.graph_refs) + 1}"
+                    citation = citations[0]
+                    source = self.catalog[citation["id"]]
+                    context = source["name"]
+                    if item["kind"] == "relationship":
+                        locator = location(source["format"], citation["start"], citation["end"])
+                        if locator:
+                            context += " · " + locator
+                    self.graph_keys[key] = ref
+                    self.graph_refs[ref] = {**item, "caseId": self.request["caseId"], "support": [],
+                                            "context": context}
+                ref = self.graph_keys[key]
+                target = self.graph_refs[ref]
+                for citation in citations:
+                    support = {k: citation[k] for k in ("id", "start", "end")}
+                    support.update({"findingId": item["findingId"],
+                                    "name": self.catalog[citation["id"]]["name"]})
+                    if support not in target["support"]:
+                        target["support"].append(support)
+                offered.append(ref)
+                descriptor = {"ref": ref, "kind": item["kind"], "label": item["label"]}
+                if item["kind"] == "relationship":
+                    descriptor.update({k: item[k] for k in ("from", "to") if k in item})
+                hit.setdefault("graphLinks", []).append(descriptor)
+        self.link_audit.append({"offered": list(dict.fromkeys(offered))})
+
     def search(self, query):
         if not isinstance(query, str) or not 0 < len(query.strip()) <= 2000:
             raise ChatError("Supply a short, specific search question.")
@@ -80,25 +121,7 @@ class TurnTools:
         hits, coverage = search_case(self.directory.parent.parent, self.request["caseId"], self.catalog,
                                      query, self.request.get("retrieval") or {}, self.env_file, self.review, activity, self.report)
         activity["sources"] = [c for hit in hits for c in hit["citations"]]
-        for hit in hits:
-            targets = hit.pop("targets", [])
-            # Two namesakes tied to the very same finding cannot be resolved from its text.
-            labels = Counter((t["kind"], t["label"].casefold()) for t in targets)
-            for item in targets:
-                if labels[item["kind"], item["label"].casefold()] != 1:
-                    continue
-                key = (item["revision"], item["kind"], item["id"])
-                if key not in self.graph_keys:
-                    ref = f"G{len(self.graph_refs) + 1}"
-                    citation = hit["citations"][0]
-                    self.graph_keys[key] = ref
-                    self.graph_refs[ref] = {**item, "caseId": self.request["caseId"],
-                                            "context": self.catalog[citation["id"]]["name"]}
-                hit.setdefault("graphLinks", []).append({
-                    "ref": self.graph_keys[key], "kind": item["kind"], "label": item["label"],
-                })
-            hit["sources"] = [self.label(self.catalog[c["id"]], c["start"], c["end"])
-                              for c in hit.pop("citations")]
+        self.prepare_hits(hits)
         return [json.dumps({"coverage": coverage, "findings": hits}, ensure_ascii=False)]
 
     def calculate(self, call):
