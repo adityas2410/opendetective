@@ -32,6 +32,18 @@ export interface CaseGraph {
   relationships: GraphRelationship[];
 }
 
+export interface GraphReference {
+  caseId: string;
+  revision: number;
+  id: string;
+  label: string;
+  kind: GraphNode['kind'] | 'relationship';
+  findingId: string;
+  context: string;
+  source?: string;
+  target?: string;
+}
+
 export interface GraphSnapshot {
   graph: CaseGraph;
   schema: object;

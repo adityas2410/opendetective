@@ -10,7 +10,7 @@ const tabs = [
 ] as const;
 
 export function CaseTabs({ caseId, citation, importEnabled, onOpenCitation, openGraphRequest }: {
-  caseId: string; citation?: EvidenceCitation; importEnabled: boolean; openGraphRequest?: number; onOpenCitation: (citation: EvidenceCitation) => void;
+  caseId: string; citation?: EvidenceCitation; importEnabled: boolean; openGraphRequest?: { item?: import('../graph').GraphReference }; onOpenCitation: (citation: EvidenceCitation) => void;
 }) {
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number]['id']>('evidence');
   const [unseen, setUnseen] = useState(false);
@@ -59,7 +59,7 @@ export function CaseTabs({ caseId, citation, importEnabled, onOpenCitation, open
       </div>
       <div role="tabpanel" id="panel-knowledge-graph" aria-labelledby="tab-knowledge-graph"
         tabIndex={0} hidden={activeTab !== 'knowledge-graph'}>
-        <KnowledgeGraph caseId={caseId} visible={activeTab === 'knowledge-graph'} onOpenCitation={onOpenCitation} />
+        <KnowledgeGraph caseId={caseId} focusItem={openGraphRequest?.item} visible={activeTab === 'knowledge-graph'} onOpenCitation={onOpenCitation} />
       </div>
     </>
   );

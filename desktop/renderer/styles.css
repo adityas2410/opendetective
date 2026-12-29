@@ -371,6 +371,18 @@ textarea { display: block; resize: vertical; }
 .chat-markdown ul, .chat-markdown ol { padding-inline-start: 1.4em; }
 .chat-markdown pre { white-space: pre-wrap; }
 .chat-markdown a { color: #9ce8d2; }
+.chat-graph-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #aed2ff;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.chat-graph-link:hover { text-decoration-style: solid; }
 .chat-citation {
   display: inline;
   padding: 0;

@@ -405,6 +405,35 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(self.model.invoke.call_args_list[2].args[0][-1].tool_call_id, "again")
         self.assertEqual(self.model.invoke.call_count, 4)
 
+    def test_turn_local_graph_links_survive_reopening_with_separate_citations(self):
+        source = self.source("Shipment.txt", b"Trigate paid")
+        item = {"id": "private-node", "kind": "entity", "label": "Trigate", "revision": 7, "findingId": "a"}
+        edge = dict(item, id="private-edge", kind="relationship", label="Paid", source="private-node", target="b")
+        namesake = dict(item, id="other-company")
+        ambiguous = {"text": "Trigate", "targets": [item, namesake],
+                     "citations": [{"id": source["id"], "start": 1, "end": 1}]}
+        hit = {"text": "Trigate paid", "targets": [item, edge],
+               "citations": [{"id": source["id"], "start": 1, "end": 1}]}
+        self.model.invoke.side_effect = [
+            AIMessage(content="", tool_calls=[{"name": "search_case_graph", "args": {"query": "payments"}, "id": "q"}]),
+            answer("[[G1|Trigate]] [[G2|paid]] [[E1|line 1]]. [[G3|Unknown]] [[G1|Wrong]]"),
+            answer("[[G1|Trigate]] [[P1]]."),
+        ]
+        with patch("opendetective.chat_tools.search_case", return_value=([ambiguous, hit], "")):
+            reply = self.turn("chat:send", "Find payments")["messages"][-1]
+        self.assertNotIn("private-node", self.model.invoke.call_args.args[0][-1].text)
+        self.assertIn("[Trigate](#G1) [paid](#G2)", reply["text"])
+        self.assertIn("Unknown Wrong", reply["text"])
+        self.assertEqual(reply["citations"][0]["id"], source["id"])
+        self.assertEqual(reply["graphLinks"]["G1"]["id"], "private-node")
+        self.assertEqual(reply["graphLinks"]["G2"]["id"], "private-edge")
+        self.assertEqual(reply["graphLinks"]["G2"]["caseId"], self.case_id)
+        self.assertEqual(self.turn("chat:load")["messages"][-1], reply)
+        follow = self.turn("chat:send", "What was the source?")["messages"][-1]
+        self.assertNotIn("#G1", self.model.invoke.call_args.args[0][-2].text)
+        self.assertNotIn("graphLinks", follow)
+        self.assertNotIn("#G1", follow["text"])
+
     def test_query_review_is_independent_of_a_local_chat_model(self):
         source = self.source("Notes.txt", b"Local evidence")
         reviews = []

@@ -51,7 +51,14 @@ mock.startPythonWorker = () => {
         await wait(450);
         throw new Error('Synthetic calculation failed');
       }
-      return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai', text: 'Synthetic reply',
+      const savedGraph = JSON.parse(readFileSync(join(profile, 'evidence', params.caseId, 'graph.json')));
+      const common = { caseId: params.caseId, revision: savedGraph.revision, context: 'sample.txt',
+        findingId: savedGraph.nodes[0].findings[0].id };
+      const entity = { ...common, kind: 'entity', id: 'inventory-node', label: 'Inventory' };
+      return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai',
+        text: 'Synthetic reply [Inventory](#G1) [stored in](#G2) [Inventory](#G3) [Foreign](#G4) [Wrong](#G1)',
+        graphLinks: { G1: entity, G2: { ...common, kind: 'relationship', source: entity.id, target: 'stockroom', id: 'stored-in', label: 'Stored in' },
+          G3: { ...entity, id: 'deleted-item' }, G4: { ...entity, label: 'Foreign', caseId: 'other-case' } },
         activity: { attempted: true, files: [{ id: params.catalog[0].id, name: 'Report.pdf', start: 2, end: 2, location: 'page 2' }],
           searches: [{ graph: 'matched', saved: true, partial: false, sources: [] },
             { graph: 'empty', saved: false, partial: false, sources: [] }], calculations: [] }}] };
@@ -373,6 +380,19 @@ app.whenReady().then(async () => {
   assert.match(await body(), /Sources used · Knowledge graph · Saved findings · Files read \(1\) · No graph matches/);
   await run('document.querySelector(".chat-sources summary").click()');
   assert.match(await body(), /Report.pdf · page 2/);
+  assert.equal(await run('document.querySelectorAll(".chat-graph-link").length'), 3);
+  const followGraphLink = index => run('document.querySelectorAll(".chat-graph-link")[' + index + '].click(); true');
+  const selectedItem = () => run('document.querySelector("#graph-item-picker")?.value');
+  await followGraphLink(0);
+  await until(async () => (await selectedItem()) === 'inventory-node', 'chat opens exact entity');
+  await followGraphLink(1);
+  await until(async () => (await selectedItem()) === 'stored-in', 'chat opens relationship');
+  assert.match(await body(), /Inventory → Stockroom/);
+  await followGraphLink(2);
+  await until(async () => /no longer available in the current graph/.test(await body()), 'missing graph item');
+  assert.equal(await selectedItem(), '');
+  await followGraphLink(0);
+  await until(async () => (await selectedItem()) === 'inventory-node', 'repeat chat link');
   assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, files.length);
   assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'analysis').worker);
   await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Check a calculation'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);

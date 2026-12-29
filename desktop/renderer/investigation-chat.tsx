@@ -110,13 +110,14 @@ function AnswerSources({ activity, onOpen }: {
   );
 }
 
-export function InvestigationChat({ caseId, chatId, active, onSendingChange, onOpenCitation,
+export function InvestigationChat({ caseId, chatId, active, onSendingChange, onOpenCitation, onOpenGraph,
   providerRevision }: {
   caseId: string;
   chatId: string;
   active: boolean;
   onSendingChange: (chatId: string, sending: boolean) => void;
   onOpenCitation: (citation: EvidenceCitation) => void;
+  onOpenGraph: (item: import('../graph').GraphReference) => void;
   providerRevision: number;
 }) {
   const [conversation, setConversation] = useState<Conversation>();
@@ -406,6 +407,15 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                       remarkPlugins={[[remarkChatCitations, entry.citations]]}
                       components={{
                         a: ({ node, children, ...attributes }) => {
+                          const ref = attributes.href?.match(/^#(G[1-9][0-9]*)$/)?.[1];
+                          if (ref) {
+                            const item = entry.graphLinks?.[ref];
+                            if (!item || item.caseId !== caseId || typeof children !== 'string' ||
+                                children.toLowerCase() !== item.label.toLowerCase()) return <>{children}</>;
+                            const hint = 'Show ' + item.label + ' in the knowledge graph · ' + item.context;
+                            return <button type="button" className="chat-graph-link" title={hint} aria-label={hint}
+                              onClick={() => onOpenGraph({ ...item })}>{children}</button>;
+                          }
                           const index = node?.properties['data-chat-citation'];
                           const citation = typeof index === 'string' ? entry.citations?.[Number(index)] : undefined;
                           if (!citation) return <a {...attributes}>{children}</a>;

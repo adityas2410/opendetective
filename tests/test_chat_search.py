@@ -11,7 +11,7 @@ class RetrievalTests(unittest.TestCase):
         findings = {key: {"text": text, "citations": [{"id": key, "start": row, "end": row}]}
                     for key, text, row in (("a", "Shipment A-12", 4), ("b", "Payment", 7), ("c", "Private", 9))}
         locations = {k: {"evidenceId": k} for k in findings}
-        hit = dict(source="a", entity="merged", direct=["a"], shared=["a", "b", "c"], related=["c"], adjacent=[],
+        hit = dict(source="a", nodeId="merged", nodeKind="entity", nodeLabel="Trigate", revision=7, direct=["a"], shared=["a", "b", "c"], related=["c"], adjacent=[],
                    relation="Unapproved", score=.91)
         catalog = {"a": {}, "b": {}}
         for query, rows, expected, saved in (
@@ -25,8 +25,25 @@ class RetrievalTests(unittest.TestCase):
             self.assertEqual(activity, {"graph": expected, "saved": saved})
         hits = chat_search.rank_results("Shipment", findings, locations, [hit], catalog)
         self.assertEqual([h["citations"][0]["start"] for h in hits], [4, 7])
-        self.assertEqual([h["graphEntityIds"] for h in hits], [["merged"], ["merged"]])
+        self.assertEqual([h["targets"][0]["id"] for h in hits], ["merged", "merged"])
+        self.assertEqual([h["targets"][0]["findingId"] for h in hits], ["a", "b"])
+        self.assertFalse(any("relationship" in h for h in hits))
         self.assertEqual(chat_search.rank_results("Shipment", findings, locations, [], {"a": {}}), [findings["a"]])
+
+    def test_namesakes_and_parallel_edges_keep_exact_ids_and_direction(self):
+        findings = {k: {"text": k, "citations": [{"id": k, "start": 1, "end": 1}]} for k in ("lease", "shipment")}
+        locations = {k: {"evidenceId": k} for k in findings}
+        row = dict(source="lease", direct=[], shared=["lease"], adjacent=["shipment"], related=["shipment"],
+                   nodeId="tenant", nodeKind="entity", nodeLabel="Trigate", otherId="payer", otherKind="entity",
+                   otherLabel="Trigate", origin="payer", destination="tenant", revision=7, score=.8,
+                   relation="Paid", inferred=True, uncertainty="Unverified")
+        rows = [dict(row, edgeId=edge) for edge in ("payment1", "payment2")]
+        hits = chat_search.rank_results("Who paid?", findings, locations, rows, locations)
+        targets = {hit["text"]: hit["targets"][0]["id"] for hit in hits if "text" in hit}
+        self.assertEqual(targets, {"lease": "tenant", "shipment": "payer"})
+        edges = [hit["targets"][0] for hit in hits if "relationship" in hit]
+        self.assertEqual([edge["id"] for edge in edges], ["payment1", "payment2"])
+        self.assertEqual((edges[0]["source"], edges[0]["target"]), ("payer", "tenant"))
 
     def test_query_embedding_only_after_online_index_and_review(self):
         settings = {"provider": "openai", "embeddingModel": "case-model"}

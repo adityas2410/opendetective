@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import cytoscape, { type Core, type CoseLayoutOptions, type Position } from 'cytoscape';
 import type { EvidenceCitation } from '../evidence';
-import type { CaseGraph, GraphApi, GraphSnapshot } from '../graph';
+import type { CaseGraph, GraphApi, GraphReference, GraphSnapshot } from '../graph';
 
 declare global { interface Window { knowledgeGraph: GraphApi } }
 
@@ -14,7 +14,19 @@ const automaticLayout: CoseLayoutOptions = {
   nodeRepulsion: () => 9000, idealEdgeLength: () => 100,
 };
 
-export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
+function resolveReference(graph: CaseGraph, item: GraphReference) {
+  if (graph.caseId !== item.caseId || graph.revision < item.revision) return;
+  const candidates = item.kind === 'relationship' ? graph.relationships : graph.nodes;
+  const matches = candidates.filter(candidate => candidate.id === item.id);
+  if (matches.length !== 1) return;
+  const match = matches[0];
+  if (match.kind !== item.kind || !match.findings.some(finding => finding.id === item.findingId)) return;
+  if (match.kind === 'relationship' && (match.source !== item.source || match.target !== item.target)) return;
+  return match;
+}
+
+export function KnowledgeGraph({ caseId, visible, onOpenCitation, focusItem }: {
+  focusItem?: GraphReference;
   caseId: string; visible: boolean; onOpenCitation: (citation: EvidenceCitation) => void;
 }) {
   const [snapshot, setSnapshot] = useState<GraphSnapshot>();
@@ -23,6 +35,9 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
   const [changedItems, setChangedItems] = useState<Set<string>>(new Set());
   const [refresh, setRefresh] = useState(0);
   const [selection, setSelection] = useState('');
+  const [pending, setPending] = useState<GraphReference>();
+  const [reference, setReference] = useState<GraphReference>();
+  const handled = useRef<GraphReference | undefined>(undefined);
   const [dataOpen, setDataOpen] = useState(false);
   const dataDialog = useRef<HTMLDialogElement>(null);
   const container = useRef<HTMLDivElement>(null);
@@ -30,7 +45,8 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
   const loaded = useRef<GraphSnapshot | undefined>(undefined);
   const savedLayout = useRef<{ positions: Map<string, Position>; zoom: number; pan: Position } | undefined>(undefined);
   const graph = snapshot?.graph;
-  const selected = graph?.nodes.find(item => item.id === selection) ?? graph?.relationships.find(item => item.id === selection);
+  const resolved = graph && reference && resolveReference(graph, reference);
+  const selected = reference ? resolved : graph?.nodes.find(item => item.id === selection) ?? graph?.relationships.find(item => item.id === selection);
 
   useEffect(() => {
     if (!visible) return;
@@ -39,6 +55,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
     setError('');
     void window.knowledgeGraph.load(caseId).then(result => {
       if (active) {
+        if (focusItem && focusItem !== handled.current) setPending(focusItem);
         const previous = loaded.current;
         if (previous && previous.graph.revision === result.graph.revision && previous.cleanupError === result.cleanupError && previous.cleanupPending === result.cleanupPending) return;
         if (previous && previous.graph.revision !== result.graph.revision) {
@@ -52,7 +69,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
       if (active) setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'Unable to load the knowledge graph.');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [caseId, visible, refresh]);
+  }, [caseId, visible, refresh, focusItem]);
 
   useEffect(() => {
     if (!visible) return;
@@ -92,6 +109,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
         { selector: 'node:grabbed', style: { 'border-color': '#fff', 'border-width': 3 } },
         { selector: 'node.recent', style: { 'border-color': '#f4c873', 'border-width': 3 } },
         { selector: 'edge.recent', style: { 'line-color': '#f4c873', 'target-arrow-color': '#f4c873' } },
+        { selector: 'node.endpoint', style: { 'border-color': '#fff', 'border-width': 3 } },
         { selector: 'edge:selected', style: { 'line-color': '#fff', 'target-arrow-color': '#fff', width: 3 } },
       ],
       layout: automaticLayout,
@@ -107,6 +125,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
       });
       cy.viewport({ zoom: previous.zoom, pan: previous.pan });
     }
+    cy.on('tap dragfree', () => setReference(undefined));
     cy.on('tap', 'node, edge', event => setSelection(event.target.id()));
     cy.on('dragfree', 'node', event => setSelection(event.target.id()));
     cy.on('tap', event => { if (event.target === cy) { setSelection(''); cy.elements().unselect(); } });
@@ -130,9 +149,32 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
   useEffect(() => {
     const cy = instance.current;
     if (!cy) return;
-    cy.elements().unselect();
-    if (selection) cy.getElementById(selection).select();
-  }, [selection, graph]);
+    cy.elements().unselect().removeClass('endpoint');
+    if (selected) {
+      const item = cy.getElementById(selected.id);
+      item.select();
+      if (item.isEdge()) item.connectedNodes().addClass('endpoint');
+    }
+  }, [selected, graph]);
+
+  useEffect(() => {
+    if (!visible || !pending || !graph || pending !== focusItem) return;
+    handled.current = pending;
+    setPending(undefined);
+    setReference(pending);
+    const match = resolveReference(graph, pending);
+    setSelection(match?.id ?? '');
+    const cy = instance.current;
+    if (!cy || !match) return;
+    cy.resize();
+    const item = cy.getElementById(match.id);
+    if (item.isEdge()) {
+      cy.fit(item.union(item.connectedNodes()), 56);
+    } else {
+      cy.zoom(1.6);
+      cy.center(item);
+    }
+  }, [pending, visible, graph, focusItem]);
 
   const actualRelationships = graph?.relationships.filter(edge => edge.kind === 'relationship').length ?? 0;
 
@@ -152,6 +194,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
           onClick={() => { setDataOpen(true); dataDialog.current?.showModal(); }}>View Graph Data</button> : null}
       </div>
     </div>
+    {reference && !selected && <p role="status">This chat reference is no longer available in the current graph. You can still check the original citations in Chat.</p>}
     {loading && <p className="muted" role="status">Loading saved graph…</p>}
     {error && <p role="alert" className="graph-error">{error}</p>}
     {snapshot?.cleanupError && <p role="alert">Graph update pending. {snapshot.cleanupError} <button className="secondary" onClick={() => void window.knowledgeGraph.retryCleanup(caseId)}>Retry update</button></p>}
@@ -173,7 +216,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
         </div>
         <aside className="graph-details" aria-label="Graph item details">
           <label htmlFor="graph-item-picker">Graph details</label>
-          <select id="graph-item-picker" value={selected?.id ?? ''} onChange={event => setSelection(event.target.value)}>
+          <select id="graph-item-picker" value={selected?.id ?? ''} onChange={event => { setReference(undefined); setSelection(event.target.value); }}>
             <option value="">Select an item</option>
             <optgroup label="Nodes">{graph.nodes.map(node => <option key={node.id} value={node.id}>{node.label}</option>)}</optgroup>
             <optgroup label="Relationships">{graph.relationships.filter(edge => edge.kind === 'relationship').map(edge =>
@@ -181,6 +224,9 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation }: {
           </select>
           {selected ? <>
             <h3>{selected.label}</h3>
+            {selected.kind === 'relationship' && <p className="graph-direction">
+              {graph.nodes.find(node => node.id === selected.source)?.label} → {graph.nodes.find(node => node.id === selected.target)?.label}
+            </p>}
             <p className="muted graph-kind">{selected.kind}</p>
             {selected.inferred && <p className="muted">Inferred connection</p>}
             {selected.uncertainty && <p className="muted">Uncertainty – {selected.uncertainty}</p>}

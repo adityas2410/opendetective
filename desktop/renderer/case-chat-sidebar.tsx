@@ -4,11 +4,12 @@ import type { EvidenceCitation } from '../evidence';
 import { ConfirmationDialog } from './confirmation-dialog';
 import { chatError, InvestigationChat } from './investigation-chat';
 
-export function CaseChatSidebar({ caseId, open, onClose, onOpenCitation, providerRevision }: {
+export function CaseChatSidebar({ caseId, open, onClose, onOpenCitation, onOpenGraph, providerRevision }: {
   caseId: string;
   open: boolean;
   onClose: () => void;
   onOpenCitation: (citation: EvidenceCitation) => void;
+  onOpenGraph: (item: import('../graph').GraphReference) => void;
   providerRevision: number;
 }) {
   const [sessions, setSessions] = useState<ChatSession[]>();
@@ -168,7 +169,7 @@ export function CaseChatSidebar({ caseId, open, onClose, onOpenCitation, provide
       {/* Mounted threads keep their own draft and in-flight response while you switch chats. */}
       {sessions?.filter(({ id }) => visited.includes(id)).map(({ id }) => (
         <InvestigationChat key={id} caseId={caseId} chatId={id} active={open && id === activeId}
-          onSendingChange={reportSending} onOpenCitation={onOpenCitation}
+          onSendingChange={reportSending} onOpenCitation={onOpenCitation} onOpenGraph={onOpenGraph}
           providerRevision={providerRevision} />
       ))}
       {deleting && <ConfirmationDialog title={`Delete “${deleting.title}”?`}

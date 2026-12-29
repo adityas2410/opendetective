@@ -293,6 +293,24 @@ def quote_contains_citation(quote: str, citation: Citation) -> bool:
     return re.search(source_name_pattern(citation["name"]) + suffix, quote) is not None
 
 
+GRAPH_LINK = re.compile(r"\[\[([Gg]\d{1,8})\|([^\[\]\r\n]+)\]\]")
+
+
+def graph_links(text, available):
+    """Bind only exact, turn-local graph references. Never resolve names in prose."""
+    used = {}
+
+    def replace(match):
+        ref, label = match[1].upper(), match[2].strip()
+        target = available.get(ref)
+        if not target or target["label"].casefold() != label.casefold():
+            return label
+        used[ref] = target
+        return f"[{label}](#{ref})"
+
+    return GRAPH_LINK.sub(replace, text), used
+
+
 def cited_reply(text: str, checked: list[Checked], prior: list[Citation]) -> AIMessage:
     citations: list[Citation] = []
 
@@ -350,6 +368,8 @@ def transcript_message(message: BaseMessage) -> dict:
     reads = message.additional_kwargs.get("evidence_reads")
     entry: dict = {"role": message.type, "text": text}
     activity = message.additional_kwargs.get("activity")
+    if message.additional_kwargs.get("graphLinks"):
+        entry["graphLinks"] = message.additional_kwargs["graphLinks"]
     if activity is not None:
         entry["activity"] = activity
         reads = activity["files"]
@@ -477,7 +497,9 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
             reads = [item for item in message.additional_kwargs.get("evidence_reads", []) if item["id"] in catalog]
             if reads:
                 labels.append("Earlier reads (application record): " + json.dumps(reads))
-            recent.append(AIMessage(content=message.text + "\n" + "\n".join(labels)))
+            # A previous turn's short handles have no meaning in this tool session.
+            prose = re.sub(r"\[([^\[\]\n]+)\]\(#G[0-9]+\)", r"\1", message.text)
+            recent.append(AIMessage(content=prose + "\n" + "\n".join(labels)))
         context = {"case": request.get("caseContext"), "selected": request.get("mentions", []),
                    "csvTables": {f"file_{i}": f["id"] for i, f in enumerate(tools.sources, 1)}}
         current.extend([SystemMessage(content=INSTRUCTIONS + "\n" + json.dumps(context, ensure_ascii=False)
@@ -518,7 +540,11 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
         if state["stop"]:
             text += f"\n\n{state['stop']}"
         prior = state["prior_citations"]
+        text, references = graph_links(text, tools.graph_refs)
         reply = cited_reply(text, state["checked"], prior)
+        if references:
+            reply.additional_kwargs["graphLinks"] = references
+
         def sources(items):
             citations = []
             for item in items:

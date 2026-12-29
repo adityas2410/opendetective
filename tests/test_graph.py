@@ -450,7 +450,7 @@ class GraphTests(unittest.TestCase):
                                                self.data / ".env", lambda *_: True)
                     self.assertFalse(status)
                     self.assertEqual({ref["id"] for hit in hits for ref in hit["citations"]}, {first, second})
-                    shared = [hit.get("graphEntityIds", []) for hit in hits]
+                    shared = [[t["id"] for t in hit.get("targets", []) if t["kind"] == "entity"] for hit in hits]
                     self.assertTrue(set(shared[0]).intersection(shared[1]))
                     encoder.return_value.embed_query.assert_called_once()
                 self.database.execute("DELETE FROM evidence WHERE id=?", (first,))

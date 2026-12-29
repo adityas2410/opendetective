@@ -12,11 +12,14 @@ TRAVERSAL = """
 WITH node, score
 WHERE node.workspace=$workspace AND node.caseId=$caseId AND node.evidenceId IN $allowed
   AND node.provider=$provider AND node.embeddingModel=$model
+MATCH (revision:ODGraphRevision {workspace:$workspace,caseId:$caseId})
 OPTIONAL MATCH (node)<-[:OD_SUPPORTED_BY]-(a:ODGraphNode {workspace:$workspace,caseId:$caseId})
 WHERE a.kind <> 'evidence'
 OPTIONAL MATCH (a)-[r:OD_RELATIONSHIP]-(b:ODGraphNode {workspace:$workspace,caseId:$caseId})
-RETURN node.id AS hit, node.findingIds AS direct, node.evidenceId AS source,
-       CASE WHEN a.kind='entity' THEN a.id END AS entity,
+RETURN revision.revision AS revision, a.id AS nodeId, a.kind AS nodeKind, a.label AS nodeLabel,
+       b.id AS otherId, b.kind AS otherKind, b.label AS otherLabel,
+       r.id AS edgeId, startNode(r).id AS origin, endNode(r).id AS destination,
+       node.id AS hit, node.findingIds AS direct, node.evidenceId AS source,
        a.findingIds AS shared, r.findingIds AS related, b.findingIds AS adjacent,
        r.label AS relation, r.inferred AS inferred, r.uncertainty AS uncertainty, score
 ORDER BY score DESC LIMIT 80
@@ -53,8 +56,8 @@ def graph_rows(data, case_id, sources, query, settings, env_file, review):
 def rank_results(query, findings, locations, rows, catalog, activity=None):
     """Keep support IDs grouped by graph item. Never use a shared label to infer identity."""
     weights = {}
-    groups = {}
-    links = []
+    nodes = {}
+    links = {}
     terms = set(re.findall(r"[\w-]{3,}", query.casefold()))
     terms.difference_update("the what which this that have from with were about and for who was how are can does case".split())
     for key, item in findings.items():
@@ -74,17 +77,22 @@ def rank_results(query, findings, locations, rows, catalog, activity=None):
                 if key in weights:
                     graph_matches.add(key)
                     weights[key] = max(weights[key], bonus + row["score"])
-        # Group by published entity ID, never by display name. Only expose
-        # support that resolves to a current, in-scope original finding.
-        if row.get("entity"):
-            for key in row["shared"] or []:
+        # Only offer targets with live, in-scope support. Keep identical labels distinct by ID.
+        for prefix, field in (("node", "shared"), ("other", "adjacent")):
+            item_id = row.get(prefix + "Id")
+            label = row.get(prefix + "Label")
+            kind = row.get(prefix + "Kind")
+            if not item_id or not label or kind == "evidence":
+                continue
+            for key in row[field] or []:
                 if key in weights:
-                    groups.setdefault(key, set()).add(row["entity"])
+                    nodes.setdefault(key, {})[item_id] = {
+                        "id": item_id, "label": label, "kind": kind, "revision": row["revision"],
+                        "findingId": key,
+                    }
         support = row["related"]
-        if support and row["relation"] and all(key in weights for key in support):
-            link = (row["relation"], tuple(support), row["inferred"], row["uncertainty"])
-            if link not in links:
-                links.append(link)
+        if row.get("edgeId") and support and row["relation"] and all(key in weights for key in support):
+            links[row["edgeId"]] = row
     selected = [k for k in sorted(weights, key=weights.get, reverse=True) if weights[k] > 0][:18]
     if activity is not None:
         activity["saved"] = bool(keyword_matches.intersection(selected))
@@ -95,11 +103,19 @@ def rank_results(query, findings, locations, rows, catalog, activity=None):
         finding = findings[key]
         results.append({k: finding[k] for k in ("text", "subject", "predicate", "object", "inferred",
                                                  "uncertainty", "kind", "citations") if k in finding})
-        if key in groups:
-            results[-1]["graphEntityIds"] = sorted(groups[key])
-    for label, ids, inferred, uncertainty in links:
+        if key in nodes:
+            results[-1]["targets"] = list(nodes[key].values())
+    for edge_id, row in links.items():
+        ids = row["related"]
         if set(ids).issubset(selected):
-            results.append({"relationship": label, "inferred": inferred, "uncertainty": uncertainty,
+            target = {"id": edge_id, "kind": "relationship", "label": row["relation"],
+                      "source": row["origin"], "target": row["destination"],
+                      "revision": row["revision"], "findingId": ids[0]}
+            start, end = row["nodeLabel"], row["otherLabel"]
+            if row["origin"] != row["nodeId"]:
+                start, end = end, start
+            results.append({"relationship": row["relation"], "from": start, "to": end, "targets": [target],
+                            "inferred": row["inferred"], "uncertainty": row["uncertainty"],
                             "citations": [c for key in ids for c in findings[key]["citations"]]})
     return results
 

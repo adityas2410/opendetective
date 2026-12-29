@@ -10,7 +10,7 @@ import { CaseModelFields } from './case-models';
 import { ProviderSettingsDialog } from './provider-settings';
 import { GraphDatabaseSettings } from './graph-database-settings';
 import { Diagnostics } from './diagnostics';
-import type { GraphDatabaseStatus, GraphUpdate } from '../graph';
+import type { GraphDatabaseStatus, GraphReference, GraphUpdate } from '../graph';
 import type { Provider } from '../providers';
 import './styles.css';
 
@@ -136,7 +136,7 @@ function App() {
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [graphStatus, setGraphStatus] = useState<GraphDatabaseStatus>({ state: 'unconfigured' });
   const [graphNotice, setGraphNotice] = useState<GraphUpdate>();
-  const [graphTarget, setGraphTarget] = useState<{ caseId: string; request: number }>();
+  const [graphTarget, setGraphTarget] = useState<{ caseId: string; item?: GraphReference }>();
   const chatToggle = useRef<HTMLButtonElement>(null);
   const caseActionsButton = useRef<HTMLButtonElement>(null);
   const caseActions = useRef<HTMLDivElement>(null);
@@ -187,11 +187,11 @@ function App() {
     return () => { current = false; status(); updates(); };
   }, []);
 
-  function openGraph(caseId: string) {
+  function openGraph(caseId: string, item?: GraphReference) {
     const record = cases.find(item => item.id === caseId);
     if (!record) return;
     setActiveCase(record); setOpenCitation(undefined); setGraphNotice(undefined);
-    setGraphTarget({ caseId, request: Date.now() });
+    setGraphTarget({ caseId, item });
   }
 
   useEffect(() => window.knowledgeGraph.onOpen(openGraph), [cases]);
@@ -336,12 +336,17 @@ function App() {
                 {graphStatus.state !== 'ready' && <div className="graph-setup-banner"><span>Connect a local graph database to import and index evidence.</span>
                   <button className="secondary" type="button" onClick={() => setGraphSettings(true)}>Graph database settings</button></div>}
                 <CaseTabs caseId={activeCase.id} importEnabled={Boolean(activeConfiguration && activeCase.description.trim() && graphStatus.state === 'ready')} citation={openCitation}
-                  openGraphRequest={graphTarget?.caseId === activeCase.id ? graphTarget.request : undefined}
+                  openGraphRequest={graphTarget?.caseId === activeCase.id ? graphTarget : undefined}
                   onOpenCitation={(citation) => setOpenCitation({ ...citation })} />
                 </div>
               </div>
               <CaseChatSidebar caseId={activeCase.id} open={chatOpen} onClose={closeChat}
                 onOpenCitation={(citation) => setOpenCitation({ ...citation })}
+                onOpenGraph={item => {
+                  if (item.caseId !== activeCase.id) return;
+                  if (window.matchMedia('(max-width: 880px)').matches) setChatOpen(false);
+                  openGraph(activeCase.id, item);
+                }}
                 providerRevision={providerRevision} />
             {confirmingDeletion && <ConfirmationDialog title={`Delete “${activeCase.title}”?`}
               description="This permanently deletes the case and its saved copies of evidence. Your original files stay where they are."

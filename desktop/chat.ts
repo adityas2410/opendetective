@@ -24,7 +24,7 @@ export interface Conversation {
   provider: string | null;
   model: string;
   messages: { role: 'human' | 'ai'; text: string; evidenceRead?: string[];
-    citations?: EvidenceCitation[]; readSources?: EvidenceCitation[]; activity?: ChatActivity }[];
+    citations?: EvidenceCitation[]; readSources?: EvidenceCitation[]; activity?: ChatActivity; graphLinks?: Record<string, import('./graph.js').GraphReference> }[];
 }
 
 export interface ChatModel {

@@ -50,6 +50,8 @@ Before the first hosted request, review the recipients and evidence list. **Appr
 
 To withdraw approval, open **Model Settings** in the chat and select **Revoke sharing approval**. The next hosted request will ask again. You can cancel before sending. After sending, Chat shows progress and offers **Retry** or **Edit message** if the request fails.
 
+Click an underlined name or relationship in a Case Chat answer to open it in **Graph**. A name centers the selected node. A relationship highlights the connection and both endpoints. The details panel shows direction, findings and original citations. Hover over the link to see the supporting filename when names repeat. If a graph update removes the item, use the file citations in the answer to check the original evidence.
+
 Expand **Sources used** beneath a reply to see what Chat retrieved during that turn. **Knowledge graph** means a graph search returned matching evidence. **Saved findings** means keywords matched findings saved during file processing. Both can appear together. **Files read** lists the original files Chat opened directly, with links to the locations it inspected. CSV calculations appear separately.
 
 Each search shows its outcome, including unavailable searches, partial coverage and searches with no matches. **No case search** means Chat answered without using a case tool. Reopening the chat restores the summary for each recorded turn.

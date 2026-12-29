@@ -1,6 +1,7 @@
 """Turn-local native Case Chat tools. No provider messages or credentials enter checkpoints."""
 
 import json
+from collections import Counter
 import sqlite3
 from pathlib import Path
 
@@ -29,6 +30,8 @@ class TurnTools:
         self.env_file = env_file
         self.report = report
         self.searches = []
+        self.graph_refs = {}
+        self.graph_keys = {}
         self.ranges = []
         self.checked = []
         self.computations = []
@@ -78,6 +81,22 @@ class TurnTools:
                                      query, self.request.get("retrieval") or {}, self.env_file, self.review, activity, self.report)
         activity["sources"] = [c for hit in hits for c in hit["citations"]]
         for hit in hits:
+            targets = hit.pop("targets", [])
+            # Two namesakes tied to the very same finding cannot be resolved from its text.
+            labels = Counter((t["kind"], t["label"].casefold()) for t in targets)
+            for item in targets:
+                if labels[item["kind"], item["label"].casefold()] != 1:
+                    continue
+                key = (item["revision"], item["kind"], item["id"])
+                if key not in self.graph_keys:
+                    ref = f"G{len(self.graph_refs) + 1}"
+                    citation = hit["citations"][0]
+                    self.graph_keys[key] = ref
+                    self.graph_refs[ref] = {**item, "caseId": self.request["caseId"],
+                                            "context": self.catalog[citation["id"]]["name"]}
+                hit.setdefault("graphLinks", []).append({
+                    "ref": self.graph_keys[key], "kind": item["kind"], "label": item["label"],
+                })
             hit["sources"] = [self.label(self.catalog[c["id"]], c["start"], c["end"])
                               for c in hit.pop("citations")]
         return [json.dumps({"coverage": coverage, "findings": hits}, ensure_ascii=False)]
