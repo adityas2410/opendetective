@@ -44,6 +44,7 @@ class RetrievalTests(unittest.TestCase):
         edges = [hit["targets"][0] for hit in hits if "relationship" in hit]
         self.assertEqual([edge["id"] for edge in edges], ["payment1", "payment2"])
         self.assertEqual((edges[0]["source"], edges[0]["target"]), ("payer", "tenant"))
+        self.assertEqual((edges[0]["from"], edges[0]["to"]), ("Trigate", "Trigate"))
 
     def test_query_embedding_only_after_online_index_and_review(self):
         settings = {"provider": "openai", "embeddingModel": "case-model"}

@@ -114,6 +114,7 @@ def rank_results(query, findings, locations, rows, catalog, activity=None):
             start, end = row["nodeLabel"], row["otherLabel"]
             if row["origin"] != row["nodeId"]:
                 start, end = end, start
+            target.update({"from": start, "to": end})
             results.append({"relationship": row["relation"], "from": start, "to": end, "targets": [target],
                             "inferred": row["inferred"], "uncertainty": row["uncertainty"],
                             "citations": [c for key in ids for c in findings[key]["citations"]]})

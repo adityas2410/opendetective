@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEve
 import Markdown from 'react-markdown';
 import { remarkChatCitations } from './chat-markdown';
 import type { ChatActivity, ChatApi, ChatModel, ChatProgress, Conversation, SharingScope } from '../chat';
+import type { GraphReference } from '../graph';
 import type { EvidenceCitation, EvidenceRecord } from '../evidence';
 import { providers } from '../providers';
 import { ConfirmationDialog } from './confirmation-dialog';
@@ -59,15 +60,68 @@ const graphOutcome = {
   declined: 'Graph search declined',
 };
 
-function AnswerSources({ activity, onOpen }: {
+function SourceFiles({ sources, onOpen }: {
+  sources: EvidenceCitation[];
+  onOpen: (citation: EvidenceCitation) => void;
+}) {
+  const files = new Map<string, EvidenceCitation[]>();
+  for (const source of sources) {
+    const group = files.get(source.id) ?? [];
+    if (!group.some(item => item.start === source.start && item.end === source.end && item.location === source.location)) {
+      group.push(source);
+    }
+    files.set(source.id, group);
+  }
+
+  return <ul className="chat-source-list">
+    {Array.from(files, ([id, group]) => (
+      <li key={id}>
+        {group.length === 1 && !group[0].location ? (
+          <CitationButton source={group[0]} onOpen={onOpen}>{group[0].name}</CitationButton>
+        ) : (
+          <>
+            <span>{group[0].name}</span>
+            <div className="chat-source-locations">
+              {group.map((source, index) => (
+                <CitationButton key={index} source={source} onOpen={onOpen}>
+                  {source.location ?? 'Open file'}
+                </CitationButton>
+              ))}
+            </div>
+          </>
+        )}
+      </li>
+    ))}
+  </ul>;
+}
+
+function GraphLink({ item, onOpen, children }: {
+  item: GraphReference;
+  onOpen: (item: GraphReference) => void;
+  children: ReactNode;
+}) {
+  const hint = 'Show ' + (typeof children === 'string' ? children : item.label) +
+    ' in the knowledge graph · ' + item.context;
+  return <button type="button" className="chat-graph-link" title={hint} aria-label={hint}
+    onClick={() => onOpen({ ...item })}>{children}</button>;
+}
+
+function AnswerSources({ activity, onOpen, graphLinks, caseId, onOpenGraph }: {
+  graphLinks?: Record<string, GraphReference>;
+  caseId: string;
+  onOpenGraph: (item: GraphReference) => void;
   activity: ChatActivity;
   onOpen: (citation: EvidenceCitation) => void;
 }) {
   const { searches, files, calculations, attempted } = activity;
-  if (!attempted) return <p className="muted">No case search</p>;
+  const references = new Map<string, GraphReference>();
+  for (const item of Object.values(graphLinks ?? {})) {
+    if (item.caseId === caseId) references.set(item.id, item);
+  }
+  if (!attempted && !references.size) return <p className="muted">No case search</p>;
 
   const methods = [];
-  if (searches.some(search => search.graph === 'matched')) methods.push('Knowledge graph');
+  if (references.size || searches.some(search => search.graph === 'matched')) methods.push('Knowledge graph');
   if (searches.some(search => search.saved)) methods.push('Saved findings');
   if (files.length) methods.push('Files read (' + new Set(files.map(file => file.id)).size + ')');
   if (calculations.length) methods.push('CSV calculation');
@@ -79,32 +133,46 @@ function AnswerSources({ activity, onOpen }: {
   }
   if (!labels.length) return <p className="muted">No evidence returned</p>;
 
-  function links(sources: EvidenceCitation[]) {
-    return sources.map((source, index) => (
-      <Fragment key={index}>
-        {index > 0 && ', '}
-        <CitationButton source={source} onOpen={onOpen}>
-          {[source.name, source.location].filter(Boolean).join(' · ')}
-        </CitationButton>
-      </Fragment>
-    ));
-  }
-
   return (
     <details className="chat-sources muted">
-      <summary>{labels.join(' · ')}</summary>
+      <summary>{labels.map((label, index) => (
+        <Fragment key={label}>
+          {index > 0 && ' · '}<span>{label}</span>
+        </Fragment>
+      ))}</summary>
+      {references.size > 0 && <section>
+        <h4>Graph references</h4>
+        <ul className="chat-source-list">
+          {Array.from(references.values(), item => (
+            <li key={item.id}>
+              <GraphLink item={item} onOpen={onOpenGraph}>
+                {item.from && item.to ? item.from + ' → ' + item.label + ' → ' + item.to : item.label}
+              </GraphLink>
+              <span className="chat-source-context">{item.context}</span>
+            </li>
+          ))}
+        </ul>
+      </section>}
       {searches.map((search, index) => (
-        <p key={index}>
-          {searches.length > 1 && 'Search ' + (index + 1) + ' · '}
-          {search.graph === 'matched' ? 'Knowledge graph matches' : graphOutcome[search.graph]}
-          {search.saved ? ' · Saved findings' : ' · No saved matches'}
-          {search.partial && ' · Partial coverage'}
-          {search.sources.length > 0 && <> — {links(search.sources)}</>}
-        </p>
+        <section key={index}>
+          <h4>
+            {searches.length > 1 && 'Search ' + (index + 1) + ' · '}
+            {search.graph === 'matched' ? 'Knowledge graph matches' : graphOutcome[search.graph]}
+            {search.saved ? ' · Saved findings' : ' · No saved matches'}
+            {search.partial && ' · Partial coverage'}
+          </h4>
+          {search.sources.length > 0 && <SourceFiles sources={search.sources} onOpen={onOpen} />}
+        </section>
       ))}
-      {files.length > 0 && <p>Files read — {links(files)}</p>}
+      {files.length > 0 && <section>
+        <h4>Files read</h4>
+        <SourceFiles sources={files} onOpen={onOpen} />
+      </section>}
       {calculations.map((sources, index) => (
-        <p key={index}>CSV calculation{calculations.length > 1 && ' ' + (index + 1)} — {links(sources)}</p>
+        <section key={index}>
+          <h4>CSV calculation{calculations.length > 1 && ' ' + (index + 1)}</h4>
+          <SourceFiles sources={sources} onOpen={onOpen} />
+        </section>
       ))}
     </details>
   );
@@ -117,7 +185,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   active: boolean;
   onSendingChange: (chatId: string, sending: boolean) => void;
   onOpenCitation: (citation: EvidenceCitation) => void;
-  onOpenGraph: (item: import('../graph').GraphReference) => void;
+  onOpenGraph: (item: GraphReference) => void;
   providerRevision: number;
 }) {
   const [conversation, setConversation] = useState<Conversation>();
@@ -412,9 +480,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                             const item = entry.graphLinks?.[ref];
                             if (!item || item.caseId !== caseId || typeof children !== 'string' ||
                                 children.toLowerCase() !== item.label.toLowerCase()) return <>{children}</>;
-                            const hint = 'Show ' + item.label + ' in the knowledge graph · ' + item.context;
-                            return <button type="button" className="chat-graph-link" title={hint} aria-label={hint}
-                              onClick={() => onOpenGraph({ ...item })}>{children}</button>;
+                            return <GraphLink item={item} onOpen={onOpenGraph}>{children}</GraphLink>;
                           }
                           const index = node?.properties['data-chat-citation'];
                           const citation = typeof index === 'string' ? entry.citations?.[Number(index)] : undefined;
@@ -427,7 +493,8 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                   </div>
                 )}
                 {entry.activity ? (
-                  <AnswerSources activity={entry.activity} onOpen={onOpenCitation} />
+                  <AnswerSources activity={entry.activity} onOpen={onOpenCitation}
+                    caseId={caseId} graphLinks={entry.graphLinks} onOpenGraph={onOpenGraph} />
                 ) : entry.readSources?.length ? (
                   <p className="muted">Files read: {entry.readSources.map((source, index) => (
                     <Fragment key={source.id}>

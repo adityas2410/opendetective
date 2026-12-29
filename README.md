@@ -52,7 +52,9 @@ To withdraw approval, open **Model Settings** in the chat and select **Revoke sh
 
 Click an underlined name or relationship in a Case Chat answer to open it in **Graph**. A name centers the selected node. A relationship highlights the connection and both endpoints. The details panel shows direction, findings and original citations. Hover over the link to see the supporting filename when names repeat. If a graph update removes the item, use the file citations in the answer to check the original evidence.
 
-Expand **Sources used** beneath a reply to see what Chat retrieved during that turn. **Knowledge graph** means a graph search returned matching evidence. **Saved findings** means keywords matched findings saved during file processing. Both can appear together. **Files read** lists the original files Chat opened directly, with links to the locations it inspected. CSV calculations appear separately.
+Expand **Sources used** beneath an answer to review the evidence for that turn. **Graph references** lists each linked node and relationship once. Click a name or relationship to open it in **Graph**. The filename beneath each link helps distinguish namesakes. New relationship links show the direction from one node to the other.
+
+**Knowledge graph** means a graph search returned matching evidence. **Saved findings** means keywords matched findings saved during file processing. Each search groups the results by filename. Click a row, page or line to inspect that location. **Files read** lists the original files Chat opened directly. CSV calculations appear separately.
 
 Each search shows its outcome, including unavailable searches, partial coverage and searches with no matches. **No case search** means Chat answered without using a case tool. Reopening the chat restores the summary for each recorded turn.
 

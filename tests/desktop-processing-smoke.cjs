@@ -56,11 +56,14 @@ mock.startPythonWorker = () => {
         findingId: savedGraph.nodes[0].findings[0].id };
       const entity = { ...common, kind: 'entity', id: 'inventory-node', label: 'Inventory' };
       return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai',
-        text: 'Synthetic reply [Inventory](#G1) [stored in](#G2) [Inventory](#G3) [Foreign](#G4) [Wrong](#G1)',
-        graphLinks: { G1: entity, G2: { ...common, kind: 'relationship', source: entity.id, target: 'stockroom', id: 'stored-in', label: 'Stored in' },
-          G3: { ...entity, id: 'deleted-item' }, G4: { ...entity, label: 'Foreign', caseId: 'other-case' } },
+        text: 'Synthetic reply\n\n[Inventory](#G1) [stored in](#G2) [Inventory](#G1) [Inventory](#G3) [Foreign](#G4) [Wrong](#G1)',
+        graphLinks: { G1: entity, G2: { ...common, kind: 'relationship', source: entity.id, target: 'stockroom', id: 'stored-in', label: 'Stored in', from: 'Inventory', to: 'Stockroom' },
+          G3: { ...entity, id: 'deleted-item', context: 'lease.pdf' }, G4: { ...entity, label: 'Foreign', caseId: 'other-case' } },
         activity: { attempted: true, files: [{ id: params.catalog[0].id, name: 'Report.pdf', start: 2, end: 2, location: 'page 2' }],
-          searches: [{ graph: 'matched', saved: true, partial: false, sources: [] },
+          searches: [{ graph: 'matched', saved: true, partial: false, sources: [2, 3, 2].map(row => ({
+            id: params.catalog[0].id, name: 'Very_long_shipment_export_with_many_rows_for_wrapping.csv',
+            start: row, end: row, location: 'row ' + row,
+          })) },
             { graph: 'empty', saved: false, partial: false, sources: [] }], calculations: [] }}] };
     }
     if (method === 'csv:page') return { page: params.page, total: 201, header: ['Item', 'Count'], rows: Array.from({ length: params.page === 2 ? 1 : 100 }, (_, i) => [`Row ${params.page * 100 + i + 2}`, '1']) };
@@ -379,20 +382,27 @@ app.whenReady().then(async () => {
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
   assert.match(await body(), /Sources used · Knowledge graph · Saved findings · Files read \(1\) · No graph matches/);
   await run('document.querySelector(".chat-sources summary").click()');
-  assert.match(await body(), /Report.pdf · page 2/);
-  assert.equal(await run('document.querySelectorAll(".chat-graph-link").length'), 3);
+  assert.equal(await run('document.querySelectorAll(".chat-markdown .chat-graph-link").length'), 4);
+  assert.equal(await run('document.querySelectorAll(".chat-sources .chat-graph-link").length'), 3);
+  assert.deepEqual(await run('[...document.querySelectorAll(".chat-source-locations button")].map(b => b.textContent)'),
+    ['row 2', 'row 3', 'page 2']);
+  assert.match(await body(), /Inventory → Stored in → Stockroom/);
+  assert.match(await body(), /lease.pdf/);
+  assert.equal(await run('document.querySelectorAll(".chat-sources button[title*=Foreign]").length'), 0);
+  assert(await run('parseFloat(getComputedStyle(document.querySelector(".chat-markdown p")).marginBottom) >= 10'));
+  assert(await run('document.querySelector(".chat-sources").scrollWidth <= document.querySelector(".chat-sources").clientWidth'));
   const followGraphLink = index => run('document.querySelectorAll(".chat-graph-link")[' + index + '].click(); true');
   const selectedItem = () => run('document.querySelector("#graph-item-picker")?.value');
   await followGraphLink(0);
   await until(async () => (await selectedItem()) === 'inventory-node', 'chat opens exact entity');
-  await followGraphLink(1);
+  await run('document.querySelectorAll(".chat-sources .chat-graph-link")[1].click()');
   await until(async () => (await selectedItem()) === 'stored-in', 'chat opens relationship');
   assert.match(await body(), /Inventory → Stockroom/);
-  await followGraphLink(2);
+  await followGraphLink(3);
   await until(async () => /no longer available in the current graph/.test(await body()), 'missing graph item');
   assert.equal(await selectedItem(), '');
-  await followGraphLink(0);
-  await until(async () => (await selectedItem()) === 'inventory-node', 'repeat chat link');
+  await run('document.querySelector(".chat-sources .chat-graph-link").click()');
+  await until(async () => (await selectedItem()) === 'inventory-node', 'summary opens same entity');
   assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, files.length);
   assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'analysis').worker);
   await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Check a calculation'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);

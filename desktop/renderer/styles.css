@@ -357,21 +357,45 @@ textarea { display: block; resize: vertical; }
 .chat-message { width: fit-content; max-width: 92%; padding: 9px 12px; border: 1px solid; border-radius: 12px; line-height: 1.45; }
 .chat-message.human { align-self: flex-end; background: #203c34; border-color: #365b4e; border-bottom-right-radius: 3px; }
 .chat-message.assistant { align-self: flex-start; background: #252e3d; border-color: #3a4961; border-bottom-left-radius: 3px; }
-.chat-sources { margin-top: 8px; font-size: .85rem; overflow-wrap: anywhere; }
-.chat-sources summary { cursor: pointer; }
+.chat-sources {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid #435064;
+  font-size: .85rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.chat-sources summary { cursor: pointer; text-wrap: pretty; }
+.chat-sources summary span { display: inline-block; max-width: 100%; }
+.chat-sources summary span:first-child { font-weight: 600; }
 .chat-sources summary:hover { color: #9ce8d2; }
+.chat-sources section { margin: 14px 0 4px; }
+.chat-sources h4 { margin: 0 0 6px; color: #e1e8f0; font-size: 1em; font-weight: 600; }
+.chat-source-list { margin: 0; padding: 0; list-style: none; }
+.chat-source-list li + li { margin-top: 8px; }
+.chat-source-list li { color: #d1dae6; }
+.chat-source-context { display: block; color: #acb8c0; }
+.chat-source-locations { display: flex; flex-wrap: wrap; gap: 3px 12px; }
+.chat-source-locations .chat-citation { max-width: 100%; }
 .chat-message-role { font-size: .8rem; }
-.chat-message p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-markdown { margin-top: 4px; overflow-wrap: anywhere; }
-.chat-markdown > * { margin: 0 0 8px; }
-.chat-markdown > :last-child { margin-bottom: 0; }
-.chat-markdown h1, .chat-markdown h2, .chat-markdown h3,
-.chat-markdown h4, .chat-markdown h5, .chat-markdown h6 { font-size: 1em; letter-spacing: normal; }
-.chat-markdown p { white-space: normal; }
+.chat-message > p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-markdown { margin-top: 6px; line-height: 1.55; overflow-wrap: anywhere; }
+.chat-markdown :where(p, ul, ol, pre, blockquote) { margin: 0 0 .85em; }
+.chat-markdown :where(h1, h2, h3, h4, h5, h6) {
+  font-size: 1em;
+  letter-spacing: normal;
+  margin: 1.1em 0 .4em;
+}
+.chat-markdown > :first-child { margin-top: 0; }
+.chat-markdown > :last-child, .chat-markdown li > :last-child { margin-bottom: 0; }
 .chat-markdown ul, .chat-markdown ol { padding-inline-start: 1.4em; }
+.chat-markdown li + li { margin-top: .4em; }
+.chat-markdown li > :is(ul, ol) { margin-top: .4em; }
 .chat-markdown pre { white-space: pre-wrap; }
 .chat-markdown a { color: #9ce8d2; }
 .chat-graph-link {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 0;
   border: 0;
   background: transparent;

@@ -40,6 +40,8 @@ export interface GraphReference {
   kind: GraphNode['kind'] | 'relationship';
   findingId: string;
   context: string;
+  from?: string;
+  to?: string;
   source?: string;
   target?: string;
 }
