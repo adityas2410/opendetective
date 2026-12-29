@@ -398,6 +398,9 @@ class ChatEvidenceTest(unittest.TestCase):
             initial = self.turn("chat:send", "What links the supporting evidence?")
             follow_up = self.turn("chat:send", "What was the source again?")
         search.assert_called_once()
+        self.assertEqual(initial["messages"][-1]["activity"], follow_up["messages"][-3]["activity"])
+        self.assertEqual(initial["messages"][-1]["activity"]["files"], [])
+        self.assertFalse(follow_up["messages"][-1]["activity"]["attempted"])
         self.assertEqual(initial["messages"][-1]["citations"], follow_up["messages"][-1]["citations"])
         self.assertEqual(self.model.invoke.call_args_list[2].args[0][-1].tool_call_id, "again")
         self.assertEqual(self.model.invoke.call_count, 4)
@@ -405,7 +408,7 @@ class ChatEvidenceTest(unittest.TestCase):
     def test_query_review_is_independent_of_a_local_chat_model(self):
         source = self.source("Notes.txt", b"Local evidence")
         reviews = []
-        def retrieve(directory, case_id, catalog, query, settings, env_file, review):
+        def retrieve(directory, case_id, catalog, query, settings, env_file, review, activity, report):
             self.assertFalse(review("embedding", "host / fixed-model", [query]))
             return [], "Embedding declined. Saved findings only."
 
@@ -476,6 +479,9 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertTrue(reviews)
         self.assertTrue(all(item[0] == "chat" and item[2] == [] for item in reviews))
         self.assertIn("Both shipments received", str(self.model.invoke.call_args_list[1]))
+        activity = saved["messages"][-1]["activity"]
+        self.assertEqual(len(activity["files"]), 2)
+        self.assertEqual(len(activity["calculations"]), 1)
         self.assertIn("Quantity", str(self.model.invoke.call_args_list[1]))
         self.assertIn("20", str(self.model.invoke.call_args_list[2]))
         self.assertIn("Inspect receipts", self.model.invoke.call_args_list[0].args[0][0].text)

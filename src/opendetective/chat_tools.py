@@ -28,6 +28,7 @@ class TurnTools:
         self.catalog = catalog
         self.env_file = env_file
         self.report = report
+        self.searches = []
         self.ranges = []
         self.checked = []
         self.computations = []
@@ -70,9 +71,12 @@ class TurnTools:
     def search(self, query):
         if not isinstance(query, str) or not 0 < len(query.strip()) <= 2000:
             raise ChatError("Supply a short, specific search question.")
-        self.report({"stage": "searching"})
+        self.report({"stage": "findings"})
+        activity = {"graph": "unavailable", "saved": False, "partial": False}
+        self.searches.append(activity)
         hits, coverage = search_case(self.directory.parent.parent, self.request["caseId"], self.catalog,
-                                     query, self.request.get("retrieval") or {}, self.env_file, self.review)
+                                     query, self.request.get("retrieval") or {}, self.env_file, self.review, activity, self.report)
+        activity["sources"] = [c for hit in hits for c in hit["citations"]]
         for hit in hits:
             hit["sources"] = [self.label(self.catalog[c["id"]], c["start"], c["end"])
                               for c in hit.pop("citations")]

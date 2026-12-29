@@ -50,7 +50,7 @@ def graph_rows(data, case_id, sources, query, settings, env_file, review):
         return results.records, ""
 
 
-def rank_results(query, findings, locations, rows, catalog):
+def rank_results(query, findings, locations, rows, catalog, activity=None):
     """Keep support IDs grouped by graph item. Never use a shared label to infer identity."""
     weights = {}
     groups = {}
@@ -63,6 +63,8 @@ def rank_results(query, findings, locations, rows, catalog):
         words = set(re.findall(r"[\w-]{3,}", " ".join(str(item.get(k, "")) for k in
                                                       ("text", "subject", "object", "predicate")).casefold()))
         weights[key] = len(terms & words)
+    keyword_matches = {key for key, weight in weights.items() if weight}
+    graph_matches = set()
     for row in rows:
         if row["source"] not in catalog:
             continue
@@ -70,6 +72,7 @@ def rank_results(query, findings, locations, rows, catalog):
             ids = row[field] or []
             for key in ids:
                 if key in weights:
+                    graph_matches.add(key)
                     weights[key] = max(weights[key], bonus + row["score"])
         # Group by published entity ID, never by display name. Only expose
         # support that resolves to a current, in-scope original finding.
@@ -83,6 +86,10 @@ def rank_results(query, findings, locations, rows, catalog):
             if link not in links:
                 links.append(link)
     selected = [k for k in sorted(weights, key=weights.get, reverse=True) if weights[k] > 0][:18]
+    if activity is not None:
+        activity["saved"] = bool(keyword_matches.intersection(selected))
+        if activity["graph"] == "searched":
+            activity["graph"] = "matched" if graph_matches.intersection(selected) else "empty"
     results = []
     for key in selected:
         finding = findings[key]
@@ -97,7 +104,10 @@ def rank_results(query, findings, locations, rows, catalog):
     return results
 
 
-def search_case(data, case_id, catalog, query, settings, env_file, review):
+def search_case(data, case_id, catalog, query, settings, env_file, review, activity=None, report=None):
+    if activity is None:
+        activity = {}
+    activity.update(graph="unavailable", saved=False, partial=False)
     database = data / "opendetective.sqlite"
     if not database.is_file():
         return [], "Saved analysis unavailable. Inspect relevant files directly."
@@ -114,15 +124,26 @@ def search_case(data, case_id, catalog, query, settings, env_file, review):
     if indexed.intersection(catalog) and settings.get("graphDatabase"):
         try:
             allowed = {key: catalog[key] for key in catalog if key in indexed}
-            rows, status = graph_rows(data, case_id, allowed, query, settings, env_file, review)
+            if report:
+                report({"stage": "searching"})
+            def authorize(*args):
+                approved = review(*args)
+                if not approved:
+                    activity["graph"] = "declined"
+                return approved
+
+            rows, status = graph_rows(data, case_id, allowed, query, settings, env_file, authorize)
+            if not status:
+                activity["graph"] = "searched"
         except Exception as error:
             logging.getLogger(__name__).warning("Chat graph retrieval unavailable (%s)", type(error).__name__)
             status = "Graph search unavailable."
     elif indexed.intersection(catalog):
         status = "Graph offline."
     missing = [f["name"] for k, f in catalog.items() if k not in indexed or k in partial]
+    activity["partial"] = bool(missing)
     if missing:
         status += " Incomplete index coverage: " + ", ".join(missing[:15])
     if not rows:
         status += " Searching saved local findings only. Use direct reads for missing details."
-    return rank_results(query, findings, locations, rows, catalog), status.strip()
+    return rank_results(query, findings, locations, rows, catalog, activity), status.strip()

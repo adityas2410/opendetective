@@ -357,6 +357,9 @@ textarea { display: block; resize: vertical; }
 .chat-message { width: fit-content; max-width: 92%; padding: 9px 12px; border: 1px solid; border-radius: 12px; line-height: 1.45; }
 .chat-message.human { align-self: flex-end; background: #203c34; border-color: #365b4e; border-bottom-right-radius: 3px; }
 .chat-message.assistant { align-self: flex-start; background: #252e3d; border-color: #3a4961; border-bottom-left-radius: 3px; }
+.chat-sources { margin-top: 8px; font-size: .85rem; overflow-wrap: anywhere; }
+.chat-sources summary { cursor: pointer; }
+.chat-sources summary:hover { color: #9ce8d2; }
 .chat-message-role { font-size: .8rem; }
 .chat-message p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-markdown { margin-top: 4px; overflow-wrap: anywhere; }

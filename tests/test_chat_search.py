@@ -13,7 +13,17 @@ class RetrievalTests(unittest.TestCase):
         locations = {k: {"evidenceId": k} for k in findings}
         hit = dict(source="a", entity="merged", direct=["a"], shared=["a", "b", "c"], related=["c"], adjacent=[],
                    relation="Unapproved", score=.91)
-        hits = chat_search.rank_results("Shipment", findings, locations, [hit], {"a": {}, "b": {}})
+        catalog = {"a": {}, "b": {}}
+        for query, rows, expected, saved in (
+            ("unrelated", [hit], "matched", False),
+            ("Shipment", [hit], "matched", True),
+            ("Shipment", [], "empty", True),
+            ("unrelated", [], "empty", False),
+        ):
+            activity = {"graph": "searched"}
+            hits = chat_search.rank_results(query, findings, locations, rows, catalog, activity)
+            self.assertEqual(activity, {"graph": expected, "saved": saved})
+        hits = chat_search.rank_results("Shipment", findings, locations, [hit], catalog)
         self.assertEqual([h["citations"][0]["start"] for h in hits], [4, 7])
         self.assertEqual([h["graphEntityIds"] for h in hits], [["merged"], ["merged"]])
         self.assertEqual(chat_search.rank_results("Shipment", findings, locations, [], {"a": {}}), [findings["a"]])

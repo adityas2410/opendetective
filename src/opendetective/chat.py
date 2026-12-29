@@ -66,7 +66,7 @@ class Citation(TypedDict):
 
 
 class ChatProgress(TypedDict):
-    stage: Literal["planning", "searching", "checking", "calculating"]
+    stage: Literal["planning", "findings", "searching", "checking", "calculating"]
     files: NotRequired[list[str]]
 
 
@@ -349,13 +349,17 @@ def transcript_message(message: BaseMessage) -> dict:
     citations = message.additional_kwargs.get("citations", [])
     reads = message.additional_kwargs.get("evidence_reads")
     entry: dict = {"role": message.type, "text": text}
+    activity = message.additional_kwargs.get("activity")
+    if activity is not None:
+        entry["activity"] = activity
+        reads = activity["files"]
     if reads is not None:
         read_sources: dict[str, Citation] = {}
         checked = []
         for item in reads:
             source: Citation = {
                 "id": item["id"], "name": item["name"], "start": item["start"], "end": item["end"],
-                "location": location(item["format"], item["start"], item["end"]),
+                "location": item["location"] if activity is not None else location(item["format"], item["start"], item["end"]),
             }
             checked.append(source)
             read_sources.setdefault(source["id"], source)
@@ -515,6 +519,23 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
             text += f"\n\n{state['stop']}"
         prior = state["prior_citations"]
         reply = cited_reply(text, state["checked"], prior)
+        def sources(items):
+            citations = []
+            for item in items:
+                start, end = item["start"], item["end"]
+                source = catalog[item["id"]]
+                citation = {"id": item["id"], "name": source["name"], "start": start, "end": end,
+                            "location": location(source["format"], start, end)}
+                if citation not in citations:
+                    citations.append(citation)
+            return citations
+
+        reply.additional_kwargs["activity"] = {
+            "searches": [{**search, "sources": sources(search.get("sources", []))} for search in tools.searches],
+            "files": sources(tools.ranges),
+            "calculations": [sources(c["references"]) for c in tools.computations],
+            "attempted": bool(tools.count),
+        }
         if state.get("csv_computations"):
             reply.additional_kwargs["csv_computations"] = state["csv_computations"]
         return {

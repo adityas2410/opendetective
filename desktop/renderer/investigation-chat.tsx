@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { remarkChatCitations } from './chat-markdown';
-import type { ChatApi, ChatModel, ChatProgress, Conversation, SharingScope } from '../chat';
+import type { ChatActivity, ChatApi, ChatModel, ChatProgress, Conversation, SharingScope } from '../chat';
 import type { EvidenceCitation, EvidenceRecord } from '../evidence';
 import { providers } from '../providers';
 import { ConfirmationDialog } from './confirmation-dialog';
@@ -35,7 +35,8 @@ function progressText(progress?: ChatProgress) {
   switch (progress?.stage) {
     case 'checking': return 'Checking ' + progress.files.join(', ') + '…';
     case 'calculating': return 'Calculating CSV results…';
-    case 'searching': return 'Finding more files…';
+    case 'findings': return 'Searching saved findings…';
+    case 'searching': return 'Searching the knowledge graph…';
     case 'planning': return 'Understanding your question…';
     default: return 'Preparing your request…';
   }
@@ -49,6 +50,64 @@ function CitationButton({ source, onOpen, children }: {
   const label = source.location ? source.name + ', ' + source.location : source.name;
   return <button type="button" className="chat-citation" aria-label={'Open evidence: ' + label}
     title={label} onClick={() => onOpen(source)}>{children}</button>;
+}
+
+const graphOutcome = {
+  matched: 'Knowledge graph',
+  empty: 'No graph matches',
+  unavailable: 'Knowledge graph unavailable',
+  declined: 'Graph search declined',
+};
+
+function AnswerSources({ activity, onOpen }: {
+  activity: ChatActivity;
+  onOpen: (citation: EvidenceCitation) => void;
+}) {
+  const { searches, files, calculations, attempted } = activity;
+  if (!attempted) return <p className="muted">No case search</p>;
+
+  const methods = [];
+  if (searches.some(search => search.graph === 'matched')) methods.push('Knowledge graph');
+  if (searches.some(search => search.saved)) methods.push('Saved findings');
+  if (files.length) methods.push('Files read (' + new Set(files.map(file => file.id)).size + ')');
+  if (calculations.length) methods.push('CSV calculation');
+  const labels = methods.length ? ['Sources used', ...methods] : [];
+  for (const search of searches) {
+    const outcome = graphOutcome[search.graph];
+    if (!labels.includes(outcome)) labels.push(outcome);
+    if (search.partial && !labels.includes('Partial coverage')) labels.push('Partial coverage');
+  }
+  if (!labels.length) return <p className="muted">No evidence returned</p>;
+
+  function links(sources: EvidenceCitation[]) {
+    return sources.map((source, index) => (
+      <Fragment key={index}>
+        {index > 0 && ', '}
+        <CitationButton source={source} onOpen={onOpen}>
+          {[source.name, source.location].filter(Boolean).join(' · ')}
+        </CitationButton>
+      </Fragment>
+    ));
+  }
+
+  return (
+    <details className="chat-sources muted">
+      <summary>{labels.join(' · ')}</summary>
+      {searches.map((search, index) => (
+        <p key={index}>
+          {searches.length > 1 && 'Search ' + (index + 1) + ' · '}
+          {search.graph === 'matched' ? 'Knowledge graph matches' : graphOutcome[search.graph]}
+          {search.saved ? ' · Saved findings' : ' · No saved matches'}
+          {search.partial && ' · Partial coverage'}
+          {search.sources.length > 0 && <> — {links(search.sources)}</>}
+        </p>
+      ))}
+      {files.length > 0 && <p>Files read — {links(files)}</p>}
+      {calculations.map((sources, index) => (
+        <p key={index}>CSV calculation{calculations.length > 1 && ' ' + (index + 1)} — {links(sources)}</p>
+      ))}
+    </details>
+  );
 }
 
 export function InvestigationChat({ caseId, chatId, active, onSendingChange, onOpenCitation,
@@ -357,7 +416,9 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                     </Markdown>
                   </div>
                 )}
-                {entry.readSources?.length ? (
+                {entry.activity ? (
+                  <AnswerSources activity={entry.activity} onOpen={onOpenCitation} />
+                ) : entry.readSources?.length ? (
                   <p className="muted">Files read: {entry.readSources.map((source, index) => (
                     <Fragment key={source.id}>
                       {index > 0 && ', '}

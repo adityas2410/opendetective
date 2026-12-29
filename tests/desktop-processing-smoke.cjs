@@ -51,7 +51,10 @@ mock.startPythonWorker = () => {
         await wait(450);
         throw new Error('Synthetic calculation failed');
       }
-      return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai', text: 'Synthetic reply'}] };
+      return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai', text: 'Synthetic reply',
+        activity: { attempted: true, files: [{ id: params.catalog[0].id, name: 'Report.pdf', start: 2, end: 2, location: 'page 2' }],
+          searches: [{ graph: 'matched', saved: true, partial: false, sources: [] },
+            { graph: 'empty', saved: false, partial: false, sources: [] }], calculations: [] }}] };
     }
     if (method === 'csv:page') return { page: params.page, total: 201, header: ['Item', 'Count'], rows: Array.from({ length: params.page === 2 ? 1 : 100 }, (_, i) => [`Row ${params.page * 100 + i + 2}`, '1']) };
     if (method === 'graph:test') return { version: '5.26' };
@@ -367,6 +370,9 @@ app.whenReady().then(async () => {
   assert(await button('Send'));
   await until(() => button('Approve chat and send'), 'single chat approval');
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
+  assert.match(await body(), /Sources used · Knowledge graph · Saved findings · Files read \(1\) · No graph matches/);
+  await run('document.querySelector(".chat-sources summary").click()');
+  assert.match(await body(), /Report.pdf · page 2/);
   assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, files.length);
   assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'analysis').worker);
   await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Check a calculation'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);

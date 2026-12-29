@@ -135,9 +135,11 @@ class GraphTests(unittest.TestCase):
         source = self.add_file("Cedar inventory shipment")
         catalog = {source: {"name": "inventory.txt"}}
 
+        activity = {}
+
         def retrieve(settings=None):
             return search_case(self.data, self.case, catalog, "Cedar inventory", settings or {},
-                               self.data / ".env", lambda *_: False)
+                               self.data / ".env", lambda *_: False, activity)
 
         self.assertEqual(retrieve()[0], [])
         with patch("opendetective.processing_workflow.analyze_chunk", side_effect=analysis) as analyzed, \
@@ -146,10 +148,13 @@ class GraphTests(unittest.TestCase):
                 self.run_job(source)
             findings, coverage = retrieve()
             self.assertTrue(coverage)
+            self.assertEqual(activity, {"graph": "unavailable", "saved": True, "partial": True})
             self.assertEqual(findings[0]["citations"][0]["id"], source)
             self.database.execute("UPDATE evidence_search_chunks SET indexed=1 WHERE evidenceId=?", (source,))
             with patch("opendetective.chat_search.graph_rows", side_effect=OSError("offline")):
                 self.assertEqual(retrieve({"graphDatabase": self.config})[0], findings)
+            self.assertEqual(activity["graph"], "unavailable")
+            self.assertTrue(activity["saved"])
             self.assertEqual(retrieve()[0], findings)
             self.assertEqual(analyzed.call_count, 1)
             self.assertEqual(embed.call_count, 1)

@@ -8,11 +8,23 @@ export interface ChatSession {
   createdAt: string;
 }
 
+export interface ChatActivity {
+  searches: {
+    graph: 'matched' | 'empty' | 'unavailable' | 'declined';
+    saved: boolean;
+    partial: boolean;
+    sources: EvidenceCitation[];
+  }[];
+  files: EvidenceCitation[];
+  calculations: EvidenceCitation[][];
+  attempted: boolean;
+}
+
 export interface Conversation {
   provider: string | null;
   model: string;
   messages: { role: 'human' | 'ai'; text: string; evidenceRead?: string[];
-    citations?: EvidenceCitation[]; readSources?: EvidenceCitation[] }[];
+    citations?: EvidenceCitation[]; readSources?: EvidenceCitation[]; activity?: ChatActivity }[];
 }
 
 export interface ChatModel {
@@ -30,7 +42,7 @@ export interface SharingScope {
 }
 
 export type ChatProgress =
-  | { stage: 'planning' | 'searching' | 'calculating' }
+  | { stage: 'planning' | 'findings' | 'searching' | 'calculating' }
   | { stage: 'checking'; files: string[] };
 
 export interface ChatProgressEvent {
