@@ -61,3 +61,20 @@ test('deletion recovery removes only the selected chat and its SQLite sidecars',
   assert.deepEqual(reopened.list(first), []);
   assert.equal(existsSync(newPath), false);
 });
+
+test('sharing grants persist by chat and are removed with the chat', (t) => {
+  const { database, directory, first, second } = setup(t);
+  const store = createChatStore(database, directory);
+  const a = store.create(first);
+  const b = store.create(second);
+  const source = randomUUID();
+  store.approve(a.id, 'chat and embedding', [source]);
+  const reopened = createChatStore(database, directory);
+  assert.deepEqual(reopened.sharing(a.id), { destination: 'chat and embedding', evidence: [source] });
+  assert.equal(reopened.sharing(b.id), undefined);
+  reopened.revoke(a.id);
+  assert.equal(store.sharing(a.id), undefined);
+  reopened.approve(a.id, 'hosted chat', []);
+  reopened.delete(first, a.id);
+  assert.equal(store.sharing(a.id), undefined);
+});

@@ -1,19 +1,10 @@
-import { lazy, Suspense, Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { remarkChatCitations } from './chat-markdown';
-import type { ChatApi, ChatModel, ChatProgress, Conversation } from '../chat';
+import type { ChatApi, ChatModel, ChatProgress, Conversation, SharingScope } from '../chat';
 import type { EvidenceCitation, EvidenceRecord } from '../evidence';
 import { providers } from '../providers';
 import { ConfirmationDialog } from './confirmation-dialog';
-
-const PdfPreview = lazy(() => import('./pdf-preview'));
-
-function ReviewMedia({ type, base64, mime_type }: { type: string; base64: string; mime_type: string }) {
-  const bytes = useRef<Uint8Array | undefined>(undefined);
-  if (type === 'image') return <img src={`data:${mime_type};base64,${base64}`} alt="Selected evidence" />;
-  bytes.current ??= Uint8Array.from(atob(base64), c => c.charCodeAt(0));
-  return <Suspense fallback="Loading selected pages…"><PdfPreview bytes={bytes.current} /></Suspense>;
-}
 
 interface Mention {
   id: string;
@@ -43,7 +34,6 @@ export function chatError(error: unknown) {
 function progressText(progress?: ChatProgress) {
   switch (progress?.stage) {
     case 'checking': return 'Checking ' + progress.files.join(', ') + '…';
-    case 'review': return 'Waiting for sharing review…';
     case 'calculating': return 'Calculating CSV results…';
     case 'searching': return 'Finding more files…';
     case 'planning': return 'Understanding your question…';
@@ -84,7 +74,8 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [activeOption, setActiveOption] = useState(0);
   const [outgoing, setOutgoing] = useState<{ message: SubmittedMessage; error?: string; progress?: ChatProgress }>();
-  const [sharing, setSharing] = useState<{ submitted: SubmittedMessage; scope: EvidenceRecord[]; clearDraft: boolean; provider: string; model: string }>();
+  const [hasApproval, setHasApproval] = useState(false);
+  const [sharing, setSharing] = useState<{ submitted: SubmittedMessage; scope: SharingScope; clearDraft: boolean; provider: string; model: string }>();
   const [checkingScope, setCheckingScope] = useState(false);
   const [error, setError] = useState('');
   const transcript = useRef<HTMLDivElement>(null);
@@ -235,7 +226,25 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     }
   }
 
-  async function sendMessage(submitted: SubmittedMessage, approvedEvidence?: string[]) {
+  useEffect(() => {
+    if (!active || !provider || !model) return;
+    let valid = true;
+    void window.investigationChat.scope(caseId, chatId, provider, model).then(
+      scope => { if (valid) setHasApproval(scope.saved); },
+      () => { if (valid) setHasApproval(false); });
+    return () => { valid = false; };
+  }, [caseId, chatId, active, provider, model, providerRevision]);
+
+  async function revokeSharing() {
+    setCheckingScope(true);
+    try {
+      await window.investigationChat.revoke(caseId, chatId);
+      setHasApproval(false);
+    } catch (failure) { setError(chatError(failure)); }
+    finally { setCheckingScope(false); }
+  }
+
+  async function sendMessage(submitted: SubmittedMessage, approvalToken?: string) {
     if (sendingRequest.current || !provider || !model) return;
     sendingRequest.current = true;
     stickToLatest.current = true;
@@ -244,11 +253,13 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     setError('');
     try {
       const ids = [...submitted.mentions].sort((a, b) => a.start - b.start).map(({ id }) => id);
-      setConversation(await window.investigationChat.send(caseId, chatId, provider, model, submitted.text, ids, submitted.id, approvedEvidence));
+      setConversation(await window.investigationChat.send(caseId, chatId, provider, model, submitted.text, ids, submitted.id, approvalToken));
       setOutgoing(undefined);
     } catch (failure) {
       setOutgoing({ message: submitted, error: chatError(failure) || 'Could not send the message.' });
     } finally {
+      void window.investigationChat.scope(caseId, chatId, provider, model)
+        .then(info => setHasApproval(info.saved), () => setHasApproval(false));
       sendingRequest.current = false;
       onSendingChange(chatId, false);
     }
@@ -262,14 +273,14 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
 
   async function requestSend(submitted: SubmittedMessage, clearDraft: boolean) {
     if (checkingScope || sharing || sendingRequest.current || !provider || !model) return;
-    if (provider === 'ollama') {
-      if (clearDraft) clearComposer();
-      void sendMessage(submitted);
-      return;
-    }
     setCheckingScope(true);
     try {
-      const scope = await window.evidence.list(caseId);
+      const scope = await window.investigationChat.scope(caseId, chatId, provider, model);
+      if (!scope.needsApproval) {
+        if (clearDraft) clearComposer();
+        void sendMessage(submitted);
+        return;
+      }
       setSharing({ submitted, scope, clearDraft, provider, model });
     } catch (failure) { setError(chatError(failure)); }
     finally { setCheckingScope(false); }
@@ -285,7 +296,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     }
     setSharing(undefined);
     if (clearDraft) clearComposer();
-    void sendMessage(submitted, scope.map(({ id }) => id));
+    void sendMessage(submitted, scope.token);
   }
 
   function send(event: FormEvent<HTMLFormElement>) {
@@ -303,11 +314,19 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
 
   const modelName = models.find((entry) => entry.id === model)?.name ?? model;
 
-  const review = outgoing?.progress?.stage === 'review' && !outgoing.error ? outgoing.progress : undefined;
-  function respond(approved: boolean) {
-    if (!outgoing || !review) return;
-    void window.investigationChat.review(caseId, chatId, outgoing.message.id, review.token, approved)
-      .catch(failure => setError(chatError(failure)));
+  function describeSharing(scope: SharingScope) {
+    const lines = ['This approval covers this chat, including future messages, retries and reopening it.'];
+    if (scope.chat) {
+      lines.push('Chat model: ' + scope.chat,
+        'Messages, recent history, case title and description, file names, graph findings, excerpts, images, PDF pages and calculation results may be sent.');
+    }
+    if (scope.embedding) {
+      lines.push('Embedding model: ' + scope.embedding,
+        'Graph searches send search text to this provider, which may include case details.');
+    }
+    lines.push('You can revoke approval in Model Settings. New files or a changed destination require another review.');
+    lines.push('Evidence in scope:\n' + (scope.files.join('\n') || 'No files'));
+    return lines.join('\n\n');
   }
 
   return (
@@ -423,6 +442,8 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
               </button>}
             </div>
             {modelError && <p role="alert">{modelError}</p>}
+            {hasApproval && <button type="button" className="secondary" disabled={sending || checkingScope || !!sharing}
+              onClick={() => void revokeSharing()}>Revoke sharing approval</button>}
           </div>
           <label htmlFor={`${fieldId}-message`}>Message</label>
           <textarea id={`${fieldId}-message`} ref={composer} rows={3} value={message} maxLength={12000}
@@ -452,19 +473,9 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
           <button className="primary" disabled={!!outgoing || checkingScope || Boolean(sharing) || !provider || !model || !message.trim()}>Send</button>
         </form>
       )}
-      {active && review && outgoing && <ConfirmationDialog key={review.token}
-        title={review.kind === 'embedding' ? 'Review embedding search text' : 'Review selected evidence'}
-        description={`Send to ${review.recipient}? Declining lets Chat continue with previously approved information.`}
-        action="Approve and send" actionClass="primary" cancelLabel="Decline and continue"
-        onCancel={() => respond(false)} onConfirm={() => respond(true)}>
-        <div className="chat-review">{review.items.map((item, index) =>
-          typeof item === 'string' || item.type === 'text'
-            ? <pre key={index}>{typeof item === 'string' ? item : item.text}</pre>
-            : <ReviewMedia key={index} {...item} />)}</div>
-      </ConfirmationDialog>}
-      {active && sharing && <ConfirmationDialog title="Review model sharing"
-        description={`Provider: ${providers.find(({ id }) => id === sharing.provider)?.name ?? sharing.provider}\nModel: ${sharing.model}\n\nSend the message, recent conversation, case title, investigation description and the following file list. Review selected evidence and calculations before sharing them. Hosted embedding searches require separate approval.\n${sharing.scope.map(({ name }) => name).join('\n') || 'No files'}`}
-        action="Send message" actionClass="primary" onCancel={() => setSharing(undefined)} onConfirm={approveSharing} />}
+      {active && sharing && <ConfirmationDialog title="Review sharing for this chat"
+        description={describeSharing(sharing.scope)}
+        action="Approve chat and send" actionClass="primary" onCancel={() => setSharing(undefined)} onConfirm={approveSharing} />}
     </div>
   );
 }

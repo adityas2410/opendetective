@@ -16,6 +16,10 @@ export function createChatStore(database: DatabaseSync, dataDirectory: string) {
       createdAt TEXT NOT NULL,
       deleting INTEGER NOT NULL DEFAULT 0 CHECK (deleting IN (0, 1))
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS chat_sharing (
+      chatId TEXT PRIMARY KEY NOT NULL REFERENCES case_chats(id) ON DELETE CASCADE,
+      scope TEXT NOT NULL
+    ) STRICT;
     CREATE INDEX IF NOT EXISTS case_chats_by_case ON case_chats(caseId, createdAt);
   `);
   const list = database.prepare(`
@@ -63,8 +67,22 @@ export function createChatStore(database: DatabaseSync, dataDirectory: string) {
     return (list.all(caseId) as unknown as ChatSession[]).map((session) => ({ ...session }));
   }
 
+  const grant = database.prepare('SELECT scope FROM chat_sharing WHERE chatId = ?');
+  const saveGrant = database.prepare('INSERT OR REPLACE INTO chat_sharing(chatId, scope) VALUES (?, ?)');
+  const revoke = database.prepare('DELETE FROM chat_sharing WHERE chatId = ?');
+
   return {
     list: listChats,
+    sharing(chatId: string) {
+      const row = grant.get(chatId);
+      return row ? JSON.parse(row.scope as string) as { destination: string; evidence: string[] } : undefined;
+    },
+    approve(chatId: string, destination: string, evidence: string[]) {
+      saveGrant.run(chatId, JSON.stringify({ destination, evidence }));
+    },
+    revoke(chatId: string) {
+      revoke.run(chatId);
+    },
     has: (caseId: string, chatId: string) => Boolean(find.get(caseId, chatId)),
     create(caseId: string): ChatSession {
       const titles = new Set(listChats(caseId).map(({ title }) => title));

@@ -32,7 +32,6 @@ class TurnTools:
         self.checked = []
         self.computations = []
         self.cache = {}
-        self.declined = set()
         self.csv_calls = 0
         self.count = 0
         selected = set(request.get("mentions", []))
@@ -46,14 +45,8 @@ class TurnTools:
         self.by_name = {tool.name: tool for tool in self.tools}
 
     def review(self, kind, recipient, items):
-        key = (kind, recipient)
-        if key in self.declined:
-            return False
         review = self.request.get("review")
-        if not review or not review(kind, recipient, items):
-            self.declined.add(key)
-            return False
-        return True
+        return bool(review and review(kind, recipient, items))
 
     def label(self, source, start, end):
         from .chat import source_label
@@ -107,22 +100,20 @@ class TurnTools:
         return self.calculate(call)
 
     def batch(self, calls):
-        """Stage results locally until the investigator has reviewed this whole batch."""
-        pending, preview, media = [], [], []
-        before = len(self.checked), len(self.computations)
+        """Execute calls within the saved chat scope and retain each tool call ID."""
+        pending, media = [], []
         recipient = self.request["provider"] + " / " + self.request["model"]
         if self.request.get("custom"):
             recipient += " (" + self.request["custom"]["url"] + ")"
         hosted = self.request["provider"] != "ollama"
+        if hosted and not self.review("chat", recipient, []):
+            raise ChatError("Review sharing for this chat before sending evidence.")
         for call in calls:
             self.count += 1
             args = call["args"]
             if call["name"] == "search_case_graph" and isinstance(args.get("query"), str):
                 args = " ".join(args["query"].casefold().split())
             key = json.dumps([call["name"], args], sort_keys=True)
-            if hosted and ("evidence", recipient) in self.declined:
-                pending.append((call, "Evidence sharing declined. Answer from approved context."))
-                continue
             if key in self.cache:
                 pending.append((call, self.cache[key]))
                 continue
@@ -137,9 +128,7 @@ class TurnTools:
                     else:
                         media.extend([{"type": "text", "text": parts[0]}, block])
                         parts.append("Visual evidence attached in the following message.")
-                        preview.append(block)
                 value = "\n".join(parts)
-                preview.append({"type": "text", "text": value})
                 self.cache[key] = value
             except (ChatError, ValueError, OSError, TypeError, KeyError, sqlite3.Error) as error:
                 if isinstance(error, ChatError) and call["name"] == "read_evidence" and str(error).startswith("Could not read"):
@@ -150,12 +139,6 @@ class TurnTools:
                 if isinstance(error, ChatError) and call["name"] == "read_evidence":
                     value = str(error)
             pending.append((call, value))
-        if hosted and preview and not self.review("evidence", recipient, preview):
-            del self.checked[before[0]:]
-            del self.computations[before[1]:]
-            media.clear()
-            self.cache.clear()
-            pending = [(call, "Sharing declined. Answer from approved context and explain the gap.") for call in calls]
         messages = [ToolMessage(content=value, tool_call_id=call["id"], name=call["name"])
                     for call, value in pending]
         if media:

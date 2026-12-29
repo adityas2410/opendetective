@@ -88,9 +88,7 @@ app.whenReady().then(async () => {
   try {
     const response = await worker('chat:send', { caseId, chatId: caseId, provider: 'custom', model: 'test-model',
       custom: { url: endpoint, model: 'test-model' },
-      message: 'Total @inventory.csv', mentions: [source.id], catalog: [source], csvTools: true, turnId: randomUUID() }, 120_000, progress => {
-        if (progress.stage === 'review') worker.review(progress.token, true);
-      });
+      message: 'Total @inventory.csv', mentions: [source.id], catalog: [source], csvTools: true, sharingGrant: {chat:true}, turnId: randomUUID() }, 120_000);
     assert(receivedCalculation, JSON.stringify(response));
     assert(receivedQuery);
     assert.match(response.messages.at(-1).text, /20/);

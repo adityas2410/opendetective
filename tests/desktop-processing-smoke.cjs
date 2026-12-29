@@ -26,7 +26,6 @@ const mock = require('../dist/main/python-worker.cjs');
 mock.startPythonWorker = () => {
   const worker = ++workerIndex;
   let close;
-  let rejectActive, replyToReview;
   const closed = new Promise(resolve => { close = resolve; });
   const request = async (method, params = {}, _timeout, onProgress = () => {}) => {
     calls.push({ worker, method, params });
@@ -45,15 +44,7 @@ mock.startPythonWorker = () => {
         assert(params.caseContext.title);
         assert(params.caseContext.description);
         assert.equal(params.retrieval.provider, 'gemini');
-        for (const kind of ['embedding', 'evidence']) {
-          const token = randomUUID();
-          const approved = await new Promise(resolve => {
-            replyToReview = (received, decision) => { assert.equal(received, token); resolve(decision); };
-            onProgress({ stage: 'review', token, kind, recipient: 'Synthetic provider',
-              items: kind === 'embedding' ? ['Find receipts'] : [{type: 'text', text: 'inventory.csv, row 2: A,5'}] });
-          });
-          assert.equal(approved, kind === 'embedding');
-        }
+        assert.deepEqual(params.sharingGrant, { chat: true, embedding: true });
       }
       if (params.message === 'Check a calculation' && !failedOnce) {
         failedOnce = true;
@@ -124,7 +115,7 @@ mock.startPythonWorker = () => {
     }
     throw new Error(`Unexpected request ${method}`);
   };
-  return Object.assign(request, { review: (token, approved) => replyToReview(token, approved), stop: () => { rejectActive?.(new Error('Worker stopped')); close(); }, closed });
+  return Object.assign(request, { stop: close, closed });
 };
 require('../dist/main/main.cjs');
 async function until(check, label) {
@@ -367,19 +358,19 @@ app.whenReady().then(async () => {
   await until(() => run('Boolean(document.querySelector(".chat-composer textarea"))'), 'chat composer');
   await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Check the total'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
   await until(() => button('Send'), 'chat send');
-  await until(async () => /Review model sharing/.test(await body()), 'chat sharing');
+  await until(async () => /Review sharing for this chat/.test(await body()), 'chat sharing');
+  assert.match(await body(), /Embedding model: gemini/);
   assert.equal(calls.filter(x => x.method === 'chat:send').length, 0);
-  assert(await button('Send message'));
-  await until(async () => /Find receipts/.test(await body()), 'embedding text review');
-  assert(await button('Approve and send'));
-  await until(async () => /inventory.csv, row 2: A,5/.test(await body()), 'evidence preview');
-  assert(await button('Decline and continue'));
+  assert(await button('Cancel'));
+  await until(async () => !/Review sharing for this chat/.test(await body()), 'declined before sending');
+  assert.equal(calls.filter(x => x.method === 'chat:send').length, 0);
+  assert(await button('Send'));
+  await until(() => button('Approve chat and send'), 'single chat approval');
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
   assert.equal(calls.find(x => x.method === 'chat:send').params.catalog.length, files.length);
   assert.notEqual(calls.find(x => x.method === 'chat:send').worker, calls.find(x => x.method === 'analysis').worker);
   await run(`(() => { const t = document.querySelector('.chat-composer textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Check a calculation'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
   await until(() => button('Send'), 'send second turn');
-  await until(() => button('Send message'), 'approve second turn');
   await until(() => failedOnce, 'turn started');
   assert.equal(await run("Boolean(document.querySelector('.chat-turn-status button'))"), false);
   assert.doesNotMatch(await body(), /Connect a model/);
@@ -387,9 +378,39 @@ app.whenReady().then(async () => {
   const chatHistory = await run(`window.evidenceProcessing.history({issuesOnly:false,component:'Chat',search:'Processing smoke test',day:''})`);
   assert.deepEqual(chatHistory.events.map(row => row.event), ['request.failed', 'request.started', 'request.completed', 'request.started']);
   assert.doesNotMatch(JSON.stringify(chatHistory), /Check the total|Check a calculation|Synthetic reply|synthetic-password/);
+  await until(() => button('Retry'), 'retry with existing consent');
+  await until(() => calls.filter(x => x.method === 'chat:send').length === 3, 'no approval on retry');
+  await until(async () => /Synthetic reply/.test(await body()), 'retry success');
+  const sent = calls.find(x => x.method === 'chat:send').params;
+  const api = 'window.investigationChat';
+  const args = [sent.caseId, sent.chatId, sent.provider, sent.model];
+  const sharingScope = (...params) => run(`${api}.scope(...${JSON.stringify(params)})`);
+  assert.equal((await sharingScope(...args)).needsApproval, false);
+  assert.equal((await sharingScope(...args.slice(0, 3), 'different-model')).needsApproval, true);
+  const stale = await sharingScope(...args);
+  const added = randomUUID();
+  const scopeDb = new DatabaseSync(join(profile, 'opendetective.sqlite'));
+  const columns = scopeDb.prepare('PRAGMA table_info(evidence)').all().map(col => col.name);
+  const values = columns.map(col => col === 'id' ? '?' : col).join(',');
+  scopeDb.prepare(`INSERT INTO evidence SELECT ${values} FROM evidence WHERE caseId=? LIMIT 1`).run(added, sent.caseId);
+  try {
+    const expanded = await sharingScope(...args);
+    assert.equal(expanded.needsApproval, true);
+    assert.notEqual(stale.token, expanded.token);
+    assert.match(await run(`${api}.send(...${JSON.stringify([...args, 'Stale approval', [], randomUUID(), stale.token])}).then(() => "sent", error => error.message)`), /sharing scope/);
+    assert.equal(calls.filter(x => x.method === 'chat:send').length, 3);
+  } finally {
+    scopeDb.prepare('DELETE FROM evidence WHERE id=?').run(added);
+    scopeDb.close();
+  }
+  const otherChat = await run(`${api}.create('${sent.caseId}')`);
+  assert.equal((await sharingScope(sent.caseId, otherChat.id, sent.provider, sent.model)).needsApproval, true);
   window.reload();
   await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'case reopen');
   await until(async () => /4 of 4 complete/.test(await body()), 'retained status');
+  assert.equal((await sharingScope(...args)).needsApproval, false);
+  await run(`${api}.revoke('${sent.caseId}', '${sent.chatId}')`);
+  assert.equal((await sharingScope(...args)).needsApproval, true);
   const csv = done.find(job => job.format === 'csv');
   const derived = join(profile, 'evidence', record.id, `csv-${csv.id}`);
   mkdirSync(derived, { recursive: true });

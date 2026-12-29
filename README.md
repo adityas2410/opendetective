@@ -46,7 +46,9 @@ Open a case and select **Open Chat**. The sidebar lists the case’s chats and l
 
 Ask about a connection across files or select a source with **@** and specify a page, row or line. Choose a model that supports tool calling. Case Chat can search the graph, inspect the original files and run CSV calculations in one turn. Follow a citation to check the source. If indexing is incomplete or Neo4j is offline, Chat can use saved local findings and inspect specific files.
 
-For hosted chat, review the proposed excerpts, pages, images or calculation results together before sending them. Declining keeps those results local for the rest of the turn. Chat can continue with information you already approved. If a graph search uses a hosted embedding model, review its search text and recipient separately, even when your chat model runs locally.
+Before the first hosted request, review the recipients and evidence list. **Approve chat and send** saves approval for that chat across messages, searches, file reads, calculations, retries and reopening. A hosted embedding model can receive search text even when the chat model runs locally. Each new chat, a changed model or endpoint, or additional evidence requires a fresh review.
+
+To withdraw approval, open **Model Settings** in the chat and select **Revoke sharing approval**. The next hosted request will ask again. You can cancel before sending. After sending, Chat shows progress and offers **Retry** or **Edit message** if the request fails.
 
 ### Import and analyze evidence
 
@@ -191,7 +193,7 @@ An inference does not silently become a fact. Findings identify their supporting
 
 Case files, prepared chunks, analysis results and chat history are stored locally. Review the provider, model and file scope before approving background evidence analysis or sending a hosted chat request. A hosted model can receive case context, messages, recent chat history, evidence excerpts, visual content and selected CSV computation results within the approved scope. Review the provider’s data handling terms before using hosted models with sensitive material.
 
-When you use a locally installed Ollama model, OpenDetective sends chat messages, case context, and selected evidence to Ollama on the same computer for local inference. This keeps those inputs on your device and allows Case Chat to run without internet access after setup. Image and PDF evidence support varies by selected model and endpoint.
+When you use a locally installed Ollama model, OpenDetective sends chat messages, case context, and selected evidence to Ollama on the same computer for local inference. To keep graph search text on this computer as well, choose a local embedding model when creating the case. Image and PDF evidence support varies by selected model and endpoint.
 
 ## Responsible use
 

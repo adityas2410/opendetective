@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, Notification, shell } from 'electron';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -136,7 +136,6 @@ void app.whenReady().then(() => {
     if (state === 'ready') diagnostics.workerReady(task, caseId);
     else diagnostics.record('Python', 'worker.failed', { task, reason: state }, caseId);
   };
-  const turnWorkers = new Map<string, { turnId: string; worker: ReturnType<typeof startPythonWorker>; pendingReview?: string; canceled: boolean }>();
   let previewWorker: ReturnType<typeof startPythonWorker> | undefined;
   let graphWorker: ReturnType<typeof startPythonWorker> | undefined;
   let graphQueue: Promise<unknown> = Promise.resolve();
@@ -408,22 +407,19 @@ void app.whenReady().then(() => {
   });
 
   async function chat(method: string, caseId: unknown, chatId: unknown, params = {},
-    onProgress?: (progress: ChatProgress) => void, approvedEvidence?: readonly string[]) {
+    onProgress?: (progress: ChatProgress) => void, catalog?: { id: string; name: string; format: string }[]) {
     requireCase(caseId);
     if (typeof chatId !== 'string' || !chatStore.has(caseId, chatId)) throw new Error('Chat not found in this case.');
     if (!requestPython) throw new Error('Chat is available in the development build.');
     if (chatRequests.has(chatId)) throw new Error('Wait for the current request in this chat to finish.');
     const turn = method === 'chat:send' ? { turnId: (params as { turnId: string }).turnId,
-      worker: startPythonWorker(app.getAppPath(), dataDirectory, workerHealth('Chat', caseId)), canceled: false } : undefined;
+      worker: startPythonWorker(app.getAppPath(), dataDirectory, workerHealth('Chat', caseId)) } : undefined;
     chatRequests.set(chatId, caseId);
     const started = Date.now();
     if (turn) {
-      turnWorkers.set(chatId, turn);
       diagnostics.record('Chat', 'request.started', { turnId: turn.turnId }, caseId);
     }
     try {
-      const catalog = method === 'chat:load' ? undefined : chatEvidence.all(caseId)
-        .filter((file) => approvedEvidence === undefined || approvedEvidence.includes(file.id as string));
       // One send can now run the whole evidence loop, including up to 15 model calls.
       const result = await (turn?.worker ?? requestPython)(method, { caseId, chatId, ...params, catalog },
         method === 'chat:send' ? 900_000 : undefined, onProgress) as Conversation;
@@ -434,33 +430,14 @@ void app.whenReady().then(() => {
       if (turn) diagnostics.record('Chat', 'request.completed', { turnId: turn.turnId, elapsedMs: Date.now() - started }, caseId);
       return result;
     } catch (failure) {
-      if (turn) diagnostics.record('Chat', turn.canceled ? 'request.canceled' : 'request.failed',
+      if (turn) diagnostics.record('Chat', 'request.failed',
         { turnId: turn.turnId, elapsedMs: Date.now() - started }, caseId);
-      if (turn?.canceled) throw new Error('Request canceled. Retry to continue.');
       throw failure;
     } finally {
-      if (turn) { turn.worker.stop(); await turn.worker.closed; turnWorkers.delete(chatId); }
+      if (turn) { turn.worker.stop(); await turn.worker.closed; }
       chatRequests.delete(chatId);
     }
   }
-
-  ipcMain.handle('chat:review', (_event, caseId: unknown, chatId: unknown, turnId: unknown,
-    token: unknown, approved: unknown) => {
-    requireCase(caseId);
-    if (typeof chatId !== 'string' || chatRequests.get(chatId) !== caseId) return;
-    const turn = turnWorkers.get(chatId);
-    if (!turn || turn.turnId !== turnId || typeof token !== 'string' || turn.pendingReview !== token ||
-        typeof approved !== 'boolean') return;
-    turn.pendingReview = undefined;
-    turn.worker.review(token, approved);
-  });
-
-  ipcMain.handle('chat:cancel', async (_event, caseId: unknown, chatId: unknown, turnId: unknown) => {
-    requireCase(caseId);
-    if (typeof chatId !== 'string' || chatRequests.get(chatId) !== caseId) return;
-    const turn = turnWorkers.get(chatId);
-    if (turn && turn.turnId === turnId) { turn.canceled = true; turn.worker.stop(); await turn.worker.closed; }
-  });
 
   ipcMain.handle('chat:list', (_event, caseId: unknown) => {
     requireCase(caseId);
@@ -489,8 +466,42 @@ void app.whenReady().then(() => {
     if (!requestPython) throw new Error('Chat is available in the development build.');
     return requestPython('chat:models', { provider, ...await providerConnection(provider) });
   });
+  function sharingScope(caseId: string, chatId: string, provider: Provider, model: string) {
+    requireCase(caseId);
+    if (!chatStore.has(caseId, chatId)) throw new Error('Chat not found in this case.');
+    const record = findCase.get(caseId) as unknown as CaseRecord;
+    const configuration = caseModelConfiguration(record);
+    const catalog = chatEvidence.all(caseId) as unknown as { id: string; name: string; format: string }[];
+    const endpoint = provider === 'custom' ? readCustomEndpoint(providerStore.custom()).url : undefined;
+    const chatModel = [provider, model, endpoint].filter(Boolean).join(' / ');
+    const chat = provider === 'ollama' ? '' : chatModel;
+    const embedding = configuration && configuration.provider !== 'ollama' && catalog.length
+      ? configuration.provider + ' / ' + configuration.embeddingModel : '';
+    const destination = JSON.stringify([provider, model, endpoint, embedding]);
+    const evidence = catalog.map(file => file.id).sort();
+    const saved = chatStore.sharing(chatId);
+    const needsApproval = Boolean(chat || embedding) &&
+      (saved?.destination !== destination || evidence.some(id => !saved.evidence.includes(id)));
+    const token = createHash('sha256').update(JSON.stringify([caseId, chatId, destination, evidence])).digest('hex');
+    return { record, configuration, catalog, destination, evidence,
+      scope: { chat, embedding, token, files: catalog.map(file => file.name), saved: Boolean(saved), needsApproval } };
+  }
+
+  ipcMain.handle('chat:scope', (_event, caseId: string, chatId: string, provider: unknown, model: unknown) => {
+    requireProvider(provider);
+    if (!validModel(model)) throw new Error('Choose a valid model.');
+    return sharingScope(caseId, chatId, provider, model).scope;
+  });
+
+  ipcMain.handle('chat:revoke', (_event, caseId: string, chatId: string) => {
+    requireCase(caseId);
+    if (typeof chatId !== 'string' || !chatStore.has(caseId, chatId)) throw new Error('Chat not found.');
+    if (chatRequests.has(chatId)) throw new Error('Wait for this reply to finish before revoking approval.');
+    chatStore.revoke(chatId);
+  });
+
   ipcMain.handle('chat:send', async (event, caseId: unknown, chatId: unknown, provider: unknown, model: unknown,
-    message: unknown, mentions: unknown, turnId: unknown, approvedEvidence: unknown) => {
+    message: unknown, mentions: unknown, turnId: unknown, approvalToken: unknown) => {
     requireProvider(provider);
     if (!validModel(model)) {
       throw new Error('Choose a valid model.');
@@ -506,38 +517,35 @@ void app.whenReady().then(() => {
     if (typeof turnId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(turnId)) {
       throw new Error('Invalid chat message ID.');
     }
-    let approved: string[] | undefined;
-    if (provider !== 'ollama') {
-      if (!Array.isArray(approvedEvidence) || !approvedEvidence.every((id) => typeof id === 'string') ||
-          mentions.some((id) => !approvedEvidence.includes(id))) throw new Error('Review and approve the evidence sharing scope before sending.');
-      approved = approvedEvidence;
-    }
     const connection = await providerConnection(provider).catch(error => {
       diagnostics.record('Chat', 'provider.failed', { turnId, provider }, caseId);
       throw error;
     });
-    const record = findCase.get(caseId) as unknown as CaseRecord;
-    const configuration = caseModelConfiguration(record);
+    const { configuration, destination, evidence, scope } = sharingScope(caseId, chatId, provider, model);
+    if (mentions.some(id => !evidence.includes(id))) throw new Error('An evidence file is no longer available.');
+    if (scope.needsApproval && approvalToken !== scope.token) throw new Error('Review the changed sharing scope before sending.');
     const retrieval = configuration && {
       provider: configuration.provider, embeddingModel: configuration.embeddingModel,
       graphDatabase: graphDatabase.status().state === 'ready' ? await graphDatabase.connection().catch(() => undefined) : undefined,
       ...await providerConnection(configuration.provider).catch(() => ({ providerUnavailable: true })),
     };
+    // Check again after async credential lookup, immediately before dispatch.
+    const latest = sharingScope(caseId, chatId, provider, model);
+    if (latest.scope.token !== scope.token || (latest.scope.needsApproval && approvalToken !== latest.scope.token)) {
+      throw new Error('The sharing scope changed. Review it before sending.');
+    }
+    if (latest.scope.needsApproval) chatStore.approve(chatId, destination, evidence);
     return chat('chat:send', caseId, chatId, { provider, model, retrieval,
-      caseContext: { title: record.title, description: record.description }, message: message.trim(), mentions, turnId, csvTools: true, ...connection }, (progress) => {
+      sharingGrant: { chat: Boolean(scope.chat), embedding: Boolean(scope.embedding) },
+      caseContext: { title: latest.record.title, description: latest.record.description }, message: message.trim(), mentions, turnId, csvTools: true, ...connection }, (progress) => {
       try {
         if (!event.sender.isDestroyed()) {
-          if (progress.stage === 'review') {
-            const turn = turnWorkers.get(chatId);
-            if (!turn || turn.turnId !== turnId) return;
-            turn.pendingReview = progress.token;
-          }
           event.sender.send('chat:progress', { caseId, chatId, turnId, progress } satisfies ChatProgressEvent);
         }
       } catch {
         // Progress delivery must not interrupt a turn when its window has closed.
       }
-    }, approved);
+    }, latest.catalog);
   });
   const list = database.prepare(`SELECT ${caseColumns} FROM cases ORDER BY updatedAt DESC, createdAt DESC, id`);
   const insert = database.prepare(`INSERT INTO cases (${caseColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);

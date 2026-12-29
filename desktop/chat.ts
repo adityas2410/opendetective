@@ -20,16 +20,16 @@ export interface ChatModel {
   name: string;
 }
 
-export type ChatReview = {
-  stage: 'review';
+export interface SharingScope {
   token: string;
-  kind: 'embedding' | 'evidence';
-  recipient: string;
-  items: Array<string | { type: 'text'; text: string } | { type: 'file' | 'image'; base64: string; mime_type: string }>;
-};
+  chat: string;
+  embedding: string;
+  files: string[];
+  needsApproval: boolean;
+  saved: boolean;
+}
 
 export type ChatProgress =
-  | ChatReview
   | { stage: 'planning' | 'searching' | 'calculating' }
   | { stage: 'checking'; files: string[] };
 
@@ -47,9 +47,9 @@ export interface ChatApi {
   delete(caseId: string, chatId: string): Promise<void>;
   load(caseId: string, chatId: string): Promise<Conversation>;
   models(provider: string): Promise<ChatModel[]>;
+  scope(caseId: string, chatId: string, provider: string, model: string): Promise<SharingScope>;
+  revoke(caseId: string, chatId: string): Promise<void>;
   send(caseId: string, chatId: string, provider: string, model: string, message: string,
-    mentions: string[], turnId: string, approvedEvidence?: string[]): Promise<Conversation>;
-  review(caseId: string, chatId: string, turnId: string, token: string, approved: boolean): Promise<void>;
-  cancel(caseId: string, chatId: string, turnId: string): Promise<void>;
+    mentions: string[], turnId: string, approvalToken?: string): Promise<Conversation>;
   onProgress(listener: (event: ChatProgressEvent) => void): () => void;
 }

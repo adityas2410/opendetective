@@ -290,8 +290,7 @@ class ChatEvidenceTest(unittest.TestCase):
             return answer("Two files checked. [[E1|line 1]] [[E2|line 1]]")
 
         self.model.invoke.side_effect = respond
-        self.enterContext(patch.object(chat.TurnTools, "review", return_value=True))
-        request = {"id": 17, "method": "chat:send", "caseId": self.case_id, "provider": "gemini",
+        request = {"id": 17, "method": "chat:send", "sharingGrant": {"chat": True}, "caseId": self.case_id, "provider": "gemini",
                    "model": "gemini-test", "message": "Check the evidence", "catalog": self.catalog}
         with patch.object(worker.sys, "argv", ["worker", str(self.folder), str(self.folder)]), \
                 patch.object(worker.sys, "stdin", StringIO(json.dumps(request) + "\n")), \
@@ -458,7 +457,7 @@ class ChatEvidenceTest(unittest.TestCase):
             reader.assert_not_called()
         self.assertEqual(self.model.invoke.call_count, 5)
 
-    def test_multiple_calls_use_one_review_then_verify_a_calculation(self):
+    def test_multiple_native_calls_share_the_same_chat_grant(self):
         log = self.source("Inventory.csv", b"Quantity\n12\n8\n")
         note = self.source("Note.txt", b"Both shipments received.")
         self.model.invoke.side_effect = [
@@ -474,10 +473,11 @@ class ChatEvidenceTest(unittest.TestCase):
             "caseContext": {"title": "Inventory", "description": "Inspect receipts."},
             "review": lambda *args: reviews.append(args) or True,
         }, self.folder / ".env")
-        self.assertEqual(len(reviews), 2)
-        self.assertIn("Both shipments received", str(reviews[0]))
-        self.assertIn("Quantity", str(reviews[0]))
-        self.assertIn("20", str(reviews[1]))
+        self.assertTrue(reviews)
+        self.assertTrue(all(item[0] == "chat" and item[2] == [] for item in reviews))
+        self.assertIn("Both shipments received", str(self.model.invoke.call_args_list[1]))
+        self.assertIn("Quantity", str(self.model.invoke.call_args_list[1]))
+        self.assertIn("20", str(self.model.invoke.call_args_list[2]))
         self.assertIn("Inspect receipts", self.model.invoke.call_args_list[0].args[0][0].text)
         self.assertEqual(self.model.invoke.call_args.args[0][-1].tool_call_id, "sum")
         self.assertEqual([c["id"] for c in saved["messages"][-1]["citations"]], [note["id"], log["id"]])
@@ -614,25 +614,16 @@ class ChatEvidenceTest(unittest.TestCase):
         self.assertEqual(self.model.invoke.call_count, 2)
         self.assertIn(photo["id"], self.model.invoke.call_args_list[0].args[0][0].text)
 
-    def test_declined_batch_is_never_forwarded_or_repeated(self):
-        first = self.source("A.txt", b"Approved excerpt")
-        second = self.source("B.txt", b"PRIVATE ROW")
-        reviews = []
-        def review(kind, recipient, items):
-            reviews.append(items)
-            return len(reviews) == 1
-        self.model.invoke.side_effect = [
-            read({"id": first["id"]}), read({"id": second["id"]}), read({"id": second["id"]}),
-            answer("One source checked [[E1]]. The other was declined."),
-        ]
-        saved = chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
-            "method": "chat:send", "message": "Compare these", "provider": "gemini", "model": "gemini-test",
-            "review": review, "catalog": self.catalog,
-        }, self.folder / ".env")
-        self.assertEqual(len(reviews), 2)
-        self.assertIn("PRIVATE ROW", str(reviews[1]))
+    def test_missing_grant_blocks_hosted_evidence_tools(self):
+        source = self.source("Private.txt", b"PRIVATE ROW")
+        self.model.invoke.side_effect = [read({"id": source["id"]}), answer("Should not reach model")]
+        with self.assertRaisesRegex(chat.ChatError, "Review sharing"), patch("opendetective.chat_tools.read_excerpt") as reader:
+            chat.case_chat(self.folder / "chat.sqlite", self.case_id, {
+                "method": "chat:send", "message": "Read it", "provider": "gemini", "model": "gemini-test",
+                "review": lambda *_: False, "catalog": self.catalog,
+            }, self.folder / ".env")
+        reader.assert_not_called()
         self.assertNotIn("PRIVATE ROW", str(self.model.invoke.call_args_list))
-        self.assertEqual(saved["messages"][-1]["evidenceRead"], ["A.txt"])
 
     def test_large_batch_reaches_provider_and_rejection_keeps_draft(self):
         source = self.source("Long.txt", ("sample data " * 100 + "\n").encode() * 400)
