@@ -416,13 +416,14 @@ class ChatEvidenceTest(unittest.TestCase):
                "citations": [{"id": source["id"], "start": 1, "end": 1}]}
         self.model.invoke.side_effect = [
             AIMessage(content="", tool_calls=[{"name": "search_case_graph", "args": {"query": "payments"}, "id": "q"}]),
-            answer("[[G1|Trigate]] [[G2|paid]] [[E1|line 1]]. [[G3|Unknown]] [[G1|Wrong]]"),
+            answer("[[G1|Trigate|E1]] [[G2|paid|E1]]. [[G3|Unknown]] [[G1|Wrong|E1]]"),
             answer("[[G1|Trigate]] [[P1]]."),
         ]
         with patch("opendetective.chat_tools.search_case", return_value=([ambiguous, hit], "")):
             reply = self.turn("chat:send", "Find payments")["messages"][-1]
         self.assertNotIn("private-node", self.model.invoke.call_args.args[0][-1].text)
-        self.assertIn("[Trigate](#G1) [paid](#G2)", reply["text"])
+        self.assertIn("[Trigate](#G1) (Shipment.txt, line 1) [paid](#G2) (Shipment.txt, line 1)", reply["text"])
+        self.assertIn('"evidenceRefs": ["E1"]', self.model.invoke.call_args.args[0][-1].text)
         self.assertIn("Unknown Wrong", reply["text"])
         self.assertEqual(reply["citations"][0]["id"], source["id"])
         self.assertEqual(reply["graphLinks"]["G1"]["id"], "private-node")

@@ -106,7 +106,8 @@ class TurnTools:
                     if support not in target["support"]:
                         target["support"].append(support)
                 offered.append(ref)
-                descriptor = {"ref": ref, "kind": item["kind"], "label": item["label"]}
+                descriptor = {"ref": ref, "kind": item["kind"], "label": item["label"],
+                              "evidenceRefs": [source.split(":", 1)[0] for source in hit["sources"]]}
                 if item["kind"] == "relationship":
                     descriptor.update({k: item[k] for k in ("from", "to") if k in item})
                 hit.setdefault("graphLinks", []).append(descriptor)

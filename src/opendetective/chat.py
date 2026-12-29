@@ -523,15 +523,14 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
         if state["stop"]:
             text += f"\n\n{state['stop']}"
         prior = state["prior_citations"]
-        reply = cited_reply(text, state["checked"], prior)
         references = {}
-        if tools.searches or "[[G" in reply.text or "[[g" in reply.text:
-            reply.content, references = bind_links(
-                reply.text, tools.graph_refs, reply.additional_kwargs["citations"], tools.link_audit)
+        if tools.searches or "[[G" in text or "[[g" in text:
+            text, references = bind_links(text, tools.graph_refs, state["checked"], tools.link_audit)
+        reply = cited_reply(text, state["checked"], prior)
+        if tools.searches:
             # Local checkpoint only. Do not send the audit or stable IDs to a provider.
             reply.additional_kwargs["graphAudit"] = {
-                "offered": {ref: {key: value for key, value in item.items() if key != "supportText"}
-                            for ref, item in tools.graph_refs.items()},
+                "offered": tools.graph_refs,
                 "decisions": tools.link_audit,
             }
         if references:
