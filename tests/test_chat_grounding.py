@@ -1,6 +1,6 @@
 import unittest
 
-from opendetective.chat_grounding import bind_links
+from opendetective.chat_grounding import bind_links, evidence_navigation
 from opendetective.chat_search import rank_results
 
 
@@ -92,3 +92,90 @@ class GroundingTests(unittest.TestCase):
         self.assertEqual([c["start"] for c in hits[-1]["citations"]], [1, 21])
         row["related"] = ["1", "22"]
         self.assertFalse(any("relationship" in h for h in rank_results("", entries, locations, [row], {"a": {}})))
+
+
+class EvidenceNavigationTests(unittest.TestCase):
+    def setUp(self):
+        self.ship = citation("Carrier.csv", 2)
+        self.lease = citation("Lease.pdf", 1)
+        self.targets = {"G1": company("customer", self.ship), "G2": company("occupier", self.lease),
+                        "G3": payment(2), "G4": payment(3)}
+        for target in self.targets.values():
+            target.update(caseId="case", revision=3, findingId="support")
+        self.two = dict(citation("Payments.csv", 2), start=1, end=7)
+        self.three = dict(self.two, location="row 3")
+
+    def render(self, body, *citations):
+        return evidence_navigation(body, citations, self.targets, {}, [])
+
+    def test_ordinary_prose_with_citations_does_not_need_model_handles(self):
+        body = "Acme shipped (Carrier.csv, row 2). Acme occupied the site (Lease.pdf, page 1)."
+        result, links = self.render(body, self.lease, self.ship)
+        self.assertIn("[Acme](#G1) shipped", result)
+        self.assertIn("[Acme](#G2) occupied", result)
+        self.assertEqual(set(links), {"G1", "G2"})
+        self.assertEqual(result.count("(Carrier.csv, row 2)"), 1)
+        self.assertEqual(result.count("(Lease.pdf, page 1)"), 1)
+
+    def test_two_namesakes_on_one_page_do_not_create_navigation(self):
+        self.targets["G1"]["support"].append(self.lease)
+        body = "Acme appears here (Lease.pdf, page 1)"
+        self.assertEqual(self.render(body, self.lease), (body, {}))
+
+    def test_new_reply_storage_and_reopen_have_the_same_links(self):
+        from langchain_core.messages import AIMessage
+        from opendetective.chat import transcript_message
+        body, links = self.render("Acme paid Delta (Payments.csv, row 2)", self.two)
+        reply = AIMessage(content=body, additional_kwargs={
+            "graphAudit": {"offered": self.targets, "navigationVersion": 1},
+            "citations": [self.two], "graphLinks": links})
+        entry = transcript_message(reply)
+        self.assertEqual(entry["text"], body)
+        self.assertEqual(list(entry["graphLinks"]), ["G3"])
+        self.assertEqual(entry["text"].count("(Payments.csv, row 2)"), 1)
+
+    def test_grouped_namesakes_stay_source_qualified(self):
+        body = "Acme appears twice. (Lease.pdf, page 1) (Carrier.csv, row 2)"
+        result, links = self.render(body, self.lease, self.ship)
+        self.assertTrue(result.startswith(body))
+        self.assertIn("[Acme](#G1) · Carrier.csv", result)
+        self.assertIn("[Acme](#G2) · Lease.pdf", result)
+        self.assertEqual({t["id"] for t in links.values()}, {"customer", "occupier"})
+
+    def test_payments_without_handles_preserve_exact_row_direction_and_green_sources(self):
+        body = "Payments to Delta. (Payments.csv, row 3) (Payments.csv, row 2)"
+        result, links = self.render(body, self.two, self.three)
+        self.assertTrue(result.startswith(body))
+        self.assertEqual(links["G3"]["id"], "edge2")
+        self.assertTrue(links["G4"]["context"].endswith("row 3"))
+        self.assertEqual(result.count("[Acme → paid → Delta]"), 2)
+        self.assertNotIn("support", links["G3"])
+        self.assertFalse(self.render(body, dict(self.two, id="another"))[1])
+
+    def test_discontinuous_rows_and_ambiguous_sources(self):
+        grouped = dict(self.two, location="rows 2, 4")
+        text = "Acme paid Delta (Payments.csv, rows 2, 4)"
+        self.assertEqual(set(self.render(text, grouped)[1]), {"G3"})
+        self.assertFalse(self.render(text, grouped, dict(grouped, id="other"))[1])
+        self.assertFalse(self.render(text, dict(grouped, end=2))[1])
+
+    def test_filenames_alone_code_and_uncited_text_do_not_create_targets(self):
+        for message in ("Acme (Lease.pdf, page 1)", "Acme (Carrier.csv, row 3)",
+                        "Acme\n(Other.csv, row 2)", "`Acme` (Carrier.csv, row 2)",
+                        "```\nAcme (Carrier.csv, row 2)\n```", "Acme tells us nothing."):
+            self.assertEqual(self.render(message, self.ship), (message, {}))
+
+    def test_reopened_chat_uses_the_audit_without_mutating_the_saved_reply(self):
+        from copy import deepcopy
+        from langchain_core.messages import AIMessage
+        from opendetective.chat import transcript_message
+        reply = AIMessage(content="Acme (Lease.pdf, page 1)", additional_kwargs={
+            "graphAudit": {"offered": self.targets}, "citations": [self.lease],
+            "activity": {"files": [], "attempted": True}})
+        before = deepcopy(reply)
+        entry = transcript_message(reply)
+        self.assertEqual(reply, before)
+        self.assertIn("[Acme](#G2)", entry["text"])
+        self.assertEqual(entry["graphLinks"]["G2"]["id"], "occupier")
+        self.assertNotIn("graphAudit", entry)
+        self.assertEqual(entry, transcript_message(reply))

@@ -98,3 +98,156 @@ def bind_links(text, available, checked, audit):
 
 def edge_label(edge):
     return " → ".join((edge["from"], edge["label"], edge["to"])).replace("[", "(").replace("]", ")")
+
+# Resolve navigation from validated citations after ordinary evidence rendering.
+# Only registered citation tokens locate groups in the answer. The join uses file
+# IDs and original coordinates, never filename words or the order of mentions.
+LOCATION = re.compile(r"(?:rows?|pages?|lines?)\s+(\d+(?:\s*(?:,|–|-)\s*\d+)*)", re.I)
+PROTECTED = re.compile(r"`[^`]*`|!?\[[^\]\n]*\]\([^)\n]*\)|https?://\S+")
+
+
+def cited_ranges(citation):
+    start, end = citation["start"], citation["end"]
+    locator = citation.get("location")
+    match = LOCATION.fullmatch(locator or "")
+    if not match:
+        return [(start, end)] if start == end else []
+    spans = []
+    for segment in match[1].split(","):
+        numbers = [int(x) for x in re.split("[–-]", segment)]
+        if not start <= numbers[0] <= numbers[-1] <= end:
+            return []
+        spans.append((numbers[0], numbers[-1]))
+    return spans
+
+
+def prose_lines(text):
+    fence = None
+    for line in text.split("\n"):
+        boundary = re.match(r"^\s*(```+|~~~+)", line)
+        if boundary:
+            if not fence:
+                fence = boundary[1]
+            elif boundary[1].startswith(fence):
+                fence = None
+        yield bool(fence or boundary), line
+
+
+def evidence_navigation(text, citations, offered, existing, audit):
+    """Decorate a rendered reply. Leave the model history and all source links intact."""
+    if not citations or not offered or not text:
+        return text, existing
+    tokens = defaultdict(list)
+    for citation in citations:
+        name, loc = citation["name"], citation.get("location")
+        tokens["(" + name + (", " + loc if loc else "") + ")"].append(citation)
+        if loc:
+            tokens[name + " (" + loc + ")"].append(citation)
+    pattern = re.compile("|".join(re.escape(t) for t in sorted(tokens, key=len, reverse=True)))
+    used = dict(existing)
+    seen = {item["id"] for item in used.values()}
+    names = defaultdict(set)
+    for item in offered.values():
+        if item["kind"] == "entity":
+            names[item["label"].casefold()].add(item["id"])
+
+    def register(ref, item, source):
+        context = source["name"]
+        if source.get("location"):
+            context += " · " + source["location"]
+        used[ref] = {k: v for k, v in item.items() if k != "support"}
+        used[ref]["context"] = context
+        seen.add(item["id"])
+        audit.append({"ref": ref, "reason": "citation-navigation", "id": source["id"],
+                      "location": source.get("location")})
+
+    def decorate(claim, group, refs):
+        plain = re.sub(r"\[([^\]]+)\]\(#G\d+\)", r"\1", claim)
+        folded = plain.casefold()
+        choices = defaultdict(list)
+        edges = []
+        for ref, item in offered.items():
+            if item["id"] in seen or item["kind"] not in ("entity", "relationship"):
+                continue
+            support = next((c for c in refs if any(
+                supports(item, {**c, "start": first, "end": last}) for first, last in cited_ranges(c)
+            )), None)
+            if not support:
+                continue
+            label = item["label"].casefold()
+            if item["kind"] == "entity":
+                if label and label in folded:
+                    choices[label].append((ref, item, support))
+            elif item.get("from") and item.get("to") and not item.get("inferred"):
+                # These are navigation links to the cited record, not new assertions in prose.
+                endpoints = (item["from"].casefold(), item["to"].casefold())
+                if (all(name and name in folded for name in endpoints) or
+                        (label == "paid" and re.search(r"\b(?:paid|payments?|payables)\b", plain, re.I))):
+                    edges.append((ref, item, support))
+
+        extras = []
+        inline = {}
+        for label, matches in choices.items():
+            if len(matches) == 1 and (len(names[label]) == 1 or len(refs) == 1):
+                inline[label] = matches[0]
+            else:
+                # Same-name records in a grouped citation stay separate. Do not
+                # decide which mention owns which row.
+                for ref, item, source in matches:
+                    support_count = sum(any(supports(other, {**source, "start": first, "end": last})
+                                            for first, last in cited_ranges(source)) for _, other, _ in matches)
+                    if support_count == 1:
+                        extras.append((ref, item, source, item["label"]))
+        if inline:
+            labels = "|".join(re.escape(label) for label in sorted(inline, key=len, reverse=True))
+            matcher = re.compile(r"(?<!\w)(?:" + labels + r")(?!\w)", re.I)
+
+            def annotate(match):
+                candidate = inline.get(match[0].casefold())
+                if not candidate:
+                    return match[0]
+                ref, item, source = candidate
+                if item["id"] in seen:
+                    return match[0]
+                register(ref, item, source)
+                return f"[{match[0]}](#{ref})"
+
+            claim = "".join(part if i % 2 else matcher.sub(annotate, part)
+                            for i, part in enumerate(re.split("(" + PROTECTED.pattern + ")", claim)))
+        for ref, edge, source in edges:
+            if edge["id"] not in seen:
+                extras.append((ref, edge, source, edge_label(edge)))
+        buttons = []
+        for ref, item, source, label in extras:
+            if item["id"] in seen:
+                continue
+            context = source["name"] if item["kind"] == "entity" else source.get("location")
+            if not re.search(r"[\[\]\r\n]", label):
+                register(ref, item, source)
+                buttons.append(f"[{label}](#{ref})" + (" · " + context if context else ""))
+        if buttons:
+            group += "  \n" + "  \n".join(buttons)
+        return claim + group
+
+    def line_links(line):
+        parts = []
+        cursor = 0
+        matches = list(pattern.finditer(line))
+        for i, match in enumerate(matches):
+            if match.start() < cursor:
+                continue
+            j = i
+            while j + 1 < len(matches) and not line[matches[j].end():matches[j + 1].start()].strip(" \t,;"):
+                j += 1
+            scope = [tokens[m[0]][0] for m in matches[i:j + 1] if len(tokens[m[0]]) == 1]
+            end = matches[j].end()
+            parts.append(decorate(line[cursor:match.start()], line[match.start():end], scope))
+            cursor = end
+        return "".join(parts) + line[cursor:]
+
+    # Keep code examples literal.
+    body = "\n".join(line_links(line) if not in_code else line
+                     for in_code, line in prose_lines(text))
+    if len(used) > len(existing):
+        audit.append({"linked": list(used), "unused": [ref for ref in offered if ref not in used]})
+    return body, used

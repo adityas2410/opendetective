@@ -478,8 +478,11 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                           const ref = attributes.href?.match(/^#(G[1-9][0-9]*)$/)?.[1];
                           if (ref) {
                             const item = entry.graphLinks?.[ref];
-                            if (!item || item.caseId !== caseId || typeof children !== 'string' ||
-                                children.toLowerCase() !== item.label.toLowerCase()) return <>{children}</>;
+                            if (!item || item.caseId !== caseId || typeof children !== 'string') return <>{children}</>;
+                            const directed = item.from && item.to && [item.from, item.label, item.to].join(' → ');
+                            if (children.toLowerCase() !== item.label.toLowerCase() && children !== directed) {
+                              return <>{children}</>;
+                            }
                             return <GraphLink item={item} onOpen={onOpenGraph}>{children}</GraphLink>;
                           }
                           const index = node?.properties['data-chat-citation'];
