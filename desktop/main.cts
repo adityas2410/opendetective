@@ -421,7 +421,7 @@ void app.whenReady().then(() => {
     }
     try {
       // One send can now run the whole evidence loop, including up to 15 model calls.
-      const result = await (turn?.worker ?? requestPython)(method, { caseId, chatId, ...params, catalog },
+      const result = await (turn?.worker ?? requestPython)(method, { caseId, chatId, ...params, catalog, graphUpdates: true },
         method === 'chat:send' ? 900_000 : undefined, onProgress) as Conversation;
       if (method === 'chat:send') {
         touchCase.run(new Date().toISOString(), caseId);
@@ -461,6 +461,30 @@ void app.whenReady().then(() => {
     chatStore.delete(caseId, chatId);
   });
   ipcMain.handle('chat:load', (_event, caseId: unknown, chatId: unknown) => chat('chat:load', caseId, chatId));
+  ipcMain.handle('chat:decide', async (_event, caseId: unknown, chatId: unknown, turn: unknown, token: unknown,
+    decision: unknown, selected: unknown) => {
+    requireCase(caseId);
+    if (typeof chatId !== 'string' || !chatStore.has(caseId, chatId) || typeof turn !== 'string' ||
+        typeof token !== 'string' || typeof decision !== 'string' || !['yes', 'no', 'select'].includes(decision) || !Array.isArray(selected)) {
+      throw new Error('Invalid graph proposal.');
+    }
+    if (!requestPython || !processingRunner || chatRequests.has(chatId)) throw new Error('Chat is busy or unavailable.');
+    const invoke = requestPython;
+    chatRequests.set(chatId, caseId);
+    const decide = async () => {
+      const graphDatabaseConfig = decision === 'yes' ? await graphDatabase.connection() : undefined;
+      return await invoke('graph:decide', { caseId, chatId, turn, token, decision, selected,
+        catalog: chatEvidence.all(caseId), graphDatabase: graphDatabaseConfig }, 120_000) as {
+        graphUpdated?: GraphUpdate; notice?: string;
+      };
+    };
+    let result;
+    try {
+      result = decision === 'yes' ? await processingRunner.publishChatUpdate(caseId, decide) : await decide();
+      if (result.graphUpdated) notifyGraph(result.graphUpdated);
+    } finally { chatRequests.delete(chatId); }
+    return { ...await chat('chat:load', caseId, chatId), notice: result.notice };
+  });
   ipcMain.handle('chat:models', async (_event, provider: unknown) => {
     requireProvider(provider);
     if (!requestPython) throw new Error('Chat is available in the development build.');

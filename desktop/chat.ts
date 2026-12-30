@@ -20,10 +20,15 @@ export interface ChatActivity {
   attempted: boolean;
 }
 
+export type GraphCard = { turn: string; token: string } & (
+  | { state: 'pending'; items: { fact: string; preview?: string; citations: EvidenceCitation[]; changes: string[]; selected: boolean }[] }
+  | { state: 'applying' | 'applied'; items: import('./graph.js').GraphReference[] }
+);
+
 export interface Conversation {
   provider: string | null;
   model: string;
-  messages: { role: 'human' | 'ai'; text: string; evidenceRead?: string[];
+  messages: { role: 'human' | 'ai'; text: string; graphCard?: GraphCard; evidenceRead?: string[];
     citations?: EvidenceCitation[]; readSources?: EvidenceCitation[]; activity?: ChatActivity; graphLinks?: Record<string, import('./graph.js').GraphReference> }[];
 }
 
@@ -58,6 +63,8 @@ export interface ChatApi {
   rename(caseId: string, chatId: string, title: string): Promise<ChatSession>;
   delete(caseId: string, chatId: string): Promise<void>;
   load(caseId: string, chatId: string): Promise<Conversation>;
+  decide(caseId: string, chatId: string, turn: string, token: string, decision: 'yes' | 'no' | 'select',
+    selected: number[]): Promise<Conversation & { notice?: string }>;
   models(provider: string): Promise<ChatModel[]>;
   scope(caseId: string, chatId: string, provider: string, model: string): Promise<SharingScope>;
   revoke(caseId: string, chatId: string): Promise<void>;

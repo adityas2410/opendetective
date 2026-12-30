@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { remarkChatCitations } from './chat-markdown';
-import type { ChatActivity, ChatApi, ChatModel, ChatProgress, Conversation, SharingScope } from '../chat';
+import type { GraphCard, ChatActivity, ChatApi, ChatModel, ChatProgress, Conversation, SharingScope } from '../chat';
 import type { GraphReference } from '../graph';
 import type { EvidenceCitation, EvidenceRecord } from '../evidence';
 import { providers } from '../providers';
@@ -189,6 +189,8 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   providerRevision: number;
 }) {
   const [conversation, setConversation] = useState<Conversation>();
+  const [savingCard, setSavingCard] = useState(false);
+  const [cardNotice, setCardNotice] = useState('');
   const [provider, setProvider] = useState('');
   const [model, setModel] = useState('');
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
@@ -372,10 +374,67 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     finally { setCheckingScope(false); }
   }
 
+  async function decide(card: GraphCard, decision: 'yes' | 'no' | 'select', toggle?: number) {
+    if (sendingRequest.current || outgoing) return;
+    sendingRequest.current = true;
+    setSavingCard(true);
+    setError('');
+    setCardNotice('');
+    onSendingChange(chatId, true);
+    const selected = card.state === 'pending'
+      ? card.items.flatMap((item, i) => item.selected !== (toggle === i) ? [i] : []) : [];
+    try {
+      const updated = await window.investigationChat.decide(caseId, chatId, card.turn, card.token, decision, selected);
+      setConversation(updated);
+      setCardNotice(updated.notice ?? '');
+    } catch (failure) {
+      setError(chatError(failure) || 'Could not save the graph decision. Retry the update.');
+      // An interrupted publication may already have staged the approved changes.
+      setConversation(await window.investigationChat.load(caseId, chatId).catch(() => conversation));
+    } finally {
+      sendingRequest.current = false;
+      setSavingCard(false);
+      onSendingChange(chatId, false);
+    }
+  }
+
+  function graphCard(card: GraphCard) {
+    if (card.state === 'applied') return <p className="graph-result">
+      {card.items.length ? 'Graph updated \u00b7 ' : 'Already in the graph'}
+      {card.items.map(item => <GraphLink key={item.id} item={item} onOpen={onOpenGraph}>{item.label}</GraphLink>)}
+    </p>;
+    if (outgoing) return null;
+    if (card.state === 'applying') return <div className="graph-proposal">
+      <strong>Graph update awaiting publication</strong>
+      <button type="button" disabled={savingCard} onClick={() => void decide(card, 'yes')}>Retry update</button>
+    </div>;
+    if (card.state !== 'pending') return null;
+    return <section className="graph-proposal" aria-label="Proposed graph update">
+      <strong>Update graph?</strong>
+      {card.items.map((item, index) => <div key={index}>
+        <label><input type="checkbox" checked={item.selected} disabled={savingCard || checkingScope}
+          onChange={() => void decide(card, 'select', index)} />{item.fact}</label>
+        <div className="muted">{item.changes.join(' \u00b7 ')}</div>
+        {item.preview && <details><summary>Source excerpt</summary><p>{item.preview}</p></details>}
+        {item.citations.map((c, i) => <CitationButton key={i} source={c} onOpen={onOpenCitation}>
+          {[c.name, c.location].filter(Boolean).join(' \u00b7 ')}
+        </CitationButton>)}
+      </div>)}
+      {cardNotice && <span role="status">{cardNotice}</span>}
+      <div className="graph-actions">
+        <button type="button" className="primary" disabled={savingCard || checkingScope || !card.items.some(i => i.selected)}
+          onClick={() => void decide(card, 'yes')}>Yes</button>
+        <button type="button" className="secondary" disabled={savingCard || checkingScope}
+          onClick={() => void decide(card, 'no')}>No</button>
+      </div>
+    </section>;
+  }
+
   async function sendMessage(submitted: SubmittedMessage, approvalToken?: string) {
     if (sendingRequest.current || !provider || !model) return;
     sendingRequest.current = true;
     stickToLatest.current = true;
+    setCardNotice('');
     setOutgoing({ message: submitted });
     onSendingChange(chatId, true);
     setError('');
@@ -495,6 +554,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                     </Markdown>
                   </div>
                 )}
+                {entry.graphCard && graphCard(entry.graphCard)}
                 {entry.activity ? (
                   <AnswerSources activity={entry.activity} onOpen={onOpenCitation}
                     caseId={caseId} graphLinks={entry.graphLinks} onOpenGraph={onOpenGraph} />
@@ -611,7 +671,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
             </div>
           )}
           {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={!!outgoing || checkingScope || Boolean(sharing) || !provider || !model || !message.trim()}>Send</button>
+          <button className="primary" disabled={savingCard || !!outgoing || checkingScope || Boolean(sharing) || !provider || !model || !message.trim()}>Send</button>
         </form>
       )}
       {active && sharing && <ConfirmationDialog title="Review sharing for this chat"

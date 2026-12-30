@@ -50,6 +50,10 @@ Before the first hosted request, review the recipients and evidence list. **Appr
 
 To withdraw approval, open **Model Settings** in the chat and select **Revoke sharing approval**. The next hosted request will ask again. You can cancel before sending. After sending, Chat shows progress and offers **Retry** or **Edit message** if the request fails.
 
+When Case Chat finds a new fact or connection, an **Update graph?** card can appear below the answer. Open the citations to check the evidence. Each finding starts selected. Uncheck any you want to omit, then choose **Yes** to apply the selection. A new entity and its connection appear together when the connection needs both. Use the links below the answer to inspect the published changes.
+
+Choose **No** or send another message in the same chat to dismiss the proposal. Drafting a message, switching chats and reopening the case preserve your choices. If new evidence changes the proposed edit, review the revised card. Permission to share evidence with a provider is separate from permission to update the graph.
+
 Click an underlined name or relationship in a Case Chat answer to open it in **Graph**. A name centers the selected node. A relationship highlights the connection and both endpoints. The details panel shows direction, findings and original citations. Hover over the link to see the supporting filename when names repeat. If a graph update removes the item, use the file citations in the answer to check the original evidence.
 
 Case Chat adds blue knowledge graph links automatically when graph results support a cited location. Hover over a blue link to see the supporting file and location. Expand **Sources used → Graph references** to compare same-name entries or check the rows behind separate payments. Green file links open the original evidence.
