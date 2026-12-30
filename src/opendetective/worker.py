@@ -62,7 +62,7 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
     method = request.get("method")
     if method == "ping":
         return {"result": "pong"}
-    if method in ("graph:load", "graph:test", "graph:cleanup", "graph:decide", "processing:run"):
+    if method in ("graph:load", "graph:test", "graph:cleanup", "graph:checkpoints", "graph:decide", "processing:run"):
         from .graph import GraphError, GRAPH_SCHEMA, load_saved_graph, test_connection
         from .chat_sources import ChatError
         from .processing_workflow import cleanup_graph, run_processing
@@ -72,6 +72,9 @@ def dispatch(request: object, on_progress: Callable[[ChatProgress], None] | None
             if method == "graph:test":
                 return {"result": test_connection(request["graphDatabase"])}
             case_id = str(UUID(request["caseId"]))
+            if method == "graph:checkpoints":
+                from .checkpoints import checkpoints
+                return {"result": checkpoints(data, case_id, request)}
             if method == "graph:decide":
                 from .chat_updates import decide
                 return {"result": decide(data, str(UUID(request["chatId"])), request)}

@@ -31,7 +31,8 @@ contextBridge.exposeInMainWorld('evidence', {
   import: (caseId) => ipcRenderer.invoke('evidence:import', caseId),
   read: (caseId, id) => ipcRenderer.invoke('evidence:read', caseId, id),
   csvPage: (caseId, id, page) => ipcRenderer.invoke('evidence:csv-page', caseId, id, page),
-  remove: (caseId, id) => ipcRenderer.invoke('evidence:remove', caseId, id),
+  checkpointCount: (caseId, id) => ipcRenderer.invoke('evidence:checkpoint-count', caseId, id),
+  remove: (caseId, id, count) => ipcRenderer.invoke('evidence:remove', caseId, id, count),
   onChange: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, event: EvidenceChange) => listener(event);
     ipcRenderer.on('evidence:change', receive);

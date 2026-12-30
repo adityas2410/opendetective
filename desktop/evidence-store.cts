@@ -253,12 +253,32 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     return readCsvPage(caseId, id, page);
   });
 
-  ipcMain.handle('evidence:remove', async (_event, caseId: unknown, id: unknown) => {
+  function checkpointCount(caseId: string, id: string) {
+    if (!database.prepare("SELECT 1 FROM sqlite_master WHERE name='graph_checkpoints'").get()) return 0;
+    return Number(database.prepare(`SELECT count(*) AS total FROM graph_checkpoints WHERE caseId=?
+      AND ? IN (SELECT value FROM json_each(sources))`).get(caseId, id)?.total);
+  }
+
+  ipcMain.handle('evidence:checkpoint-count', (_event, caseId: unknown, id: unknown) => {
+    requireCase(caseId);
+    if (typeof id !== 'string' || !find.get(caseId, id)) throw new Error('Evidence not found.');
+    return checkpointCount(caseId, id);
+  });
+
+  ipcMain.handle('evidence:remove', async (_event, caseId: unknown, id: unknown, expected: unknown = 0) => {
     requireCase(caseId);
     if (typeof id !== 'string') throw new Error('Evidence not found.');
     if (find.get(caseId, id)) {
       if (findCsv.get(caseId, id) && chatBusy(caseId)) throw new Error('Wait for the chat calculation to finish, then try again.');
-      markForRemoval.run(id);
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        if (checkpointCount(caseId, id) !== expected) throw new Error('Checkpoints changed. Review removal again.');
+        markForRemoval.run(id);
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
       await processing.cancel(caseId, id);
       try {
         finishRemoval(caseId, id);

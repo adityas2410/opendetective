@@ -44,7 +44,8 @@ export interface EvidenceApi {
   import(caseId: string): Promise<{ files: EvidenceRecord[]; errors: string[] }>;
   read(caseId: string, evidenceId: string): Promise<Uint8Array>;
   csvPage(caseId: string, evidenceId: string, page: number): Promise<CsvPage>;
-  remove(caseId: string, evidenceId: string): Promise<void>;
+  checkpointCount(caseId: string, evidenceId: string): Promise<number>;
+  remove(caseId: string, evidenceId: string, count?: number): Promise<void>;
   onChange(listener: (event: EvidenceChange) => void): () => void;
 }
 

@@ -246,6 +246,14 @@ export function EvidenceView({ caseId, citation, visible, importEnabled }: {
   const [importing, setImporting] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [pendingRemoval, setPendingRemoval] = useState<EvidenceRecord>();
+  const [checkpointCount, setCheckpointCount] = useState(0);
+
+  async function reviewRemoval(file: EvidenceRecord) {
+    try {
+      setCheckpointCount(await window.evidence.checkpointCount(caseId, file.id));
+      setPendingRemoval(file);
+    } catch { setErrors(['Could not check saved checkpoints. Reopen the file and retry.']); }
+  }
   const [errors, setErrors] = useState<string[]>([]);
   const [filenameQuery, setFilenameQuery] = useState('');
   const [previewCitation, setPreviewCitation] = useState<EvidenceCitation>();
@@ -316,7 +324,7 @@ export function EvidenceView({ caseId, citation, visible, importEnabled }: {
     setRemoving(true);
     setErrors([]);
     try {
-      await window.evidence.remove(caseId, file.id);
+      await window.evidence.remove(caseId, file.id, checkpointCount);
       setFiles((current) => current?.filter((entry) => entry.id !== file.id));
       setActive((current) => current?.id === file.id ? undefined : current);
     } catch {
@@ -378,7 +386,7 @@ export function EvidenceView({ caseId, citation, visible, importEnabled }: {
               {active ? (
                 <FilePreview caseId={caseId} file={active} citation={previewCitation} visible={visible}
                   removeDisabled={removing || importing}
-                  onRemove={() => setPendingRemoval(active)} />
+                  onRemove={() => void reviewRemoval(active)} />
               ) : (
                 <>
                   {!files && !errors.length && <p role="status">Loading evidence…</p>}
@@ -393,7 +401,10 @@ export function EvidenceView({ caseId, citation, visible, importEnabled }: {
         description="This deletes the copy saved in this case. Your original file stays where it is."
         action="Remove"
         onCancel={() => setPendingRemoval(undefined)}
-        onConfirm={() => void removeFile(pendingRemoval)} />}
+        onConfirm={() => void removeFile(pendingRemoval)}>
+        {checkpointCount > 0 && <p role="alert">Removing this file also permanently deletes {checkpointCount} graph
+          {checkpointCount === 1 ? ' checkpoint' : ' checkpoints'} that cite it. Importing it again cannot recover them.</p>}
+      </ConfirmationDialog>}
     </div>
   );
 }
