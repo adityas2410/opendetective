@@ -21,6 +21,7 @@ let workerIndex = 0;
 let failed = false;
 let failedOnce = false;
 const calls = [];
+const snapshots = new Map();
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const mock = require('../dist/main/python-worker.cjs');
 mock.startPythonWorker = () => {
@@ -121,6 +122,19 @@ mock.startPythonWorker = () => {
         onProgress({ stage:'complete', graphUpdated:{caseId:params.caseId,revision,nodes:nodes.length,relationships:relationships.length} });
         return {status:'complete'};
       } finally { db.close(); }
+    }
+    if (method === 'graph:checkpoints') {
+      const path = join(profile, 'evidence', params.caseId, 'graph.json');
+      const graph = existsSync(path) && JSON.parse(readFileSync(path));
+      if (params.action === 'save') {
+        assert.equal(params.revision, graph.revision);
+        const id = randomUUID();
+        snapshots.set(id, { id, name: params.name || 'Test checkpoint', created: new Date().toISOString(),
+          baseRevision: graph.revision, restoring: null, graph });
+      }
+      if (params.action === 'delete') snapshots.delete(params.checkpointId);
+      return { entries: [...snapshots.values()].map(({graph, ...record}) => record),
+        preview: params.action === 'preview' ? snapshots.get(params.checkpointId).graph : undefined };
     }
     if (method === 'graph:load') {
       const path = join(profile,'evidence',params.caseId,'graph.json');
@@ -269,6 +283,19 @@ app.whenReady().then(async () => {
   await until(() => run(`document.querySelector('.graph-toolbar')?.innerText.includes('6 nodes')`), 'open graph includes the retried file');
   assert.doesNotMatch(await run(`document.querySelector('.graph-toolbar').innerText`), /revision/i);
   assert.equal(JSON.parse(readFileSync(join(profile,'evidence',record.id,'graph.json'))).revision, 4);
+  assert.equal(snapshots.size, 0, 'imports create no checkpoints');
+  await until(() => button('Checkpoint'), 'checkpoint action');
+  await until(() => button('Save checkpoint'), 'save working graph');
+  await until(() => run("!!document.querySelector('.checkpoint-row .checkpoint-entry')"), 'saved copy listed');
+  await run("document.querySelector('.checkpoint-row .checkpoint-entry').click()");
+  await until(async () => (await body()).includes('Back to current'), 'preview in the graph canvas');
+  assert.equal(JSON.parse(readFileSync(join(profile,'evidence',record.id,'graph.json'))).revision, 4);
+  assert(await button('Back to current'));
+  await until(() => button('Delete'), 'delete checkpoint');
+  await until(() => run("!!document.querySelector('.checkpoint-dialog[open]')"), 'confirm checkpoint deletion');
+  await run("document.querySelector('.checkpoint-dialog .danger').click()");
+  await until(() => snapshots.size === 0, 'delete selected copy');
+  await run("document.querySelector('.graph-toolbar [aria-expanded]').click()");
   assert.doesNotMatch(await body(), /Refresh graph/);
   assert(await button('Evidence'));
   await until(() => run(`(() => { const row = [...document.querySelectorAll('.evidence-row button')].find(b => b.textContent.includes('totals.csv')); if (row) row.click(); return !!row })()`), 'open CSV');

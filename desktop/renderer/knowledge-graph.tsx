@@ -1,3 +1,4 @@
+import { GraphCheckpoints, type Preview } from './graph-checkpoints';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import cytoscape, { type Core, type CoseLayoutOptions, type Position } from 'cytoscape';
 import type { EvidenceCitation } from '../evidence';
@@ -44,7 +45,16 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation, focusItem }: {
   const instance = useRef<Core | undefined>(undefined);
   const loaded = useRef<GraphSnapshot | undefined>(undefined);
   const savedLayout = useRef<{ positions: Map<string, Position>; zoom: number; pan: Position } | undefined>(undefined);
-  const graph = snapshot?.graph;
+  const [preview, setPreview] = useState<Preview>();
+  const graph = preview?.graph ?? snapshot?.graph;
+  useEffect(() => {
+    setSelection('');
+    setReference(undefined);
+    dataDialog.current?.close();
+  }, [preview]);
+  useEffect(() => {
+    if (focusItem && focusItem !== handled.current) setPreview(undefined);
+  }, [focusItem]);
   const resolved = graph && reference && resolveReference(graph, reference);
   const selected = reference ? resolved : graph?.nodes.find(item => item.id === selection) ?? graph?.relationships.find(item => item.id === selection);
 
@@ -87,9 +97,9 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation, focusItem }: {
     const cy = cytoscape({
       container: canvas,
       elements: [
-        ...graph.nodes.map(node => ({ grabbable: true, locked: false, classes: changedItems.has(node.id) ? 'recent' : '',
+        ...graph.nodes.map(node => ({ grabbable: true, locked: false, classes: !preview && changedItems.has(node.id) ? 'recent' : '',
           data: { id: node.id, kind: node.kind, label: node.label, color: colors[node.kind] } })),
-        ...graph.relationships.map(relationship => ({ classes: changedItems.has(relationship.id) ? 'recent' : '', data: { id: relationship.id, kind: relationship.kind,
+        ...graph.relationships.map(relationship => ({ classes: !preview && changedItems.has(relationship.id) ? 'recent' : '', data: { id: relationship.id, kind: relationship.kind,
           source: relationship.source, target: relationship.target, label: relationship.kind === 'relationship' ? relationship.label : '' } })),
       ],
       style: [
@@ -117,7 +127,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation, focusItem }: {
       userZoomingEnabled: true, userPanningEnabled: true,
     });
     instance.current = cy;
-    const previous = savedLayout.current;
+    const previous = preview ? undefined : savedLayout.current;
     if (previous) {
       cy.nodes().forEach(node => {
         const position = previous.positions.get(node.id());
@@ -132,7 +142,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation, focusItem }: {
     const resize = new ResizeObserver(() => cy.resize());
     resize.observe(canvas);
     return () => {
-      savedLayout.current = {
+      if (!preview) savedLayout.current = {
         positions: new Map(cy.nodes().map(node => [node.id(), node.position()])),
         zoom: cy.zoom(), pan: cy.pan(),
       };
@@ -140,7 +150,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation, focusItem }: {
       cy.destroy();
       instance.current = undefined;
     };
-  }, [graph, changedItems]);
+  }, [graph, changedItems, preview]);
 
   useEffect(() => {
     if (visible) instance.current?.resize();
@@ -158,7 +168,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation, focusItem }: {
   }, [selected, graph]);
 
   useEffect(() => {
-    if (!visible || !pending || !graph || pending !== focusItem) return;
+    if (!visible || !pending || !graph || pending !== focusItem || preview) return;
     handled.current = pending;
     setPending(undefined);
     setReference(pending);
@@ -174,7 +184,7 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation, focusItem }: {
       cy.zoom(1.6);
       cy.center(item);
     }
-  }, [pending, visible, graph, focusItem]);
+  }, [pending, visible, graph, focusItem, preview]);
 
   const actualRelationships = graph?.relationships.filter(edge => edge.kind === 'relationship').length ?? 0;
 
@@ -184,62 +194,58 @@ export function KnowledgeGraph({ caseId, visible, onOpenCitation, focusItem }: {
   }
 
   return <section className="knowledge-graph" aria-label="Case knowledge graph">
-    <div className="graph-toolbar">
-      <div>
-        <strong>Graph</strong>
-        {graph?.revision ? <p className="muted">{graph.nodes.length} nodes · {actualRelationships} relationships</p> : null}
-      </div>
-      <div className="graph-actions">
+    <GraphCheckpoints caseId={caseId} visible={visible} refresh={refresh} revision={snapshot?.graph.revision ?? 0}
+      preview={preview} onPreview={setPreview} summary={graph?.revision ? <p className="muted graph-counts">{graph.nodes.length} nodes &middot; {actualRelationships} relationships</p> : null} tools={<>
         {graph?.revision ? <button className="secondary" type="button" aria-haspopup="dialog"
           onClick={() => { setDataOpen(true); dataDialog.current?.showModal(); }}>View Graph Data</button> : null}
-      </div>
-    </div>
-    {reference && !selected && <p role="status">This chat reference is no longer available in the current graph. You can still check the original citations in Chat.</p>}
-    {loading && <p className="muted" role="status">Loading saved graph…</p>}
-    {error && <p role="alert" className="graph-error">{error}</p>}
-    {snapshot?.cleanupError && <p role="alert">Graph update pending. {snapshot.cleanupError} <button className="secondary" onClick={() => void window.knowledgeGraph.retryCleanup(caseId)}>Retry update</button></p>}
-    {snapshot?.cleanupPending && !snapshot.cleanupError && <p className="muted" role="status">Updating the saved knowledge graph…</p>}
-    {!loading && !error && !graph?.nodes.length && <div className="workspace-empty"><p>No analyzed findings yet. The graph will appear as evidence is analyzed.</p></div>}
-    {graph && graph.nodes.length > 0 && <>
-      <div className="graph-legend" aria-label="Graph legend">{Object.entries(colors).map(([kind, color]) =>
-        <span key={kind}><i style={{ background: color }} />{kind}</span>)}<span><i className="graph-citation-line" />citation</span></div>
-      <p className="muted graph-gestures">Drag nodes or labels to move them. Drag the background to pan. Scroll to zoom.</p>
-      <div className="graph-layout">
-        <div className="graph-stage">
-          <div ref={container} className="graph-canvas" aria-label="Interactive Neo4j graph" />
-          <div className="graph-controls">
-            <button className="secondary" type="button" aria-label="Zoom in" onClick={() => zoomGraph(1.25)}>+</button>
-            <button className="secondary" type="button" aria-label="Zoom out" onClick={() => zoomGraph(0.8)}>−</button>
-            <button className="secondary" type="button" onClick={() => instance.current?.fit(undefined, 40)}>Fit graph</button>
-            <button className="secondary" type="button" onClick={() => instance.current?.layout(automaticLayout).run()}>Reset layout</button>
+      </>}>
+      {reference && !selected && <p role="status">This chat reference is no longer available in the current graph. You can still check the original citations in Chat.</p>}
+      {loading && <p className="muted" role="status">Loading saved graph…</p>}
+      {error && <p role="alert" className="graph-error">{error}</p>}
+      {snapshot?.cleanupError && <p role="alert">Graph update pending. {snapshot.cleanupError} <button className="secondary" onClick={() => void window.knowledgeGraph.retryCleanup(caseId)}>Retry update</button></p>}
+      {snapshot?.cleanupPending && !snapshot.cleanupError && <p className="muted" role="status">Updating the saved knowledge graph…</p>}
+      {!loading && !error && !graph?.nodes.length && <div className="workspace-empty"><p>No analyzed findings yet. The graph will appear as evidence is analyzed.</p></div>}
+      {graph && graph.nodes.length > 0 && <>
+        <div className="graph-legend" aria-label="Graph legend">{Object.entries(colors).map(([kind, color]) =>
+          <span key={kind}><i style={{ background: color }} />{kind}</span>)}<span><i className="graph-citation-line" />citation</span></div>
+        <p className="muted graph-gestures">Drag nodes or labels to move them. Drag the background to pan. Scroll to zoom.</p>
+        <div className="graph-layout">
+          <div className="graph-stage">
+            <div ref={container} className="graph-canvas" aria-label="Interactive Neo4j graph" />
+            <div className="graph-controls">
+              <button className="secondary" type="button" aria-label="Zoom in" onClick={() => zoomGraph(1.25)}>+</button>
+              <button className="secondary" type="button" aria-label="Zoom out" onClick={() => zoomGraph(0.8)}>−</button>
+              <button className="secondary" type="button" onClick={() => instance.current?.fit(undefined, 40)}>Fit graph</button>
+              <button className="secondary" type="button" onClick={() => instance.current?.layout(automaticLayout).run()}>Reset layout</button>
+            </div>
           </div>
+          <aside className="graph-details" aria-label="Graph item details">
+            <label htmlFor="graph-item-picker">Graph details</label>
+            <select id="graph-item-picker" value={selected?.id ?? ''} onChange={event => { setReference(undefined); setSelection(event.target.value); }}>
+              <option value="">Select an item</option>
+              <optgroup label="Nodes">{graph.nodes.map(node => <option key={node.id} value={node.id}>{node.label}</option>)}</optgroup>
+              <optgroup label="Relationships">{graph.relationships.filter(edge => edge.kind === 'relationship').map(edge =>
+                <option key={edge.id} value={edge.id}>{edge.label}</option>)}</optgroup>
+            </select>
+            {selected ? <>
+              <h3>{selected.label}</h3>
+              {selected.kind === 'relationship' && <p className="graph-direction">
+                {graph.nodes.find(node => node.id === selected.source)?.label} → {graph.nodes.find(node => node.id === selected.target)?.label}
+              </p>}
+              <p className="muted graph-kind">{selected.kind}</p>
+              {selected.inferred && <p className="muted">Inferred connection</p>}
+              {selected.uncertainty && <p className="muted">Uncertainty – {selected.uncertainty}</p>}
+              {selected.findings.map(finding => <article key={finding.id} className="graph-finding">
+                <p>{finding.text}</p>
+                {finding.uncertainty && <p className="muted">Uncertainty – {finding.uncertainty}</p>}
+                {finding.citations.map((citation, index) => <button className="graph-source" key={`${citation.id}:${index}`} type="button"
+                  onClick={() => onOpenCitation(citation)}>{citation.name}{citation.location ? ` · ${citation.location}` : ''}</button>)}
+              </article>)}
+            </> : <p className="muted">Select a node or relationship to inspect its saved findings and source citations.</p>}
+          </aside>
         </div>
-        <aside className="graph-details" aria-label="Graph item details">
-          <label htmlFor="graph-item-picker">Graph details</label>
-          <select id="graph-item-picker" value={selected?.id ?? ''} onChange={event => { setReference(undefined); setSelection(event.target.value); }}>
-            <option value="">Select an item</option>
-            <optgroup label="Nodes">{graph.nodes.map(node => <option key={node.id} value={node.id}>{node.label}</option>)}</optgroup>
-            <optgroup label="Relationships">{graph.relationships.filter(edge => edge.kind === 'relationship').map(edge =>
-              <option key={edge.id} value={edge.id}>{edge.label}</option>)}</optgroup>
-          </select>
-          {selected ? <>
-            <h3>{selected.label}</h3>
-            {selected.kind === 'relationship' && <p className="graph-direction">
-              {graph.nodes.find(node => node.id === selected.source)?.label} → {graph.nodes.find(node => node.id === selected.target)?.label}
-            </p>}
-            <p className="muted graph-kind">{selected.kind}</p>
-            {selected.inferred && <p className="muted">Inferred connection</p>}
-            {selected.uncertainty && <p className="muted">Uncertainty – {selected.uncertainty}</p>}
-            {selected.findings.map(finding => <article key={finding.id} className="graph-finding">
-              <p>{finding.text}</p>
-              {finding.uncertainty && <p className="muted">Uncertainty – {finding.uncertainty}</p>}
-              {finding.citations.map((citation, index) => <button className="graph-source" key={`${citation.id}:${index}`} type="button"
-                onClick={() => onOpenCitation(citation)}>{citation.name}{citation.location ? ` · ${citation.location}` : ''}</button>)}
-            </article>)}
-          </> : <p className="muted">Select a node or relationship to inspect its saved findings and source citations.</p>}
-        </aside>
-      </div>
-    </>}
+      </>}
+    </GraphCheckpoints>
     {graph?.revision ? <dialog ref={dataDialog} className="remove-dialog graph-data" aria-labelledby="graph-data-title"
       onClose={() => setDataOpen(false)}>
       <div className="heading">

@@ -91,6 +91,16 @@ For same-name groups of any size, the app checks pairs that lack explicit entity
 
 Open **View Graph Data** to search names, connections, findings and sources. Filter by type, expand **Findings** for supporting details or select a source to open the cited evidence. Choose **Raw Data** to view the graph as JSON. The app uses the revision number internally to refresh the graph.
 
+### Save and restore graph checkpoints
+
+In **Knowledge Graph**, choose **Checkpoint** to save the current graph locally. Enter a name or leave it blank to use the date and time. Only a manual save creates a checkpoint. Imports and Chat updates change the working graph in place.
+
+Open **Checkpoints** and select a name to inspect the saved graph on the same canvas. You can follow citations and open **View Graph Data** during preview. Choose **Back to current** to see the latest working graph.
+
+Choose **Restore** to make a saved graph current. If the working graph has changed, choose **Save and restore**, **Discard and restore** or **Cancel**. Later updates build on the restored graph. Evidence files and other checkpoints stay in the case. If publication is interrupted, use **Retry restore**.
+
+**Delete** removes a saved copy after confirmation. The current graph stays intact. Removing an evidence file permanently deletes all checkpoints that cite it. Check the count in the removal dialog before confirming. The app also clears affected checkpoints when it detects a missing file. Reimporting the file lets you make a fresh checkpoint.
+
 All cases share a local SQLite database for analysis findings, prepared chunks and processing status. Each case has its own validated `graph.json` and a case-specific vector index in Neo4j. CSV profiles and analysis findings are embedded instead of every raw record. The vector index powers cross-evidence reconciliation and Case Chat searches for connections across files. Opening an older case does not automatically index previously imported files.
 
 The sections below describe the earlier terminal-first design.

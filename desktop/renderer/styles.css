@@ -127,6 +127,24 @@ textarea { display: block; resize: vertical; }
 .evidence-navigation p { margin: 0; }
 #panel-knowledge-graph { margin-top: 12px; }
 .graph-toolbar, .graph-actions, .graph-legend { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.graph-workbench.browsing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(212px, 24%); gap: 14px; }
+.graph-surface, .checkpoint-status { min-width: 0; overflow-wrap: anywhere; }
+.graph-counts { margin: 0; font-size: .85rem; }
+.checkpoint-list { display: flex; flex-direction: column; gap: 9px; padding: 12px; background: #151e25; border: 1px solid #39464d; border-radius: 10px; max-height: 70vh; overflow-y: auto; }
+.checkpoint-row { border-top: 1px solid #39464d; padding-top: 8px; }
+.checkpoint-entry { display: block; width: 100%; background: transparent; border: 1px solid transparent; color: inherit; padding: 8px; text-align: left; border-radius: 6px; overflow-wrap: anywhere; }
+.checkpoint-entry small { display: block; margin-top: 4px; color: #acbcc5; }
+.checkpoint-entry:hover { background: #23313c; }
+.checkpoint-entry[aria-pressed=true] { background: #17362e; border-color: #528878; color: #9ce8d2; }
+.checkpoint-row .graph-actions { margin-top: 6px; }
+.checkpoint-row .secondary { font-size: .8rem; padding: 5px 9px; }
+.checkpoint-dialog { overflow-wrap: anywhere; }
+.checkpoint-dialog input { display: block; width: 100%; margin: 7px 0 14px; }
+.checkpoint-dialog .actions { flex-wrap: wrap; }
+@media (max-width: 1120px) {
+  .graph-workbench.browsing { grid-template-columns: minmax(0, 1fr); }
+  .checkpoint-list { grid-row: 1; max-height: 220px; }
+}
 .graph-toolbar { justify-content: space-between; margin-bottom: 10px; }
 .graph-toolbar p { margin: 4px 0 0; font-size: .85rem; }
 .graph-legend { gap: 14px; margin: 10px 0; color: #acb8c0; font-size: .8rem; }
