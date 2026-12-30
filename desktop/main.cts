@@ -131,6 +131,7 @@ void app.whenReady().then(() => {
     throw error;
   }
   const chatRequests = new Map<string, string>();
+  const restoringCases = new Set<string>();
   const workerHealth = (task: string, defaultCase?: string): WorkerHealth => (state, caseId = defaultCase) => {
     if (shuttingDown) return;
     if (state === 'ready') diagnostics.workerReady(task, caseId);
@@ -199,6 +200,7 @@ void app.whenReady().then(() => {
     requireImportConfiguration, {
       enqueue: (caseId, id, batchId, configuration) => processingStore.enqueue(caseId, id, batchId, configuration),
       schedule: (caseId) => { notifyProcessing(caseId); processingRunner?.schedule(); },
+      restoring: caseId => restoringCases.has(caseId),
       cancel: async (caseId, id) => {
         await Promise.all([processingRunner?.pauseForRemoval(caseId), cancelPreview(caseId, id)]);
       },
@@ -372,9 +374,14 @@ void app.whenReady().then(() => {
         name: input.name, choice: input.choice, revision: input.revision, graphDatabase: graphDatabaseConfig },
         120_000) as CheckpointResult;
     };
-    const result = input.action === 'restore' ? await processingRunner.publishGraphUpdate(caseId, run) : await run();
-    if (result.graphUpdated) notifyGraph(result.graphUpdated);
-    return result;
+    if (input.action !== 'restore') return run();
+    if (restoringCases.has(caseId)) throw new Error('A restore is already running.');
+    restoringCases.add(caseId);
+    try {
+      const result = await processingRunner.publishGraphUpdate(caseId, run);
+      if (result.graphUpdated) notifyGraph(result.graphUpdated);
+      return result;
+    } finally { restoringCases.delete(caseId); }
   });
   ipcMain.handle('graph:retry-cleanup', (_event, caseId: unknown) => {
     requireCase(caseId); processingStore.retryCleanup(caseId); processingRunner?.schedule();

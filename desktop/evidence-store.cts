@@ -14,6 +14,7 @@ interface ImportConfiguration { provider: CaseProvider; model: string; descripti
 interface ProcessingHooks {
   enqueue(caseId: string, id: string, batchId: string, configuration: ImportConfiguration): void;
   schedule(caseId: string): void;
+  restoring(caseId: string): boolean;
   cancel(caseId: string, id?: string): Promise<void>;
   resume(): void;
 }
@@ -269,6 +270,7 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
     requireCase(caseId);
     if (typeof id !== 'string') throw new Error('Evidence not found.');
     if (find.get(caseId, id)) {
+      if (processing.restoring(caseId)) throw new Error('Wait for the graph restore to finish before removing evidence.');
       if (findCsv.get(caseId, id) && chatBusy(caseId)) throw new Error('Wait for the chat calculation to finish, then try again.');
       database.exec('BEGIN IMMEDIATE');
       try {
@@ -290,6 +292,7 @@ export function registerEvidence(database: DatabaseSync, dataDirectory: string, 
   });
 
   ipcMain.handle('cases:delete', async (_event, caseId: unknown) => {
+    if (typeof caseId === 'string' && processing.restoring(caseId)) throw new Error('Wait for the graph restore to finish.');
     if (typeof caseId === 'string' && chatBusy(caseId)) {
       throw new Error('Wait for the chat request to finish, then try again.');
     }
