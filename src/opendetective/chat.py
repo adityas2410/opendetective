@@ -23,7 +23,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from openai import DefaultHttpxClient, OpenAI
 
 from .chat_instructions import INSTRUCTIONS
-from .chat_grounding import bind_links, evidence_navigation, separate_saved_links
+from .chat_grounding import bind_links, evidence_navigation, hide_saved_link_labels
 from .chat_tools import TurnTools
 from .chat_sources import MEDIA_TYPES, ChatError, Evidence, Excerpt, ReadRequest, location, read_excerpt
 from .model_errors import provider_status, rejected_feature, request_too_large, VISUAL_MODEL_ERROR
@@ -382,8 +382,8 @@ def transcript_message(message: BaseMessage) -> dict:
         # Older graph-backed replies already have scoped support in the local audit.
         # Decorate them on read without rewriting the original checkpoint.
         recorded = message.additional_kwargs.get("graphAudit", {})
-        if recorded.get("navigationVersion") == 1 and entry.get("graphLinks"):
-            entry["text"] = separate_saved_links(entry["text"], entry["graphLinks"])
+        if recorded.get("navigationVersion") in (1, 2) and entry.get("graphLinks"):
+            entry["text"] = hide_saved_link_labels(entry["text"], entry["graphLinks"])
         elif recorded.get("offered") and not recorded.get("navigationVersion"):
             body, links = evidence_navigation(entry["text"], citations, recorded["offered"],
                                               entry.get("graphLinks", {}), [])
@@ -542,7 +542,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
                 reply.text, reply.additional_kwargs["citations"], tools.graph_refs, references, tools.link_audit)
             # Local checkpoint only. Do not send the audit or stable IDs to a provider.
             reply.additional_kwargs["graphAudit"] = {
-                "navigationVersion": 2,
+                "navigationVersion": 3,
                 "offered": tools.graph_refs,
                 "decisions": tools.link_audit,
             }

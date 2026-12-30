@@ -133,21 +133,26 @@ def prose_lines(text):
         yield bool(fence or boundary), line
 
 
-def separate_saved_links(text, links):
-    """Repair version 1 display text without changing checkpoints or inline links."""
-    def separate(match):
-        item = links.get(match[1])
+def hide_saved_link_labels(text, links):
+    """Remove generated version 1/2 suffixes on display only, preserving Markdown breaks."""
+    def clean(match):
+        item = links.get(match[2])
         if not item:
             return match[0]
-        context = item["context"]
-        if item["kind"] == "relationship":
-            context = context.rpartition(" · ")[2]
-        tail = match[2]
-        if not context or not tail.startswith(context + " ") or not tail[len(context):].strip():
+        filename, separator, location = item.get("context", "").rpartition(" · ")
+        context = location if item["kind"] == "relationship" or not separator else filename
+        tail = match[3]
+        if not context or not tail.startswith(context):
             return match[0]
-        return match[0].removesuffix(tail) + context + "  \n" + tail[len(context):].lstrip()
+        rest = tail[len(context):]
+        if not rest.strip():
+            return match[1] + rest
+        # Version 1 sometimes continued the next sentence on the location line.
+        if rest.startswith(" "):
+            return match[1] + "  \n" + rest.lstrip()
+        return match[0]
 
-    return re.sub(r"(?m)^\[[^\]\n]+\]\(#(G\d+)\) · ([^\n]+)", separate, text)
+    return re.sub(r"(?m)^(\[[^\]\n]+\]\(#(G\d+)\)) · ([^\n]+)", clean, text)
 
 
 def evidence_navigation(text, citations, offered, existing, audit):
@@ -238,10 +243,9 @@ def evidence_navigation(text, citations, offered, existing, audit):
         for ref, item, source, label in extras:
             if item["id"] in seen:
                 continue
-            context = source["name"] if item["kind"] == "entity" else source.get("location")
             if not re.search(r"[\[\]\r\n]", label):
                 register(ref, item, source)
-                buttons.append(f"[{label}](#{ref})" + (" · " + context if context else ""))
+                buttons.append(f"[{label}](#{ref})")
         if buttons:
             group += "  \n" + "  \n".join(buttons)
             if continues:

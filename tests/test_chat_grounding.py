@@ -112,8 +112,8 @@ class EvidenceNavigationTests(unittest.TestCase):
         claim = "Acme paid Delta (Payments.csv, row 2)."
         body, _ = self.render(claim + " Another payment followed (Payments.csv, row 3).", self.two, self.three)
         self.assertTrue(body.startswith(claim + "  \n"))
-        self.assertIn(" · row 2  \nAnother payment followed", body)
-        self.assertTrue(body.endswith(" · row 3"))
+        self.assertIn("](#G3)  \nAnother payment followed", body)
+        self.assertTrue(body.endswith("](#G4)"))
 
     def test_reopen_repairs_only_generated_graph_lines(self):
         from langchain_core.messages import AIMessage
@@ -123,7 +123,7 @@ class EvidenceNavigationTests(unittest.TestCase):
             "graphAudit": {"navigationVersion": 1}, "citations": [self.two],
             "graphLinks": {"G3": dict(self.targets["G3"], context="Payments.csv · row 2")}})
         entry = transcript_message(reply)
-        self.assertEqual(entry["text"], text.replace("row 2 Another", "row 2  \nAnother"))
+        self.assertEqual(entry["text"], text.replace(" · row 2 Another", "  \nAnother"))
         self.assertEqual(reply.text, text)
 
     def test_ordinary_prose_with_citations_does_not_need_model_handles(self):
@@ -152,12 +152,29 @@ class EvidenceNavigationTests(unittest.TestCase):
         self.assertEqual(list(entry["graphLinks"]), ["G3"])
         self.assertEqual(entry["text"].count("(Payments.csv, row 2)"), 1)
 
+    def test_saved_labels_are_hidden_but_metadata_and_file_citations_survive(self):
+        from langchain_core.messages import AIMessage
+        from opendetective.chat import transcript_message
+        text = ("Acme (Lease.pdf, page 1)  \n[Acme](#G2) · Lease.pdf  \n"
+                "[Acme → paid → Delta](#G3) · row 2\n[Unknown](#G99) · page 3")
+        links = {"G2": dict(self.targets["G2"], context="Lease.pdf · page 1"),
+                 "G3": dict(self.targets["G3"], context="Payments.csv · row 2")}
+        reply = AIMessage(content=text, additional_kwargs={
+            "graphAudit": {"navigationVersion": 2}, "citations": [self.lease], "graphLinks": links})
+        entry = transcript_message(reply)
+        self.assertEqual(entry["text"], text.replace(" · Lease.pdf", "").replace(" · row 2", ""))
+        self.assertEqual(entry["graphLinks"], links)
+        self.assertEqual(reply.text, text)
+
     def test_grouped_namesakes_stay_source_qualified(self):
         body = "Acme appears twice. (Lease.pdf, page 1) (Carrier.csv, row 2)"
         result, links = self.render(body, self.lease, self.ship)
         self.assertTrue(result.startswith(body))
-        self.assertIn("[Acme](#G1) · Carrier.csv", result)
-        self.assertIn("[Acme](#G2) · Lease.pdf", result)
+        self.assertIn("[Acme](#G1)", result)
+        self.assertIn("[Acme](#G2)", result)
+        self.assertNotIn(" · ", result)
+        self.assertEqual(links["G1"]["context"], "Carrier.csv · row 2")
+        self.assertEqual(links["G2"]["context"], "Lease.pdf · page 1")
         self.assertEqual({t["id"] for t in links.values()}, {"customer", "occupier"})
 
     def test_payments_without_handles_preserve_exact_row_direction_and_green_sources(self):

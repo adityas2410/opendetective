@@ -52,7 +52,7 @@ To withdraw approval, open **Model Settings** in the chat and select **Revoke sh
 
 Click an underlined name or relationship in a Case Chat answer to open it in **Graph**. A name centers the selected node. A relationship highlights the connection and both endpoints. The details panel shows direction, findings and original citations. Hover over the link to see the supporting filename when names repeat. If a graph update removes the item, use the file citations in the answer to check the original evidence.
 
-Case Chat adds blue knowledge graph links automatically when the graph results support a cited location. Green file links open the original evidence. When multiple records share a name, Chat can show separate blue links beside a group of citations, with the supporting filenames. A directed link opens the exact relationship. Check the row under **Graph references** to distinguish payments between the same parties.
+Case Chat adds blue knowledge graph links automatically when graph results support a cited location. Hover over a blue link to see the supporting file and location. Expand **Sources used → Graph references** to compare same-name entries or check the rows behind separate payments. Green file links open the original evidence.
 
 Reopen a saved conversation to see links recovered from its locally recorded graph results. Replies without saved graph targets or usable citations keep their original source links.
 
