@@ -78,3 +78,18 @@ test('sharing grants persist by chat and are removed with the chat', (t) => {
   reopened.delete(first, a.id);
   assert.equal(store.sharing(a.id), undefined);
 });
+
+test('graph proposals survive reopening and follow the owning chat on deletion', t => {
+  const { database, directory, first } = setup(t);
+  database.exec('PRAGMA foreign_keys = ON');
+  const store = createChatStore(database, directory);
+  const original = store.create(first);
+  const other = store.create(first);
+  const insert = database.prepare("INSERT INTO chat_graph_cards VALUES (?, 'turn', 'pending', '[]')");
+  insert.run(original.id);
+  insert.run(other.id);
+  const reopened = createChatStore(database, directory);
+  assert.equal(database.prepare('SELECT count(*) AS total FROM chat_graph_cards').get().total, 2);
+  reopened.delete(first, other.id);
+  assert.deepEqual(database.prepare('SELECT chatId FROM chat_graph_cards').all().map(row => row.chatId), [original.id]);
+});

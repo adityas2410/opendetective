@@ -16,6 +16,11 @@ export function createChatStore(database: DatabaseSync, dataDirectory: string) {
       createdAt TEXT NOT NULL,
       deleting INTEGER NOT NULL DEFAULT 0 CHECK (deleting IN (0, 1))
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS chat_graph_cards (
+      chatId TEXT NOT NULL REFERENCES case_chats(id) ON DELETE CASCADE,
+      turnId TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL,
+      PRIMARY KEY(chatId, turnId)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS chat_sharing (
       chatId TEXT PRIMARY KEY NOT NULL REFERENCES case_chats(id) ON DELETE CASCADE,
       scope TEXT NOT NULL
