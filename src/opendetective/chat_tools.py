@@ -19,7 +19,14 @@ def evidence_tools():
     def search_case_graph(query: str):
         """Discover connected findings, timelines or semantic matches across evidence. Use a standalone query."""
 
-    return [StructuredTool.from_function(read_evidence), StructuredTool.from_function(search_case_graph)]
+    def propose_graph_update(source: str, fact: str, subject: str = "", predicate: str = "", object: str = "",
+                             start: int = 0, end: int = 0):
+        """Offer one new directly supported finding for review. Never writes. Use F number for a saved finding
+        or E number from read_evidence with exact original start/end. Give a concise fact and exact names.
+        For an entity give subject, for a directed connection give subject, predicate and object, for a
+        standalone observation omit all three and quote text verbatim. Call once per independent finding."""
+
+    return [StructuredTool.from_function(f) for f in (read_evidence, search_case_graph, propose_graph_update)]
 
 
 class TurnTools:
@@ -30,6 +37,9 @@ class TurnTools:
         self.env_file = env_file
         self.report = report
         self.searches = []
+        self.saved_support = {}
+        self.originals = {}
+        self.proposals = []
         self.graph_refs = {}
         self.graph_keys = {}
         self.link_audit = []
@@ -44,6 +54,8 @@ class TurnTools:
         if not self.sources:
             self.sources = [f for f in catalog.values() if f["format"] == "csv"]
         self.tools = evidence_tools() if catalog else []
+        if not request.get("graphUpdates"):
+            self.tools = [tool for tool in self.tools if tool.name != "propose_graph_update"]
         if self.sources and request.get("csvTools"):
             from .csv_agent import csv_tools
             self.tools.extend(csv_tools(directory, self.sources))
@@ -70,12 +82,23 @@ class TurnTools:
         self.report({"stage": "checking", "files": [source["name"]]})
         excerpt = read_excerpt(self.directory, source, spec)
         self.ranges.append(excerpt.excerpt)
-        return [self.label(source, excerpt.excerpt["start"], excerpt.excerpt["end"]), excerpt.block]
+        label = self.label(source, excerpt.excerpt["start"], excerpt.excerpt["end"])
+        if self.request.get("graphUpdates"):
+            from .chat_updates import fingerprint
+            self.originals[label.split(":")[0]] = fingerprint(excerpt.block)
+        return [label, excerpt.block]
 
     def prepare_hits(self, hits):
         """Expose only turn-local handles. Keep the finding and source index in the worker."""
         offered = []
         for hit in hits:
+            key = hit.pop("_finding", None)
+            direct = hit.get("kind") in ("entity", "relationship", "observation")
+            if (key and self.request.get("graphUpdates") and direct
+                    and not hit.get("inferred") and not hit.get("uncertainty")):
+                ref = f"F{len(self.saved_support) + 1}"
+                self.saved_support[ref] = key
+                hit["findingRef"] = ref
             targets = hit.pop("targets", [])
             labels = Counter((t["kind"], t["label"].casefold()) for t in targets)
             citations = hit.pop("citations")
@@ -93,7 +116,7 @@ class TurnTools:
                     if item["kind"] == "relationship":
                         locator = location(source["format"], citation["start"], citation["end"])
                         if locator:
-                            context += " · " + locator
+                            context += " ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· " + locator
                     self.graph_keys[key] = ref
                     self.graph_refs[ref] = {**item, "caseId": self.request["caseId"], "support": [],
                                             "context": context}
@@ -144,6 +167,9 @@ class TurnTools:
             return self.read(args)
         if name == "search_case_graph":
             return self.search(args.get("query"))
+        if name == "propose_graph_update":
+            from .chat_updates import propose
+            return [propose(self, args)]
         return self.calculate(call)
 
     def batch(self, calls):
@@ -183,7 +209,7 @@ class TurnTools:
                 # A failed CSV query can include a cell value in its error. Do not
                 # forward local exception details as an unreviewed tool result.
                 value = "Invalid arguments or unavailable evidence. Check the catalog, range or query."
-                if isinstance(error, ChatError) and call["name"] == "read_evidence":
+                if isinstance(error, ChatError) and call["name"] in ("read_evidence", "propose_graph_update"):
                     value = str(error)
             pending.append((call, value))
         messages = [ToolMessage(content=value, tool_call_id=call["id"], name=call["name"])

@@ -76,7 +76,7 @@ def expand_support(graph, selected, findings, nodes, links):
                                  relation=edge["label"], inferred=edge.get("inferred"), uncertainty=edge.get("uncertainty"))
 
 
-def rank_results(query, findings, locations, rows, catalog, activity=None, graph=None):
+def rank_results(query, findings, locations, rows, catalog, activity=None, graph=None, *, include_ids=False):
     """Keep support IDs grouped by graph item. Never use a shared label to infer identity."""
     weights = {}
     nodes = {}
@@ -144,6 +144,8 @@ def rank_results(query, findings, locations, rows, catalog, activity=None, graph
         finding = findings[key]
         results.append({k: finding[k] for k in ("text", "subject", "predicate", "object", "inferred",
                                                  "uncertainty", "kind", "citations") if k in finding})
+        if include_ids and not finding.get("computationIds"):
+            results[-1]["_finding"] = key
         if key in nodes:
             results[-1]["targets"] = list(nodes[key].values())
     for edge_id, row in links.items():
@@ -213,4 +215,4 @@ def search_case(data, case_id, catalog, query, settings, env_file, review, activ
                 graph = snapshot
         except (GraphError, ValueError, OSError):
             logging.getLogger(__name__).warning("Additional graph references unavailable")
-    return rank_results(query, findings, locations, rows, catalog, activity, graph), status.strip()
+    return rank_results(query, findings, locations, rows, catalog, activity, graph, include_ids=True), status.strip()

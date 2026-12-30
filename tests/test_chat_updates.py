@@ -1,0 +1,239 @@
+"""Synthetic chat turns with real case storage and stubbed model and Neo4j boundaries."""
+import json
+import unittest
+from unittest.mock import MagicMock, patch
+from uuid import uuid4
+
+from langchain_core.messages import AIMessage
+
+import test_graph
+from opendetective import chat, chat_updates as updates
+from opendetective.chat_sources import ChatError
+from opendetective.graph import GraphError, load_saved_graph, read_findings, validate_graph
+
+
+def call(name, **args):
+    return AIMessage(content="", tool_calls=[{"id": str(uuid4()), "name": name, "args": args}])
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        fixture = test_graph.GraphTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.db, self.data, self.case = fixture.database, fixture.data, fixture.case
+        self.chat = str(uuid4())
+        self.directory = self.data / "evidence" / self.case
+        self.path = self.directory / "chat.sqlite"
+        self.db.executescript("""
+            CREATE TABLE case_chats(id TEXT PRIMARY KEY, caseId TEXT, deleting INTEGER DEFAULT 0);
+            CREATE TABLE chat_graph_cards(chatId TEXT,turnId TEXT,state TEXT,payload TEXT,PRIMARY KEY(chatId,turnId));
+        """)
+        self.db.execute("INSERT INTO case_chats VALUES (?,?,0)", (self.chat, self.case))
+        self.eid = fixture.add_file("Hale Maritime carried S-104.\nInvoice 200 was cancelled.")
+        self.db.execute("UPDATE evidence_processing_jobs SET status='complete',phase='complete'")
+        self.db.execute("""INSERT INTO evidence_chunks(id,evidenceId,chunkIndex,kind,text,start,end,analyzed)
+                         VALUES ('chunk',?,0,'text','inventory',1,2,1)""", (self.eid,))
+        self.request = {"caseId": self.case, "graphUpdates": True, "model": "gemini-test",
+                        "provider": "gemini", "review": lambda *_: True,
+                        "catalog": [{"id": self.eid, "format": "txt", "name": "inventory.txt"}]}
+        self.model = MagicMock(profile={"max_input_tokens": 32000})
+        self.model.bind_tools.return_value = self.model
+        self.enterContext(patch.object(chat, "chat_model", return_value=self.model))
+        self.enterContext(patch.object(chat, "provider_key", return_value="synthetic"))
+        self.driver = MagicMock()
+        self.enterContext(patch("opendetective.processing_workflow.graph_connection", return_value=(self.driver, "neo4j")))
+
+    def turn(self, method="chat:load", **options):
+        result = chat.case_chat(self.path, self.chat, {**self.request, "method": method, **options}, self.data / ".env")
+        return result["messages"][-1].get("graphCard")
+
+    def offer(self):
+        self.model.invoke.side_effect = [
+            call("read_evidence", id=self.eid, start=1, end=2),
+            call("propose_graph_update", source="E1", start=1, end=1, fact="Hale Maritime carried S-104.",
+                 subject="Hale Maritime", predicate="carried", object="S-104"),
+            call("propose_graph_update", source="E1", start=2, end=2, fact="Invoice 200 was cancelled."),
+            AIMessage(content="Hale Maritime carried the shipment [[E1|line 1]]."),
+        ]
+        result = self.turn("chat:send", message="Who carried S-104?", turnId=str(uuid4()))
+        self.assertIsNotNone(result, [str(c.args[0][-1].content)[:130] for c in self.model.invoke.call_args_list])
+        self.turn_id = result["turn"]
+        return result
+
+    def decide(self, decision, selected=None):
+        return updates.decide(self.data, self.chat, dict(self.request, turn=self.turn_id,
+                              decision=decision, token=self.turn()["token"], selected=selected or []))
+
+    def test_select_reload_approve_once(self):
+        card = self.offer()
+        self.assertEqual(len(card["items"]), 2)
+        self.assertIn("S-104", card["items"][0]["preview"])
+        self.assertNotIn("Invoice", card["items"][0]["preview"])
+        self.assertEqual(self.turn(), card)
+        self.decide("select", [0])
+        self.assertEqual([p["selected"] for p in self.turn()["items"]], [True, False])
+        self.assertFalse(read_findings(self.db, self.case)[0])
+        self.assertEqual(self.decide("yes", [0])["graphUpdated"]["revision"], 1)
+        self.assertFalse(self.decide("yes", [0]))
+        graph = load_saved_graph(self.data, self.case)
+        findings, _ = read_findings(self.db, self.case)
+        validate_graph(graph, findings)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(next(iter(findings.values()))["citations"][0]["end"], 1)
+        self.assertEqual({n["label"] for n in graph["nodes"] if n["kind"] == "entity"}, {"Hale Maritime", "S-104"})
+        self.assertEqual(self.turn()["state"], "applied")
+        self.assertEqual(self.driver.session.return_value.__enter__.return_value.execute_write.call_count, 1)
+        self.assertIsNone(self.offer_for_existing())
+
+    def offer_for_existing(self):
+        self.model.invoke.side_effect = [
+            call("read_evidence", id=self.eid, start=1, end=1),
+            call("propose_graph_update", source="E1", fact="The shipment was carried by Hale Maritime.",
+                 subject="Hale Maritime", predicate="carried", object="S-104"),
+            AIMessage(content="Already linked."),
+        ]
+        return self.turn("chat:send", message="Check the shipment.")
+
+    def test_next_send_and_no(self):
+        self.offer()
+        updates.dismiss(self.data, str(uuid4()))
+        self.assertIsNotNone(self.turn())
+        self.model.invoke.side_effect = [AIMessage(content="Next reply.")]
+        self.turn("chat:send", message="Continue.")
+        self.assertFalse(updates.cards(self.data, self.chat))
+        self.offer()
+        self.decide("no")
+        self.assertIsNone(self.turn())
+        self.assertFalse(read_findings(self.db, self.case)[0])
+
+    def test_source_changed(self):
+        self.offer()
+        (self.directory / self.eid).write_text("Another carrier.")
+        self.assertIn("changed", self.decide("yes", [0])["notice"])
+        self.assertFalse(read_findings(self.db, self.case)[0])
+
+    def test_failed_publication_retries_same_candidate(self):
+        self.offer()
+        session = self.driver.session.return_value.__enter__.return_value
+        session.execute_write.side_effect = [GraphError("offline"), None]
+        with self.assertRaises(GraphError):
+            self.decide("yes", [0, 1])
+        self.assertEqual(self.turn()["state"], "applying")
+        self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 0)
+        self.decide("yes")
+        self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 1)
+        self.assertEqual(len(read_findings(self.db, self.case)[0]), 2)
+
+    def test_saved_finding_reused_without_reanalysis(self):
+        payload = {"kind": "relationship", "subject": "Hale Maritime", "predicate": "carried", "object": "S-104",
+                   "text": "Hale Maritime carried S-104.", "citations": [
+                       {"id": self.eid, "name": "inventory.txt", "start": 1, "end": 1, "location": "line 1"}]}
+        self.db.execute("INSERT INTO evidence_findings VALUES ('saved','chunk',0,?,'gemini','test')", (json.dumps(payload),))
+        self.model.invoke.side_effect = [
+            call("search_case_graph", query="Hale Maritime"),
+            call("propose_graph_update", source="F1", fact=payload["text"]),
+            AIMessage(content="The saved carrier finding is supported."),
+        ]
+        card = self.turn("chat:send", message="Investigate this shipment.")
+        self.assertIsNotNone(card, [str(c.args[0][-1].content)[:240] for c in self.model.invoke.call_args_list])
+        self.turn_id = card["turn"]
+        self.decide("yes", [0])
+        self.assertEqual(list(read_findings(self.db, self.case)[0]), ["saved"])
+        self.assertTrue(any(link["findingId"] == "saved" for link in self.turn()["items"]))
+
+    def test_stale_selection_does_not_approve_another_change(self):
+        card = self.offer()
+        self.decide("select", [1])
+        response = updates.decide(self.data, self.chat, dict(self.request, turn=self.turn_id, token=card["token"],
+                                  decision="yes", selected=[0]))
+        self.assertIn("notice", response)
+        self.assertFalse(read_findings(self.db, self.case)[0])
+
+    def test_concurrent_import_requires_review_only_when_additions_change(self):
+        self.offer()
+        # A concurrent graph writer published one of the required endpoints.
+        row = self.db.execute("SELECT payload FROM chat_graph_cards").fetchone()
+        first = json.loads(row[0])[0]
+        updates.add_finding(self.db, first)
+        current = updates.with_sources(load_saved_graph(self.data, self.case), [first["items"][0]], [])
+        current["revision"] = 1
+        updates.store_pending(self.db, self.case, None, current)
+        updates.finish_publication(self.db, self.data, self.case, {}, lambda *_: None)
+        self.assertIn("notice", self.decide("yes", [0]))
+        self.assertEqual(len(self.turn()["items"][0]["changes"]), 2)
+        self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 1)
+        self.decide("yes", [0])
+        self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 2)
+
+    def test_ambiguous_identity_and_duplicate_links(self):
+        self.offer()
+        proposal = json.loads(self.db.execute("SELECT payload FROM chat_graph_cards").fetchone()[0])[0]
+        a, b, edge = proposal["items"]
+        graph = {"caseId": self.case, "nodes": [a, {**a, "id": "other"}, b], "relationships": []}
+        with self.assertRaises(ChatError):
+            updates.resolve(graph, proposal["finding"])
+        graph["nodes"] = [a, b]
+        graph["relationships"] = [edge]
+        self.assertIsNone(updates.resolve(graph, proposal["finding"]))
+
+    def test_unknown_source_outside_range_and_unsupported_names(self):
+        self.model.invoke.side_effect = [
+            call("propose_graph_update", source="E1", fact="No read."),
+            call("read_evidence", id=self.eid, start=1, end=1),
+            call("propose_graph_update", source="E1", start=2, end=2, fact="Unseen line."),
+            call("propose_graph_update", source="E1", subject="Absent Name", fact="No support."),
+            AIMessage(content="I could not verify that."),
+        ]
+        self.assertIsNone(self.turn("chat:send", message="Check the source."))
+        self.assertFalse(read_findings(self.db, self.case)[0])
+
+    def test_forged_approval_does_not_cross_chats_or_cases(self):
+        card = self.offer()
+        for other, case in [(str(uuid4()), self.case), (self.chat, str(uuid4()))]:
+            result = updates.decide(self.data, other, dict(self.request, caseId=case, turn=self.turn_id,
+                                    decision="yes", token=card["token"], selected=[0]))
+            self.assertFalse(result)
+        self.assertEqual(self.turn(), card)
+        self.assertFalse(read_findings(self.db, self.case)[0])
+
+    def test_unavailable_evidence_blocks_publication(self):
+        self.offer()
+        self.db.execute("INSERT INTO pending_evidence_removals VALUES (?)", (self.eid,))
+        self.assertIn("notice", self.decide("yes", [0]))
+        self.assertFalse(read_findings(self.db, self.case)[0])
+        self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 0)
+
+    def test_no_proposal_for_uncertain_or_uninspected_support(self):
+        self.model.invoke.side_effect = [
+            call("read_evidence", id=self.eid, start=1, end=1),
+            call("propose_graph_update", source="E1", fact="A different order 999 was fulfilled."),
+            call("propose_graph_update", source="E1", fact="Hale Maritime disputed S-104."),
+            AIMessage(content="No direct support."),
+        ]
+        self.assertIsNone(self.turn("chat:send", message="Check order 999."))
+
+    def test_same_change_in_two_chats_publishes_only_once(self):
+        first = self.chat
+        pending = self.offer()
+        self.chat = str(uuid4())
+        self.path = self.directory / ("chat-" + self.chat + ".sqlite")
+        self.db.execute("INSERT INTO case_chats VALUES (?,?,0)", (self.chat, self.case))
+        self.offer()
+        self.decide("yes", [0])
+        self.chat = first
+        self.path = self.directory / "chat.sqlite"
+        self.turn_id = pending["turn"]
+        self.assertIn("notice", self.decide("yes", [0]))
+        self.assertEqual(self.turn()["items"], [])
+        self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 1)
+
+    def test_second_send_failure_still_dismisses_before_model_runs(self):
+        self.offer()
+        def fail(*_):
+            self.assertFalse(updates.cards(self.data, self.chat))
+            raise ChatError("Synthetic network failure.")
+        self.model.invoke.side_effect = fail
+        with self.assertRaises(ChatError):
+            self.turn("chat:send", message="Next question.")
+        self.assertIsNone(self.turn())

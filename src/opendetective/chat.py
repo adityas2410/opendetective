@@ -422,6 +422,9 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
 
     # The worker owns a single active turn. Keep raw excerpts and tool messages
     # outside SQLite. Only the draft, final transcript and source records persist.
+    from .chat_updates import cards, dismiss, save_card
+    data = path.parent.parent.parent
+    enable_updates = request.get("graphUpdates", False)
     tools = TurnTools(path.parent, request, catalog, env_file, report)
     current = []
     bound = None
@@ -537,6 +540,9 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
         if tools.searches or "[[G" in text or "[[g" in text:
             text, references = bind_links(text, tools.graph_refs, state["checked"], tools.link_audit)
         reply = cited_reply(text, state["checked"], prior)
+        if enable_updates and tools.proposals and not state["stop"]:
+            save_card(data, chat_id, state["turn_id"], tools.proposals)
+            reply.additional_kwargs["graphTurn"] = state["turn_id"]
         if tools.searches:
             reply.content, references = evidence_navigation(
                 reply.text, reply.additional_kwargs["citations"], tools.graph_refs, references, tools.link_audit)
@@ -620,6 +626,8 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
                 mentions = list(dict.fromkeys(request.get("mentions", [])))
                 if any(evidence_id not in catalog for evidence_id in mentions):
                     raise ChatError("An evidence file is no longer available in this case.")
+                if enable_updates:
+                    dismiss(data, chat_id)
                 graph.invoke({
                     "requested_provider": provider, "requested_model": request["model"],
                     "draft": request["message"], "turn_id": turn_id,
@@ -634,4 +642,10 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
         "model": saved_model if is_chat_model(saved_provider, saved_model) else "",
         "messages": [transcript_message(message) for message in values.get("messages", [])],
     }
+    if enable_updates:
+        updates = cards(data, chat_id)
+        for message, entry in zip(values.get("messages", []), conversation["messages"]):
+            turn = message.additional_kwargs.get("graphTurn")
+            if turn in updates:
+                entry["graphCard"] = updates[turn]
     return conversation
