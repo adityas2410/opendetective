@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('evidenceProcessing', {
 
 contextBridge.exposeInMainWorld('knowledgeGraph', {
   load: (caseId) => ipcRenderer.invoke('graph:load', caseId),
+  checkpoints: (caseId, request) => ipcRenderer.invoke('graph:checkpoints', caseId, request),
   retryCleanup: (caseId) => ipcRenderer.invoke('graph:retry-cleanup', caseId),
   onUpdate: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, update: GraphUpdate) => listener(update);

@@ -93,3 +93,50 @@ class CheckpointTests(unittest.TestCase):
             self.save(1)
         self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 2)
         self.assertEqual(len(self.act()["entries"]), 1)
+
+    def driver(self):
+        driver = MagicMock()
+        self.enterContext(patch("opendetective.processing_workflow.graph_connection", return_value=(driver, "test")))
+        return driver.session.return_value.__enter__.return_value
+
+    def test_restore_preserves_current_on_request_and_moves_head(self):
+        session = self.driver()
+        old = self.save()
+        self.publish(2, [self.first, self.add("New file")])
+        for version, mode in [(1, "discard"), (2, "clean"), (2, "cancel")]:
+            with self.assertRaises(GraphError):
+                self.act("restore", checkpointId=old, revision=version, choice=mode)
+        session.execute_write.assert_not_called()
+        result = self.act("restore", checkpointId=old, revision=2, choice="save", name="Before restore")
+        self.assertEqual(result["graphUpdated"]["revision"], 3)
+        current = load_saved_graph(self.data, self.case)
+        self.assertEqual(current, session.execute_write.call_args.args[2])
+        self.assertEqual(len(current["nodes"]), 1)
+        self.assertEqual(len(result["entries"]), 2)
+        self.assertEqual(result["entries"][1]["baseRevision"], 3)
+        self.act("restore", checkpointId=result["entries"][0]["id"], revision=3, choice="clean")
+        self.assertEqual(len(load_saved_graph(self.data, self.case)["nodes"]), 2)
+        self.assertEqual(len(self.act()["entries"]), 2)
+
+    def test_interrupted_restore_is_retryable_without_an_extra_copy(self):
+        session = self.driver()
+        old = self.save()
+        self.publish(2, [self.first, self.add("New file")])
+        session.execute_write.side_effect = [GraphError("offline"), None]
+        with self.assertRaises(GraphError):
+            self.act("restore", checkpointId=old, revision=2, choice="save")
+        self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 2)
+        self.assertEqual(len(self.act()["entries"]), 2)
+        self.act("restore", checkpointId=old, revision=2, choice="save")
+        self.assertEqual(len(self.act()["entries"]), 2)
+        self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 3)
+
+    def test_deleted_or_modified_support_cannot_restore(self):
+        key = self.save()
+        self.db.execute("DELETE FROM evidence_findings WHERE id=?", (self.first,))
+        with self.assertRaises(GraphError):
+            self.act("restore", checkpointId=key, revision=1, choice="discard")
+        self.act("delete", checkpointId=key)
+        with self.assertRaises(GraphError):
+            self.act("restore", checkpointId=key, revision=1, choice="discard")
+        self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 1)

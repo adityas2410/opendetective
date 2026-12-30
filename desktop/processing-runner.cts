@@ -99,7 +99,7 @@ export function createProcessingRunner(store: Store, projectDirectory: string, d
   return {
     schedule,
     busy: () => running || paused > 0,
-    async publishChatUpdate<T>(caseId: string, apply: () => Promise<T>) {
+    async publishGraphUpdate<T>(caseId: string, apply: () => Promise<T>) {
       // Serialize the read/check/publish cycle with imports and cleanup, including retries.
       if (current?.caseId === caseId || cleanupCase === caseId || paused || stopped) {
         throw new Error('Wait for evidence processing to finish and retry the graph update.');

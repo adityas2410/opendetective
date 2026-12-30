@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from .graph import GraphError, load_saved_graph, read_findings, validate_graph
-from .processing_workflow import connect, publication, transaction
+from .processing_workflow import connect, publication, store_pending, finish_publication, transaction
 
 
 def initialize(db):
@@ -14,7 +14,7 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS graph_checkpoints (
             id TEXT PRIMARY KEY, caseId TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
             name TEXT NOT NULL, created TEXT NOT NULL, baseRevision INTEGER NOT NULL,
-            sources TEXT NOT NULL, snapshot TEXT NOT NULL, UNIQUE(caseId,name)
+            sources TEXT NOT NULL, snapshot TEXT NOT NULL, restoring INTEGER, UNIQUE(caseId,name)
         );
         CREATE TRIGGER IF NOT EXISTS drop_dependent_checkpoints BEFORE DELETE ON evidence
         BEGIN
@@ -50,7 +50,7 @@ def prune_missing(db, directory, case):
 
 def list_saved(db, case):
     return [dict(row) for row in db.execute("""
-        SELECT id,name,created,baseRevision FROM graph_checkpoints
+        SELECT id,name,created,baseRevision,restoring FROM graph_checkpoints
         WHERE caseId=? ORDER BY created DESC,rowid DESC""", (case,))]
 
 
@@ -80,7 +80,7 @@ def save(db, directory, graph, name):
     while label.casefold() in taken:
         suffix += 1
         label = f"{base[:110]} ({suffix})"
-    db.execute("""INSERT INTO graph_checkpoints VALUES (?,?,?,?,?,?,?)""",
+    db.execute("""INSERT INTO graph_checkpoints VALUES (?,?,?,?,?,?,?,NULL)""",
                (str(uuid4()), case, label, stamp.isoformat(), graph["revision"],
                 json.dumps(refs), json.dumps(graph, ensure_ascii=False)))
 
@@ -96,6 +96,31 @@ def read_snapshot(db, case, key):
     return graph
 
 
+def stage_restore(db, data, case, request):
+    key = request.get("checkpointId")
+    restored = read_snapshot(db, case, key)
+    prior = publication(db, case)
+    if prior["pendingJson"]:
+        retry = db.execute("SELECT restoring FROM graph_checkpoints WHERE caseId=? AND id=?", (case, key)).fetchone()
+        restored["revision"] = prior["revision"] + 1
+        if retry[0] == restored["revision"] and json.loads(prior["pendingJson"]) == restored:
+            return
+        raise GraphError("Finish the pending publication before restoring.")
+    graph = current(db, data, case, request.get("revision"))
+    choice = request.get("choice")
+    if choice == "save":
+        save(db, data / "evidence" / case, graph, request.get("name", ""))
+    elif choice != "discard":
+        if choice != "clean" or not any(item["baseRevision"] == graph["revision"] for item in list_saved(db, case)):
+            raise GraphError("Save or discard the current changes before switching checkpoints.")
+    # A restore moves the working graph forward by one publication revision.
+    # Existing graph work will rebase on that revision when imports resume.
+    restored["revision"] = graph["revision"] + 1
+    store_pending(db, case, None, restored)
+    db.execute("UPDATE graph_checkpoints SET restoring=? WHERE caseId=? AND id=?",
+               (restored["revision"], case, key))
+
+
 def checkpoints(data, case, request):
     directory = data / "evidence" / case
     action = request["action"]
@@ -109,14 +134,26 @@ def checkpoints(data, case, request):
             if db.execute("SELECT 1 FROM graph_checkpoints WHERE caseId=?", (case,)).fetchone():
                 prune_missing(db, directory, case)
         with transaction(db):
+            # A restarted import may have finished a previously staged restore.
+            db.execute("""UPDATE graph_checkpoints SET baseRevision=restoring,restoring=NULL
+                          WHERE caseId=? AND restoring<=?""", (case, publication(db, case)["revision"]))
             result = {}
             if action == "save":
                 save(db, directory, current(db, data, case, request.get("revision")), request.get("name", ""))
             elif action == "preview":
                 result["preview"] = read_snapshot(db, case, key)
+            elif action == "restore":
+                stage_restore(db, data, case, request)
             elif action == "delete":
+                if db.execute("SELECT 1 FROM graph_checkpoints WHERE caseId=? AND id=? AND restoring IS NOT NULL",
+                              (case, key)).fetchone():
+                    raise GraphError("Finish restoring this checkpoint before deleting it.")
                 db.execute("DELETE FROM graph_checkpoints WHERE caseId=? AND id=?", (case, key))
             elif action != "list":
                 raise GraphError("Unknown checkpoint action.")
-            result["entries"] = list_saved(db, case)
+        if action == "restore":
+            finish_publication(db, data, case, request.get("graphDatabase"), result.update)
+            db.execute("""UPDATE graph_checkpoints SET baseRevision=restoring,restoring=NULL
+                          WHERE caseId=? AND id=? AND restoring IS NOT NULL""", (case, key))
+        result["entries"] = list_saved(db, case)
         return result

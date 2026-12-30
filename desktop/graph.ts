@@ -89,7 +89,30 @@ export interface GraphDatabaseApi {
   onChange(listener: (status: GraphDatabaseStatus) => void): () => void;
 }
 
+export interface GraphCheckpoint {
+  id: string;
+  name: string;
+  created: string;
+  baseRevision: number;
+  restoring: number | null;
+}
+
+export interface CheckpointRequest {
+  action: 'list' | 'save' | 'preview' | 'delete' | 'restore';
+  name?: string;
+  checkpointId?: string;
+  revision?: number;
+  choice?: 'save' | 'discard' | 'clean';
+}
+
+export interface CheckpointResult {
+  entries: GraphCheckpoint[];
+  preview?: CaseGraph;
+  graphUpdated?: GraphUpdate;
+}
+
 export interface GraphApi {
+  checkpoints(caseId: string, request: CheckpointRequest): Promise<CheckpointResult>;
   load(caseId: string): Promise<GraphSnapshot>;
   retryCleanup(caseId: string): Promise<void>;
   onUpdate(listener: (update: GraphUpdate) => void): () => void;

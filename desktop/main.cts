@@ -14,7 +14,7 @@ import { createDiagnosticsStore } from './diagnostics-store.cjs';
 import type { DiagnosticFilter } from './processing.js';
 import { createProcessingRunner } from './processing-runner.cjs';
 import { createGraphDatabase } from './graph-database.cjs';
-import type { GraphConnection, GraphSnapshot, GraphUpdate } from './graph.js';
+import type { CheckpointResult, CheckpointRequest, GraphConnection, GraphSnapshot, GraphUpdate } from './graph.js';
 import { workspaceWindows } from './csv-sandbox.cjs';
 import { providers, type CustomEndpoint, type Provider, type ProviderSettings } from './providers.js';
 import type { ChatProgress, ChatProgressEvent, Conversation } from './chat.js';
@@ -358,6 +358,24 @@ void app.whenReady().then(() => {
     const snapshot = await graphRequest('graph:load', { caseId }) as GraphSnapshot;
     return { ...snapshot, cleanupPending: processingStore.cleanupPending(caseId), cleanupError: processingStore.cleanupError(caseId) ?? undefined };
   });
+  ipcMain.handle('graph:checkpoints', async (_event, caseId: unknown, input: CheckpointRequest) => {
+    requireCase(caseId);
+    if (!requestPython || !processingRunner) throw new Error('Checkpoints require the development build.');
+    if (!input || !['list', 'save', 'restore', 'preview', 'delete'].includes(input.action) ||
+        (input.checkpointId !== undefined && typeof input.checkpointId !== 'string')) {
+      throw new Error('Invalid checkpoint request.');
+    }
+    const invoke = requestPython;
+    const run = async () => {
+      const graphDatabaseConfig = input.action === 'restore' ? await graphDatabase.connection() : undefined;
+      return await invoke('graph:checkpoints', { caseId, action: input.action, checkpointId: input.checkpointId,
+        name: input.name, choice: input.choice, revision: input.revision, graphDatabase: graphDatabaseConfig },
+        120_000) as CheckpointResult;
+    };
+    const result = input.action === 'restore' ? await processingRunner.publishGraphUpdate(caseId, run) : await run();
+    if (result.graphUpdated) notifyGraph(result.graphUpdated);
+    return result;
+  });
   ipcMain.handle('graph:retry-cleanup', (_event, caseId: unknown) => {
     requireCase(caseId); processingStore.retryCleanup(caseId); processingRunner?.schedule();
   });
@@ -480,7 +498,7 @@ void app.whenReady().then(() => {
     };
     let result;
     try {
-      result = decision === 'yes' ? await processingRunner.publishChatUpdate(caseId, decide) : await decide();
+      result = decision === 'yes' ? await processingRunner.publishGraphUpdate(caseId, decide) : await decide();
       if (result.graphUpdated) notifyGraph(result.graphUpdated);
     } finally { chatRequests.delete(chatId); }
     return { ...await chat('chat:load', caseId, chatId), notice: result.notice };
