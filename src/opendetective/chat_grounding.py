@@ -133,6 +133,23 @@ def prose_lines(text):
         yield bool(fence or boundary), line
 
 
+def separate_saved_links(text, links):
+    """Repair version 1 display text without changing checkpoints or inline links."""
+    def separate(match):
+        item = links.get(match[1])
+        if not item:
+            return match[0]
+        context = item["context"]
+        if item["kind"] == "relationship":
+            context = context.rpartition(" · ")[2]
+        tail = match[2]
+        if not context or not tail.startswith(context + " ") or not tail[len(context):].strip():
+            return match[0]
+        return match[0].removesuffix(tail) + context + "  \n" + tail[len(context):].lstrip()
+
+    return re.sub(r"(?m)^\[[^\]\n]+\]\(#(G\d+)\) · ([^\n]+)", separate, text)
+
+
 def evidence_navigation(text, citations, offered, existing, audit):
     """Decorate a rendered reply. Leave the model history and all source links intact."""
     if not citations or not offered or not text:
@@ -161,7 +178,7 @@ def evidence_navigation(text, citations, offered, existing, audit):
         audit.append({"ref": ref, "reason": "citation-navigation", "id": source["id"],
                       "location": source.get("location")})
 
-    def decorate(claim, group, refs):
+    def decorate(claim, group, refs, continues):
         plain = re.sub(r"\[([^\]]+)\]\(#G\d+\)", r"\1", claim)
         folded = plain.casefold()
         choices = defaultdict(list)
@@ -227,6 +244,8 @@ def evidence_navigation(text, citations, offered, existing, audit):
                 buttons.append(f"[{label}](#{ref})" + (" · " + context if context else ""))
         if buttons:
             group += "  \n" + "  \n".join(buttons)
+            if continues:
+                group += "  \n"
         return claim + group
 
     def line_links(line):
@@ -241,8 +260,15 @@ def evidence_navigation(text, citations, offered, existing, audit):
                 j += 1
             scope = [tokens[m[0]][0] for m in matches[i:j + 1] if len(tokens[m[0]]) == 1]
             end = matches[j].end()
-            parts.append(decorate(line[cursor:match.start()], line[match.start():end], scope))
+            # Keep sentence punctuation with the file citations, before the graph buttons.
+            while end < len(line) and line[end] in ".!?;,:":
+                end += 1
+            parts.append(decorate(line[cursor:match.start()], line[match.start():end], scope,
+                                  bool(line[end:].strip())))
             cursor = end
+            if parts[-1].endswith("\n"):
+                while cursor < len(line) and line[cursor] in " \t":
+                    cursor += 1
         return "".join(parts) + line[cursor:]
 
     # Keep code examples literal.

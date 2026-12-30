@@ -108,6 +108,24 @@ class EvidenceNavigationTests(unittest.TestCase):
     def render(self, body, *citations):
         return evidence_navigation(body, citations, self.targets, {}, [])
 
+    def test_next_sentence_starts_below_graph_links(self):
+        claim = "Acme paid Delta (Payments.csv, row 2)."
+        body, _ = self.render(claim + " Another payment followed (Payments.csv, row 3).", self.two, self.three)
+        self.assertTrue(body.startswith(claim + "  \n"))
+        self.assertIn(" · row 2  \nAnother payment followed", body)
+        self.assertTrue(body.endswith(" · row 3"))
+
+    def test_reopen_repairs_only_generated_graph_lines(self):
+        from langchain_core.messages import AIMessage
+        from opendetective.chat import transcript_message
+        text = "Acme [paid](#G3) Delta.  \n[Acme → paid → Delta](#G3) · row 2 Another claim."
+        reply = AIMessage(content=text, additional_kwargs={
+            "graphAudit": {"navigationVersion": 1}, "citations": [self.two],
+            "graphLinks": {"G3": dict(self.targets["G3"], context="Payments.csv · row 2")}})
+        entry = transcript_message(reply)
+        self.assertEqual(entry["text"], text.replace("row 2 Another", "row 2  \nAnother"))
+        self.assertEqual(reply.text, text)
+
     def test_ordinary_prose_with_citations_does_not_need_model_handles(self):
         body = "Acme shipped (Carrier.csv, row 2). Acme occupied the site (Lease.pdf, page 1)."
         result, links = self.render(body, self.lease, self.ship)
