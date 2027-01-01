@@ -287,6 +287,13 @@ app.whenReady().then(async () => {
   await until(() => button('Checkpoint'), 'checkpoint action');
   await until(() => button('Save checkpoint'), 'save working graph');
   await until(() => run("!!document.querySelector('.checkpoint-row .checkpoint-entry')"), 'saved copy listed');
+  await until(() => button('Checkpoint'), 'save the same revision again');
+  await until(() => button('Save checkpoint'), 'confirm duplicate save');
+  await until(() => run("document.querySelectorAll('.checkpoint-row').length === 2"), 'both copies listed');
+  assert(await run(`[...document.querySelectorAll('.checkpoint-row')].every(row =>
+    row.querySelector('small:last-child').textContent === 'Current' &&
+    row.querySelector('.graph-actions button').disabled &&
+    !row.querySelector('.graph-actions button:last-child').disabled)`));
   await run("document.querySelector('.checkpoint-row .checkpoint-entry').click()");
   await until(async () => (await body()).includes('Back to current'), 'preview in the graph canvas');
   assert.equal(JSON.parse(readFileSync(join(profile,'evidence',record.id,'graph.json'))).revision, 4);
@@ -294,7 +301,12 @@ app.whenReady().then(async () => {
   await until(() => button('Delete'), 'delete checkpoint');
   await until(() => run("!!document.querySelector('.checkpoint-dialog[open]')"), 'confirm checkpoint deletion');
   await run("document.querySelector('.checkpoint-dialog .danger').click()");
-  await until(() => snapshots.size === 0, 'delete selected copy');
+  await until(() => run("document.querySelectorAll('.checkpoint-row').length === 1"), 'keep the other copy');
+  assert.equal(snapshots.size, 1);
+  assert(await button('Delete'));
+  await until(() => run("!!document.querySelector('.checkpoint-dialog[open]')"), 'confirm last copy deletion');
+  await run("document.querySelector('.checkpoint-dialog .danger').click()");
+  await until(() => snapshots.size === 0, 'delete last copy');
   await run("document.querySelector('.graph-toolbar [aria-expanded]').click()");
   assert.doesNotMatch(await body(), /Refresh graph/);
   assert(await button('Evidence'));

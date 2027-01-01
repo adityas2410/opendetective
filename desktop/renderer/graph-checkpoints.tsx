@@ -26,7 +26,8 @@ export function GraphCheckpoints({ caseId, revision, visible, refresh, preview, 
   const [busy, setBusy] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
   const sequence = useRef(0);
-  const current = entries.find(item => item.baseRevision === revision);
+  const isCurrent = (item: GraphCheckpoint) => item.baseRevision === revision;
+  const current = entries.find(isCurrent);
   const applying = entries.find(item => item.restoring);
   const target = prompt && 'entry' in prompt ? prompt.entry : undefined;
   const switching = prompt?.action === 'restore';
@@ -117,10 +118,10 @@ export function GraphCheckpoints({ caseId, revision, visible, refresh, preview, 
           <button className="checkpoint-entry" disabled={busy} aria-pressed={preview?.entry.id === entry.id}
             onClick={() => void perform({ action: 'preview', checkpointId: entry.id })}>
             {entry.name}<small>{date(entry)}</small>
-            {entry.id === current?.id && <small>Current</small>}
+            {isCurrent(entry) && <small>Current</small>}
           </button>
           <div className="graph-actions">
-            <button className="secondary" disabled={busy || !!applying || current?.id === entry.id}
+            <button className="secondary" disabled={busy || !!applying || isCurrent(entry)}
               onClick={() => ask({ action: 'restore', entry })}>Restore</button>
             <button className="secondary" disabled={busy || !!entry.restoring}
               onClick={() => ask({ action: 'delete', entry })}>Delete</button>
