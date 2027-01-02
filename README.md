@@ -56,6 +56,8 @@ When Case Chat finds a new fact or connection, an **Update graph?** card can app
 
 Choose **No** or send another message in the same chat to dismiss the proposal. Drafting a message, switching chats and reopening the case preserve your choices. If new evidence changes the proposed edit, review the revised card. Permission to share evidence with a provider is separate from permission to update the graph.
 
+To check why a card appeared or was skipped, open **Diagnostics** and select **All events** and **Chat**. Expand **graph proposal** for the turn. The event shows how many proposals the agent tried before the final check, any validation codes, how many findings qualified and how many blue links the app generated. For example, `already_present` means the graph already contains the change. `no_decision` means the model returned neither a proposal nor a recognized reason. The event stores counts and reason codes only, alongside the turn identifier.
+
 Click an underlined name or relationship in a Case Chat answer to open it in **Graph**. A name centers the selected node. A relationship highlights the connection and both endpoints. The details panel shows direction, findings and original citations. Hover over the link to see the supporting filename when names repeat. If a graph update removes the item, use the file citations in the answer to check the original evidence.
 
 When Chat reads a group of rows and then rereads one of them, both citations can lead to the same graph item. Reopening a saved answer can recover these links from its local search record.

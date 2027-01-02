@@ -224,7 +224,7 @@ void app.whenReady().then(() => {
   async function providerConnection(provider: Provider) {
     if (provider !== 'custom') {
       if (providerStore.disabled(provider)) {
-        throw new Error('Add an API key in Settings → API providers.');
+        throw new Error('Add an API key in Settings â†’ API providers.');
       }
       return { apiKey: await providerStore.key(provider) };
     }
@@ -301,12 +301,12 @@ void app.whenReady().then(() => {
 
   async function requireImportConfiguration(caseId: string) {
     if (processingStore.hasEarlierProcessing(caseId)) throw new Error('Create a fresh case for the automatic evidence and graph workflow.');
-    if (graphDatabase.status().state !== 'ready') throw new Error('Connect a graph database in Settings → Graph database before importing evidence.');
+    if (graphDatabase.status().state !== 'ready') throw new Error('Connect a graph database in Settings â†’ Graph database before importing evidence.');
     const configuration = processingConfiguration(caseId);
     const { provider } = configuration;
     if (!processingRunner) throw new Error('Evidence processing is available in the development build.');
     if (provider !== 'ollama') await providerConnection(provider);
-      if (providerStore.disabled(provider)) throw new Error('Connect the case provider in Settings → API providers before importing evidence.');
+      if (providerStore.disabled(provider)) throw new Error('Connect the case provider in Settings â†’ API providers before importing evidence.');
     return configuration;
   }
   ipcMain.handle('providers:status', async (): Promise<ProviderSettings> => {
@@ -447,7 +447,13 @@ void app.whenReady().then(() => {
     try {
       // One send can now run the whole evidence loop, including up to 15 model calls.
       const result = await (turn?.worker ?? requestPython)(method, { caseId, chatId, ...params, catalog, graphUpdates: true },
-        method === 'chat:send' ? 900_000 : undefined, onProgress) as Conversation;
+        method === 'chat:send' ? 900_000 : undefined, onProgress) as Conversation & {
+          proposalDiagnostic?: Record<string, string | number>;
+        };
+      if (turn && result.proposalDiagnostic) {
+        diagnostics.record('Chat', 'graph.proposal', { turnId: turn.turnId, ...result.proposalDiagnostic }, caseId);
+        delete result.proposalDiagnostic;
+      }
       if (method === 'chat:send') {
         touchCase.run(new Date().toISOString(), caseId);
         notifyActivity(caseId);
