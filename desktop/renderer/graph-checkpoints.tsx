@@ -6,7 +6,7 @@ export interface Preview {
   graph: CaseGraph;
 }
 
-type Prompt = { action: 'save' } | { action: 'restore' | 'delete'; entry: GraphCheckpoint };
+type Prompt = { action: 'save' } | { action: 'restore' | 'delete' | 'rename'; entry: GraphCheckpoint };
 
 function message(error: unknown) {
   return error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
@@ -31,6 +31,9 @@ export function GraphCheckpoints({ caseId, revision, visible, refresh, preview, 
   const applying = entries.find(item => item.restoring);
   const target = prompt && 'entry' in prompt ? prompt.entry : undefined;
   const switching = prompt?.action === 'restore';
+  const renaming = prompt?.action === 'rename';
+  const revisionChanged = !renaming && reviewedRevision !== revision;
+  const previewEntry = entries.find(item => item.id === preview?.entry.id) ?? preview?.entry;
   const dirty = switching && !current && !target?.restoring;
 
   useEffect(() => {
@@ -51,7 +54,7 @@ export function GraphCheckpoints({ caseId, revision, visible, refresh, preview, 
   }, [prompt]);
 
   function ask(value: Prompt) {
-    setName('');
+    setName(value.action === 'rename' ? value.entry.name : '');
     setFailure('');
     setReviewedRevision(revision);
     setPrompt(value);
@@ -69,7 +72,7 @@ export function GraphCheckpoints({ caseId, revision, visible, refresh, preview, 
       if (result.preview) {
         const entry = result.entries.find(row => row.id === request.checkpointId);
         if (entry) onPreview({ entry, graph: result.preview });
-      } else if (request.action === 'restore' || request.checkpointId === preview?.entry.id) {
+      } else if (request.action === 'restore' || (request.action === 'delete' && request.checkpointId === preview?.entry.id)) {
         onPreview();
       }
       if (request.action === 'save') setOpen(true);
@@ -90,8 +93,8 @@ export function GraphCheckpoints({ caseId, revision, visible, refresh, preview, 
   return <>
     <div className="graph-toolbar">
       <div className="checkpoint-status">
-        <strong>{preview ? 'Preview · ' + preview.entry.name : 'Current'}</strong>
-        <p className="muted">{preview ? date(preview.entry) + ' · Read only' :
+        <strong>{previewEntry ? 'Preview · ' + previewEntry.name : 'Current'}</strong>
+        <p className="muted">{previewEntry ? date(previewEntry) + ' · Read only' :
           current ? current.name : entries.length ? 'Changes since checkpoint' : 'No saved checkpoints'}</p>
         {summary}
       </div>
@@ -124,6 +127,8 @@ export function GraphCheckpoints({ caseId, revision, visible, refresh, preview, 
             <button className="secondary" disabled={busy || !!applying || isCurrent(entry)}
               onClick={() => ask({ action: 'restore', entry })}>Restore</button>
             <button className="secondary" disabled={busy || !!entry.restoring}
+              onClick={() => ask({ action: 'rename', entry })}>Rename</button>
+            <button className="secondary" disabled={busy || !!entry.restoring}
               onClick={() => ask({ action: 'delete', entry })}>Delete</button>
           </div>
         </div>)}
@@ -131,23 +136,26 @@ export function GraphCheckpoints({ caseId, revision, visible, refresh, preview, 
     </div>
     <dialog className="remove-dialog checkpoint-dialog" ref={modal} aria-labelledby="checkpoint-title"
       onCancel={event => { event.preventDefault(); if (!busy) setPrompt(undefined); }}>
-      <h2 id="checkpoint-title">{switching ? 'Restore checkpoint?' : target ? 'Delete checkpoint?' : 'Save checkpoint'}</h2>
-      {target && <p><strong>{target.name}</strong><br />{date(target)}</p>}
+      <h2 id="checkpoint-title">{renaming ? 'Rename checkpoint' : switching ? 'Restore checkpoint?' : target ? 'Delete checkpoint?' : 'Save checkpoint'}</h2>
+      {target && !renaming && <p><strong>{target.name}</strong><br />{date(target)}</p>}
       {switching && <p>{dirty ? 'The current graph has changes. Save a checkpoint first or discard those changes when the restore succeeds.' :
         'This checkpoint will become the current graph.'} Later imports and edits will build on it.</p>}
       {prompt?.action === 'delete' && <p>This permanently removes the saved copy. The current graph and evidence stay intact.</p>}
-      {(dirty || prompt?.action === 'save') && <label>Checkpoint name (optional)
-        <input value={name} maxLength={120} placeholder="Use current date and time" onChange={e => setName(e.target.value)} />
+      {(dirty || renaming || prompt?.action === 'save') && <label>
+        {renaming ? 'Checkpoint name' : 'Checkpoint name (optional)'}
+        <input value={name} maxLength={120} placeholder={renaming ? undefined : 'Use current date and time'}
+          onChange={e => setName(e.target.value)} />
       </label>}
-      {reviewedRevision !== revision && <p role="alert">The current graph changed. Cancel and review the latest graph.</p>}
+      {revisionChanged && <p role="alert">The current graph changed. Cancel and review the latest graph.</p>}
       {failure && <p role="alert">{failure}</p>}
       <div className="actions">
         <button disabled={busy} className="secondary" onClick={() => setPrompt(undefined)}>Cancel</button>
-        {dirty && <button className="danger" disabled={busy || reviewedRevision !== revision} onClick={() => void perform({
+        {dirty && <button className="danger" disabled={busy || revisionChanged} onClick={() => void perform({
           action: 'restore', choice: 'discard', checkpointId: target?.id })}>Discard and restore</button>}
-        {prompt && <button className={prompt.action === 'delete' ? 'danger' : 'primary'} disabled={busy || reviewedRevision !== revision}
+        {prompt && <button className={prompt.action === 'delete' ? 'danger' : 'primary'}
+          disabled={busy || revisionChanged || (renaming && !name.trim())}
           onClick={() => void perform({ action: prompt.action, checkpointId: target?.id, choice: dirty ? 'save' : 'clean' })}>
-          {busy ? 'Working…' : switching ? dirty ? 'Save and restore' : 'Restore' : target ? 'Delete' : 'Save checkpoint'}
+          {busy ? 'Working…' : switching ? dirty ? 'Save and restore' : 'Restore' : renaming ? 'Save name' : target ? 'Delete' : 'Save checkpoint'}
         </button>}
       </div>
     </dialog>

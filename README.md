@@ -103,6 +103,8 @@ Open **View Graph Data** to search names, connections, findings and sources. Fil
 
 In **Knowledge Graph**, choose **Checkpoint** to save the current graph locally. Enter a name or leave it blank to use the date and time. Only a manual save creates a checkpoint. Imports and Chat updates change the working graph in place.
 
+In **Checkpoints**, choose **Rename** beside a saved copy, edit its name and select **Save name**. Use a unique name within the case, up to 120 characters. You can rename a checkpoint while previewing it.
+
 Open **Checkpoints** and select a name to inspect the saved graph on the same canvas. You can follow citations and open **View Graph Data** during preview. Choose **Back to current** to see the latest working graph.
 
 Choose **Restore** to make a saved graph current. If the working graph has changed, choose **Save and restore**, **Discard and restore** or **Cancel**. Later updates build on the restored graph. Evidence files and other checkpoints stay in the case. If publication is interrupted, use **Retry restore**.

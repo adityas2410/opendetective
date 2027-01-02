@@ -145,6 +145,7 @@ mock.startPythonWorker = () => {
         snapshots.set(id, { id, name: params.name || 'Test checkpoint', created: new Date().toISOString(),
           baseRevision: graph.revision, restoring: null, graph });
       }
+      if (params.action === 'rename') snapshots.get(params.checkpointId).name = params.name.trim();
       if (params.action === 'delete') snapshots.delete(params.checkpointId);
       return { entries: [...snapshots.values()].map(({graph, ...record}) => record),
         preview: params.action === 'preview' ? snapshots.get(params.checkpointId).graph : undefined };
@@ -310,7 +311,18 @@ app.whenReady().then(async () => {
   await run("document.querySelector('.checkpoint-row .checkpoint-entry').click()");
   await until(async () => (await body()).includes('Back to current'), 'preview in the graph canvas');
   assert.equal(JSON.parse(readFileSync(join(profile,'evidence',record.id,'graph.json'))).revision, 4);
+  assert(await button('Rename'));
+  await until(() => run("document.querySelector('.checkpoint-dialog input')?.value === 'Test checkpoint'"), 'existing name');
+  await run(`(() => {
+    const input = document.querySelector('.checkpoint-dialog input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'First import');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  assert(await button('Save name'));
+  await until(() => run("document.querySelector('.checkpoint-status strong').textContent.endsWith('First import')"), 'renamed preview');
+  assert.equal(snapshots.size, 2);
   assert(await button('Back to current'));
+  await until(() => run("document.querySelector('.checkpoint-status p').textContent === 'First import'"), 'renamed current checkpoint');
   await until(() => button('Delete'), 'delete checkpoint');
   await until(() => run("!!document.querySelector('.checkpoint-dialog[open]')"), 'confirm checkpoint deletion');
   await run("document.querySelector('.checkpoint-dialog .danger').click()");
