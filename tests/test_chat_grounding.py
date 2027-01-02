@@ -108,6 +108,20 @@ class EvidenceNavigationTests(unittest.TestCase):
     def render(self, body, *citations):
         return evidence_navigation(body, citations, self.targets, {}, [])
 
+    def test_overlapping_reads_preserve_row_links_on_reopen(self):
+        from langchain_core.messages import AIMessage
+        from opendetective.chat import transcript_message
+        rows = [self.two, self.three, citation("Payments.csv", 2), citation("Payments.csv", 3)]
+        body = "Acme paid Delta (Payments.csv, row 2).\nAcme paid Delta (Payments.csv, row 3)."
+        rendered, links = self.render(body, *rows)
+        self.assertEqual(set(links), {"G3", "G4"})
+        saved = AIMessage(content=body, additional_kwargs={"citations": rows,
+            "graphAudit": {"navigationVersion": 3, "offered": self.targets}})
+        self.assertEqual(transcript_message(saved)["text"], rendered)
+        self.assertEqual(saved.text, body)
+        other = dict(self.two, id="different-file")
+        self.assertFalse(self.render(body, self.two, other)[1])
+
     def test_next_sentence_starts_below_graph_links(self):
         claim = "Acme paid Delta (Payments.csv, row 2)."
         body, _ = self.render(claim + " Another payment followed (Payments.csv, row 3).", self.two, self.three)

@@ -159,12 +159,15 @@ def evidence_navigation(text, citations, offered, existing, audit):
     """Decorate a rendered reply. Leave the model history and all source links intact."""
     if not citations or not offered or not text:
         return text, existing
-    tokens = defaultdict(list)
+    tokens = defaultdict(dict)
     for citation in citations:
         name, loc = citation["name"], citation.get("location")
-        tokens["(" + name + (", " + loc if loc else "") + ")"].append(citation)
+        # Overlapping reads can display the same original row. Keep distinct
+        # file IDs and unresolved ranges ambiguous even when the prose matches.
+        identity = (citation["id"], tuple(cited_ranges(citation)) or (citation["start"], citation["end"]))
+        tokens["(" + name + (", " + loc if loc else "") + ")"][identity] = citation
         if loc:
-            tokens[name + " (" + loc + ")"].append(citation)
+            tokens[name + " (" + loc + ")"][identity] = citation
     pattern = re.compile("|".join(re.escape(t) for t in sorted(tokens, key=len, reverse=True)))
     used = dict(existing)
     seen = {item["id"] for item in used.values()}
@@ -262,7 +265,7 @@ def evidence_navigation(text, citations, offered, existing, audit):
             j = i
             while j + 1 < len(matches) and not line[matches[j].end():matches[j + 1].start()].strip(" \t,;"):
                 j += 1
-            scope = [tokens[m[0]][0] for m in matches[i:j + 1] if len(tokens[m[0]]) == 1]
+            scope = [next(iter(tokens[m[0]].values())) for m in matches[i:j + 1] if len(tokens[m[0]]) == 1]
             end = matches[j].end()
             # Keep sentence punctuation with the file citations, before the graph buttons.
             while end < len(line) and line[end] in ".!?;,:":

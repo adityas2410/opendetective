@@ -384,7 +384,8 @@ def transcript_message(message: BaseMessage) -> dict:
         recorded = message.additional_kwargs.get("graphAudit", {})
         if recorded.get("navigationVersion") in (1, 2) and entry.get("graphLinks"):
             entry["text"] = hide_saved_link_labels(entry["text"], entry["graphLinks"])
-        elif recorded.get("offered") and not recorded.get("navigationVersion"):
+        elif recorded.get("offered") and (not recorded.get("navigationVersion") or
+                                          (recorded.get("navigationVersion") == 3 and not entry.get("graphLinks"))):
             body, links = evidence_navigation(entry["text"], citations, recorded["offered"],
                                               entry.get("graphLinks", {}), [])
             if links:
@@ -548,7 +549,7 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
                 reply.text, reply.additional_kwargs["citations"], tools.graph_refs, references, tools.link_audit)
             # Local checkpoint only. Do not send the audit or stable IDs to a provider.
             reply.additional_kwargs["graphAudit"] = {
-                "navigationVersion": 3,
+                "navigationVersion": 4,
                 "offered": tools.graph_refs,
                 "decisions": tools.link_audit,
             }
