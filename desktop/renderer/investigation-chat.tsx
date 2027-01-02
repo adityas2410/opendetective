@@ -54,11 +54,16 @@ function CitationButton({ source, onOpen, children }: {
 }
 
 const graphOutcome = {
-  matched: 'Knowledge graph',
+  matched: 'Graph search',
   empty: 'No graph matches',
   unavailable: 'Knowledge graph unavailable',
   declined: 'Graph search declined',
 };
+
+function fileCountLabel(label: string, sources: EvidenceCitation[]) {
+  const count = new Set(sources.map(source => source.id)).size;
+  return count ? label + ' (' + count + (count === 1 ? ' file)' : ' files)') : label;
+}
 
 function SourceFiles({ sources, onOpen }: {
   sources: EvidenceCitation[];
@@ -120,15 +125,20 @@ function AnswerSources({ activity, onOpen, graphLinks, caseId, onOpenGraph }: {
   }
   if (!attempted && !references.size) return <p className="muted">No case search</p>;
 
+  const matches = searches.flatMap(search => search.sources);
+  const graphMatched = searches.some(search => search.graph === 'matched');
+  const savedOnly = !graphMatched && searches.some(search => search.saved);
+  const searchLabel = fileCountLabel(savedOnly ? 'Saved findings' : 'Graph search', matches);
+  const evidenceLabel = fileCountLabel('Evidence opened', files);
   const methods = [];
-  if (references.size || searches.some(search => search.graph === 'matched')) methods.push('Knowledge graph');
-  if (searches.some(search => search.saved)) methods.push('Saved findings');
-  if (files.length) methods.push('Files read (' + new Set(files.map(file => file.id)).size + ')');
+  if (matches.length || graphMatched || savedOnly) methods.push(searchLabel);
+  else if (references.size) methods.push('Graph references');
+  if (files.length) methods.push(evidenceLabel);
   if (calculations.length) methods.push('CSV calculation');
   const labels = methods.length ? ['Sources used', ...methods] : [];
   for (const search of searches) {
     const outcome = graphOutcome[search.graph];
-    if (!labels.includes(outcome)) labels.push(outcome);
+    if (search.graph !== 'matched' && !labels.includes(outcome)) labels.push(outcome);
     if (search.partial && !labels.includes('Partial coverage')) labels.push('Partial coverage');
   }
   if (!labels.length) return <p className="muted">No evidence returned</p>;
@@ -153,19 +163,21 @@ function AnswerSources({ activity, onOpen, graphLinks, caseId, onOpenGraph }: {
           ))}
         </ul>
       </section>}
-      {searches.map((search, index) => (
-        <section key={index}>
-          <h4>
+      {searches.length > 0 && <section>
+        <h4>{searchLabel}</h4>
+        {searches.map((search, index) => (
+          (searches.length > 1 || search.graph !== 'matched' || search.partial) &&
+          <div key={index}>
             {searches.length > 1 && 'Search ' + (index + 1) + ' · '}
-            {search.graph === 'matched' ? 'Knowledge graph matches' : graphOutcome[search.graph]}
-            {search.saved ? ' · Saved findings' : ' · No saved matches'}
+            {graphOutcome[search.graph]}
+            {search.saved && !savedOnly && ' · Saved findings'}
             {search.partial && ' · Partial coverage'}
-          </h4>
-          {search.sources.length > 0 && <SourceFiles sources={search.sources} onOpen={onOpen} />}
-        </section>
-      ))}
+          </div>
+        ))}
+        {matches.length > 0 && <SourceFiles sources={matches} onOpen={onOpen} />}
+      </section>}
       {files.length > 0 && <section>
-        <h4>Files read</h4>
+        <h4>{evidenceLabel}</h4>
         <SourceFiles sources={files} onOpen={onOpen} />
       </section>}
       {calculations.map((sources, index) => (

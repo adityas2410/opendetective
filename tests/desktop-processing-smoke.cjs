@@ -60,11 +60,15 @@ mock.startPythonWorker = () => {
         text: 'Synthetic reply\n\n[Inventory](#G1) [stored in](#G2) [Inventory](#G1) [Inventory](#G3) [Foreign](#G4) [Wrong](#G1)',
         graphLinks: { G1: entity, G2: { ...common, kind: 'relationship', source: entity.id, target: 'stockroom', id: 'stored-in', label: 'Stored in', from: 'Inventory', to: 'Stockroom' },
           G3: { ...entity, id: 'deleted-item', context: 'lease.pdf' }, G4: { ...entity, label: 'Foreign', caseId: 'other-case' } },
-        activity: { attempted: true, files: [{ id: params.catalog[0].id, name: 'Report.pdf', start: 2, end: 2, location: 'page 2' }],
+        activity: { attempted: true, files: [{ id: params.catalog[1].id, name: 'Report.pdf', start: 2, end: 2, location: 'page 2' }],
           searches: [{ graph: 'matched', saved: true, partial: false, sources: [2, 3, 2].map(row => ({
             id: params.catalog[0].id, name: 'Very_long_shipment_export_with_many_rows_for_wrapping.csv',
             start: row, end: row, location: 'row ' + row,
           })) },
+            { graph: 'matched', saved: false, partial: false, sources: [
+              { id: params.catalog[0].id, name: 'Very_long_shipment_export_with_many_rows_for_wrapping.csv', start: 2, end: 2, location: 'row 2' },
+              { id: params.catalog[1].id, name: 'Report.pdf', start: 2, end: 2, location: 'page 2' },
+            ] },
             { graph: 'empty', saved: false, partial: false, sources: [] }], calculations: [] }}] };
     }
     if (method === 'csv:page') return { page: params.page, total: 201, header: ['Item', 'Count'], rows: Array.from({ length: params.page === 2 ? 1 : 100 }, (_, i) => [`Row ${params.page * 100 + i + 2}`, '1']) };
@@ -420,12 +424,14 @@ app.whenReady().then(async () => {
   await until(async () => /including files you add later/.test(await body()), 'approval explains future files');
   await until(() => button('Approve chat and send'), 'single chat approval');
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
-  assert.match(await body(), /Sources used · Knowledge graph · Saved findings · Files read \(1\) · No graph matches/);
+  assert.match(await body(), /Sources used \u00b7 Graph search \(2 files\) \u00b7 Evidence opened \(1 file\) \u00b7 No graph matches/);
   await run('document.querySelector(".chat-sources summary").click()');
   assert.equal(await run('document.querySelectorAll(".chat-markdown .chat-graph-link").length'), 4);
   assert.equal(await run('document.querySelectorAll(".chat-sources .chat-graph-link").length'), 3);
   assert.deepEqual(await run('[...document.querySelectorAll(".chat-source-locations button")].map(b => b.textContent)'),
-    ['row 2', 'row 3', 'page 2']);
+    ['row 2', 'row 3', 'page 2', 'page 2']);
+  assert.deepEqual(await run('[...document.querySelectorAll(".chat-sources h4")].map(h => h.textContent)'),
+    ['Graph references', 'Graph search (2 files)', 'Evidence opened (1 file)']);
   assert.match(await body(), /Inventory → Stored in → Stockroom/);
   assert.match(await body(), /lease.pdf/);
   assert.equal(await run('document.querySelectorAll(".chat-sources button[title*=Foreign]").length'), 0);
