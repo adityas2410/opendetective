@@ -121,6 +121,28 @@ def cited_ranges(citation):
     return spans
 
 
+def answer_link_count(body, links, case_id):
+    """Count visible graph anchors, including repeated mentions of the same item."""
+    if not links:
+        return 0
+    total = 0
+    for code, line in prose_lines(body):
+        if code:
+            continue
+        for token in PROTECTED.finditer(line):
+            match = re.fullmatch(r"\[([^\]]+)\]\(#(G[1-9]\d*)\)", token[0])
+            if not match:
+                continue
+            label, handle = match.groups()
+            target = links.get(handle)
+            if not target or target.get("caseId") != case_id:
+                continue
+            if label.lower() == target["label"].lower() or (
+                    target.get("from") and target.get("to") and label == edge_label(target)):
+                total += 1
+    return total
+
+
 def prose_lines(text):
     fence = None
     for line in text.split("\n"):

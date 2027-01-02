@@ -108,6 +108,14 @@ class EvidenceNavigationTests(unittest.TestCase):
     def render(self, body, *citations):
         return evidence_navigation(body, citations, self.targets, {}, [])
 
+    def test_count_only_navigable_occurrences(self):
+        from opendetective.chat_grounding import answer_link_count
+        body = ("[Acme](#G1) [Acme](#G1) [Other](#G1) [Unknown](#G9) "
+                "`[Acme](#G1)`\n```\n[Acme](#G1)\n```")
+        body = body.replace("Acme", self.targets["G1"]["label"])
+        self.assertEqual(answer_link_count(body, self.targets, "case"), 2)
+        self.assertEqual(answer_link_count(body, self.targets, "other"), 0)
+
     def test_overlapping_reads_preserve_row_links_on_reopen(self):
         from langchain_core.messages import AIMessage
         from opendetective.chat import transcript_message

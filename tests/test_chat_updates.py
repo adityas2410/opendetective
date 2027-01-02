@@ -289,6 +289,19 @@ class UpdateTests(unittest.TestCase):
                 self.assertEqual(result["messages"][-1]["text"], "Identity unresolved.")
                 self.assertNotIn("graphCard", result["messages"][-1])
 
+    def test_diagnostic_counts_rendered_links_after_source_navigation(self):
+        hit = {"text": "Hale Maritime carried S-104.", "citations": [{"id": self.eid, "start": 1, "end": 1}],
+               "targets": [{"id": key, "kind": "entity", "label": label, "revision": 1, "findingId": "f"}
+                           for key, label in (("company", "Hale Maritime"), ("record", "S-104"), ("unused", "Other"))]}
+        with patch("opendetective.chat_tools.search_case", return_value=([hit], "")):
+            result = self.investigation([call("search_case_graph", query="shipment"),
+                call("read_evidence", id=self.eid, start=1, end=2),
+                AIMessage(content="Hale Maritime carried S-104 [[E1|line 1]]."), AIMessage(content="already_present")])
+        entry = result["messages"][-1]
+        self.assertEqual(entry["text"].count("](#G"), 2)
+        self.assertEqual(result["proposalDiagnostic"]["blueLinks"], 2)
+        self.assertEqual(len(entry["citations"]), 1)
+
     def test_no_evidence_no_extra_request(self):
         result = self.investigation([AIMessage(content="Which source?")])
         self.assertEqual(result["proposalDiagnostic"]["reason"], "no_direct_source")

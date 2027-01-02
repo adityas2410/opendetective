@@ -23,7 +23,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from openai import DefaultHttpxClient, OpenAI
 
 from .chat_instructions import INSTRUCTIONS
-from .chat_grounding import bind_links, evidence_navigation, hide_saved_link_labels
+from .chat_grounding import answer_link_count, bind_links, evidence_navigation, hide_saved_link_labels
 from .chat_tools import TurnTools
 from .chat_sources import MEDIA_TYPES, ChatError, Evidence, Excerpt, ReadRequest, location, read_excerpt
 from .model_errors import provider_status, rejected_feature, request_too_large, VISUAL_MODEL_ERROR
@@ -108,13 +108,13 @@ def provider_key(provider: str, env_file: Path) -> str:
         return NO_API_KEY
     key = environment_key(provider, env_file)
     if not key:
-        raise ChatError(f"Add a {name} key in Settings Ã¢â€ â€™ API providers. For development, you can also set {variable}.")
+        raise ChatError(f"Add a {name} key in Settings → API providers. For development, you can also set {variable}.")
     return key
 
 
 def endpoint_url(custom: dict | None) -> str:
     if not custom or not custom.get("url") or not custom.get("model"):
-        raise ChatError("Set the custom endpoint URL and model ID in Settings Ã¢â€ â€™ API providers.")
+        raise ChatError("Set the custom endpoint URL and model ID in Settings → API providers.")
     return custom["url"]
 
 
@@ -610,7 +610,6 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
             diagnostics.update(review_additions(state, state["answer"]))
             diagnostics["graphSearches"] = len(tools.searches)
             diagnostics["originalReads"] = len(tools.originals)
-            diagnostics["blueLinks"] = len(references)
         if enable_updates and tools.proposals and not state["stop"]:
             save_card(data, chat_id, state["turn_id"], tools.proposals)
             reply.additional_kwargs["graphTurn"] = state["turn_id"]
@@ -623,6 +622,8 @@ def case_chat(path: Path, chat_id: str, request: dict, env_file: Path,
                 "offered": tools.graph_refs,
                 "decisions": tools.link_audit,
             }
+        if enable_updates:
+            diagnostics["blueLinks"] = answer_link_count(reply.text, references, request["caseId"])
         if references:
             reply.additional_kwargs["graphLinks"] = references
 
