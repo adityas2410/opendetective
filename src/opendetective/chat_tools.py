@@ -40,6 +40,7 @@ class TurnTools:
         self.saved_support = {}
         self.originals = {}
         self.proposals = []
+        self.proposal_results = []
         self.graph_refs = {}
         self.graph_keys = {}
         self.link_audit = []
@@ -116,7 +117,7 @@ class TurnTools:
                     if item["kind"] == "relationship":
                         locator = location(source["format"], citation["start"], citation["end"])
                         if locator:
-                            context += " ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· " + locator
+                            context += " ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· " + locator
                     self.graph_keys[key] = ref
                     self.graph_refs[ref] = {**item, "caseId": self.request["caseId"], "support": [],
                                             "context": context}
@@ -168,8 +169,18 @@ class TurnTools:
         if name == "search_case_graph":
             return self.search(args.get("query"))
         if name == "propose_graph_update":
-            from .chat_updates import propose
-            return [propose(self, args)]
+            from .chat_updates import ProposalError, propose
+            before = len(self.proposals)
+            try:
+                result = propose(self, args)
+            except ProposalError as error:
+                self.proposal_results.append(error.code)
+                raise
+            except (ChatError, ValueError, OSError, TypeError, KeyError, sqlite3.Error):
+                self.proposal_results.append("validation_error")
+                raise
+            self.proposal_results.append("accepted" if len(self.proposals) > before else "already_present")
+            return [result]
         return self.calculate(call)
 
     def batch(self, calls):

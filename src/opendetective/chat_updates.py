@@ -11,6 +11,14 @@ from .graph_generation import normalized_name, semantic_items, with_sources
 from .processing_workflow import connect, finish_publication, publication, store_pending, transaction
 
 
+class ProposalError(ChatError):
+    """Only the fixed code is safe to include in application diagnostics."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
@@ -30,7 +38,7 @@ def source_chunk(db, case, citation):
         ORDER BY c.chunkIndex LIMIT 1
     """, (case, citation["id"], citation["start"], citation["end"])).fetchone()
     if not row:
-        raise ChatError("The cited evidence must be available and fully processed.")
+        raise ProposalError("source_unavailable", "The cited evidence must be available and fully processed.")
     return row["id"]
 
 
@@ -41,25 +49,30 @@ def supported_finding(tools, db, args):
         findings, _ = read_findings(db, case)
         saved = findings.get(tools.saved_support[ref])
         if not saved or saved.get("uncertainty") or saved.get("inferred") or saved.get("computationIds"):
-            raise ChatError("Read the original source for direct support.")
+            raise ProposalError("original_required", "Read the original source for direct support.")
         if saved["kind"] not in {"entity", "observation", "relationship"}:
-            raise ChatError("Only directly supported facts qualify.")
+            raise ProposalError("indirect_support", "Only directly supported facts qualify.")
+        # A financial finding can mention a recorder while its structured edge
+        # describes payment. Never substitute that payment for a proposed role.
+        for field in ("subject", "predicate", "object"):
+            if args[field] and normalized_name(args[field]) != normalized_name(saved.get(field, "")):
+                raise ProposalError("saved_role_mismatch", "This finding describes a different role. Use the original E source and exact location.")
         for citation in saved["citations"]:
             source_chunk(db, case, citation)
             if citation["id"] not in tools.catalog:
-                raise ChatError("The saved record is outside this evidence selection.")
+                raise ProposalError("outside_scope", "The saved record is outside this evidence selection.")
         return saved, None
 
     if ref not in tools.originals:
-        raise ChatError("Use a saved findingRef or read the original evidence first.")
+        raise ProposalError("unknown_source", "Use a saved findingRef or read the original evidence first.")
     checked = tools.checked[int(ref[1:]) - 1]
     start, end = args.get("start") or checked["start"], args.get("end") or args.get("start") or checked["end"]
     if type(start) is not int or type(end) is not int or not checked["start"] <= start <= end <= checked["end"]:
-        raise ChatError("Cite only the original range you read.")
+        raise ProposalError("outside_read_range", "Cite only the original range you read.")
     source = tools.catalog[checked["id"]]
     block = original(tools.directory, source, checked["start"], checked["end"])
     if fingerprint(block) != tools.originals[ref]:
-        raise ChatError("The evidence changed. Read it again.")
+        raise ProposalError("evidence_changed", "The evidence changed. Read it again.")
     if (start, end) != (checked["start"], checked["end"]):
         block = original(tools.directory, source, start, end)
     citation = {"id": source["id"], "name": source["name"], "location": location(source["format"], start, end),
@@ -67,21 +80,21 @@ def supported_finding(tools, db, args):
     chunk = source_chunk(db, case, citation)
     triple = {k: args[k] for k in ("subject", "predicate", "object") if args.get(k)}
     if set(triple) not in (set(), {"subject"}, {"subject", "predicate", "object"}):
-        raise ChatError("Supply both endpoints and the relationship, or a single entity or observation.")
+        raise ProposalError("incomplete_relationship", "Supply both endpoints and the relationship, or a single entity or observation.")
     kind = {0: "observation", 1: "entity", 3: "relationship"}[len(triple)]
     preview = ""
     if block["type"] == "text":
         # Location prefixes are UI metadata, not evidence of an entity.
         text = re.sub(r"(?m)^\w+ \d+: ", "", block["text"])
         if not text.strip():
-            raise ChatError("Cite a nonempty passage.")
+            raise ProposalError("empty_passage", "Cite a nonempty passage.")
 
         preview = text.strip()[:400]
         passage = normalized_name(text)
         # Reject invented identifiers and quantities, even if the names are present.
         numbers = set(re.findall(r"\d+", passage))
         if not numbers.issuperset(re.findall(r"\d+", normalized_name(args["fact"]))):
-            raise ChatError("Use numbers present in the cited passage.")
+            raise ProposalError("unsupported_number", "Use numbers present in the cited passage.")
         if not triple:
             # An observation can otherwise be arbitrary model prose. Require an
             # extract from the original, allowing punctuation and CSV cell separators.
@@ -89,10 +102,10 @@ def supported_finding(tools, db, args):
                 return " ".join(re.findall(r"\w+", value))
             fact = words(normalized_name(args["fact"]))
             if not fact or f" {fact} " not in f" {words(passage)} ":
-                raise ChatError("Use the exact cited wording for a standalone fact.")
+                raise ProposalError("unquoted_observation", "Use the exact cited wording for a standalone fact.")
         for name in ("subject", "object"):
             if name in triple and normalized_name(triple[name]) not in passage:
-                raise ChatError("Use exact names from the cited range.")
+                raise ProposalError("unsupported_endpoint", "Use exact names from the cited range.")
     finding = {"kind": kind, "text": args["fact"], "citations": [citation], **triple,
                "provider": tools.request["provider"], "model": tools.request["model"]}
     finding["id"] = stable_id("chat", case, chunk, str(start), str(end),
@@ -104,7 +117,7 @@ def resolve(graph, finding):
     """Build the exact additions for one checkbox, including required endpoints."""
     required = {"relationship": ("subject", "predicate", "object"), "entity": ("subject",)}
     if any(not finding.get(field, "").strip() for field in required.get(finding["kind"], ())):
-        raise ChatError("Read the original record for exact names and roles.")
+        raise ProposalError("incomplete_finding", "Read the original record for exact names and roles.")
     nodes, edges = semantic_items(graph)
     names = {}
     for node in nodes:
@@ -115,7 +128,7 @@ def resolve(graph, finding):
         key = normalized_name(label)
         matches = names.get(key, [])
         if len(matches) > 1 or any(n["kind"] != kind or n.get("inferred") or n.get("uncertainty") for n in matches):
-            raise ChatError("Ask which record is intended. The graph match is ambiguous.")
+            raise ProposalError("ambiguous_identity", "Ask which record is intended. The graph match is ambiguous.")
         if matches:
             return matches[0]["id"]
         item = {"id": stable_id("chat-node", graph["caseId"], key), "kind": kind, "label": label,
@@ -128,7 +141,7 @@ def resolve(graph, finding):
         a, b = endpoint(finding["subject"]), endpoint(finding["object"])
         label = finding["predicate"]
         if a == b:
-            raise ChatError("Clarify the two endpoints before linking them.")
+            raise ProposalError("same_endpoint", "Clarify the two endpoints before linking them.")
         if any(e["source"] == a and e["target"] == b and normalized_name(e["label"]) == normalized_name(label)
                for e in edges):
             return None
@@ -150,19 +163,19 @@ def resolve(graph, finding):
 
 def propose(tools, args):
     if len(tools.proposals) >= 12:
-        raise ChatError("The proposal limit was reached.")
+        raise ProposalError("proposal_limit", "The proposal limit was reached.")
     if not isinstance(args.get("source"), str):
-        raise ChatError("Supply a source handle.")
+        raise ProposalError("missing_source", "Supply a source handle.")
     if any(type(args.get(field, 0)) is not int for field in ("start", "end")):
-        raise ChatError("Use integer evidence locations.")
+        raise ProposalError("invalid_range", "Use integer evidence locations.")
     args = args.copy()
     for key in ("fact", "subject", "predicate", "object"):
         value = args.get(key, "")
         if not isinstance(value, str) or len(value) > 500:
-            raise ChatError("Use a concise finding.")
+            raise ProposalError("invalid_text", "Use a concise finding.")
         args[key] = value.strip()
     if not args["fact"]:
-        raise ChatError("Supply a supported fact.")
+        raise ProposalError("missing_fact", "Supply a supported fact.")
     case = tools.request["caseId"]
     data = tools.directory.parent.parent
     try:
@@ -170,7 +183,7 @@ def propose(tools, args):
             finding, raw = supported_finding(tools, db, args)
             items = resolve(load_saved_graph(data, case), finding)
     except GraphError as error:
-        raise ChatError("Graph validation unavailable. Skip the proposal.") from error
+        raise ProposalError("graph_unavailable", "Graph validation unavailable. Skip the proposal.") from error
     if not items or any(p["items"][-1]["id"] == items[-1]["id"] for p in tools.proposals):
         return "Already represented. Skip this proposal."
     tools.proposals.append({"finding": finding, "raw": raw, "items": items, "selected": True})

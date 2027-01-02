@@ -183,7 +183,7 @@ class UpdateTests(unittest.TestCase):
             call("read_evidence", id=self.eid, start=1, end=1),
             call("propose_graph_update", source="E1", start=2, end=2, fact="Unseen line."),
             call("propose_graph_update", source="E1", subject="Absent Name", fact="No support."),
-            AIMessage(content="I could not verify that."),
+            AIMessage(content="I could not verify that."), AIMessage(content="unsupported"),
         ]
         self.assertIsNone(self.turn("chat:send", message="Check the source."))
         self.assertFalse(read_findings(self.db, self.case)[0])
@@ -209,7 +209,7 @@ class UpdateTests(unittest.TestCase):
             call("read_evidence", id=self.eid, start=1, end=1),
             call("propose_graph_update", source="E1", fact="A different order 999 was fulfilled."),
             call("propose_graph_update", source="E1", fact="Hale Maritime disputed S-104."),
-            AIMessage(content="No direct support."),
+            AIMessage(content="No direct support."), AIMessage(content="unsupported"),
         ]
         self.assertIsNone(self.turn("chat:send", message="Check order 999."))
 
@@ -237,3 +237,80 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(ChatError):
             self.turn("chat:send", message="Next question.")
         self.assertIsNone(self.turn())
+
+    def investigation(self, responses):
+        self.model.invoke.side_effect = responses
+        return chat.case_chat(self.path, self.chat, {**self.request, "method": "chat:send",
+            "message": "Who recorded the two payments? Check each graph connection.", "turnId": str(uuid4())},
+            self.data / ".env")
+
+    def test_answer_only_followed_by_two_independent_proposals(self):
+        (self.directory / self.eid).write_text("id,paid_by,recorded_by\nA-1,Blue Ltd,Sid Ray\nA-2,Red Ltd,Sid Ray", encoding="utf8")
+        self.request["catalog"][0].update(format="csv", name="register.csv")
+        self.db.execute("UPDATE evidence_chunks SET end=3")
+        answer = "Sid Ray recorded the two payments [[E1|row 2]] [[E1|row 3]]. The separate links are missing."
+        def recorder(row):
+            return call("propose_graph_update", source="E1", start=row, end=row, fact=f"Sid Ray recorded A-{row-1}.",
+                        subject=f"A-{row-1}", predicate="recorded by", object="Sid Ray").tool_calls[0]
+        result = self.investigation([
+            call("read_evidence", id=self.eid, start=2, end=3), AIMessage(content=answer),
+            AIMessage(content="", tool_calls=[recorder(2), recorder(3)])])
+        entry = result["messages"][-1]
+        self.assertIn("separate links are missing", entry["text"])
+        self.assertEqual([p["citations"][0]["start"] for p in entry["graphCard"]["items"]], [2, 3])
+        self.assertEqual(result["proposalDiagnostic"]["reason"], "review_proposed")
+        self.assertEqual(result["proposalDiagnostic"]["initialAttempts"], 0)
+        self.assertFalse(read_findings(self.db, self.case)[0])
+        self.assertEqual(self.turn(), entry["graphCard"])
+        self.assertEqual(self.model.invoke.call_count, 3)
+
+    def test_rejected_review_gets_one_correction_with_row_feedback(self):
+        args = dict(source="E1", fact="Hale Maritime carried S-104.", subject="Hale Maritime",
+                    predicate="carried", object="S-104")
+        result = self.investigation([call("read_evidence", id=self.eid, start=1, end=1),
+            AIMessage(content="The carrier is Hale Maritime."),
+            call("propose_graph_update", **args, start=2), call("propose_graph_update", **args, start=1)])
+        self.assertIn("graphCard", result["messages"][-1])
+        trace = result["proposalDiagnostic"]
+        self.assertEqual(trace["reviewCalls"], 2)
+        self.assertEqual(trace["validation"], "outside_read_range,accepted")
+        self.assertNotIn("Hale", json.dumps(trace))
+        self.assertNotIn("inventory.txt", json.dumps(trace))
+
+    def test_skip_codes_and_review_failure_keep_original_answer(self):
+        for decision, expected in [(AIMessage(content="ambiguous_identity"), "ambiguous_identity"),
+                                   (AIMessage(content="private free text"), "no_decision"),
+                                   (RuntimeError("synthetic outage"), "review_failed")]:
+            with self.subTest(reason=expected):
+                result = self.investigation([call("read_evidence", id=self.eid, start=1, end=1),
+                                             AIMessage(content="Identity unresolved."), decision])
+                self.assertEqual(result["proposalDiagnostic"]["reason"], expected)
+                self.assertNotIn("private", str(result["proposalDiagnostic"]))
+                self.assertEqual(result["messages"][-1]["text"], "Identity unresolved.")
+                self.assertNotIn("graphCard", result["messages"][-1])
+
+    def test_no_evidence_no_extra_request(self):
+        result = self.investigation([AIMessage(content="Which source?")])
+        self.assertEqual(result["proposalDiagnostic"]["reason"], "no_direct_source")
+        self.model.invoke.assert_called_once()
+
+    def test_saved_role_cannot_be_substituted_for_a_different_role(self):
+        saved = {"kind": "relationship", "subject": "Hale Maritime", "predicate": "carried", "object": "S-104",
+                 "text": "Hale Maritime carried S-104.", "citations": [
+                     {"id": self.eid, "name": "inventory.txt", "start": 1, "end": 1, "location": "line 1"}]}
+        self.db.execute("INSERT INTO evidence_findings VALUES ('saved','chunk',0,?,'gemini','test')", (json.dumps(saved),))
+        result = self.investigation([call("search_case_graph", query="Hale Maritime"),
+            AIMessage(content="The evidence does not establish ownership."),
+            call("propose_graph_update", source="F1", subject="Hale Maritime", predicate="owns", object="S-104",
+                 fact="Hale Maritime owns S-104."), AIMessage(content="unsupported")])
+        self.assertEqual(result["proposalDiagnostic"]["validation"], "saved_role_mismatch")
+        self.assertEqual(result["proposalDiagnostic"]["reason"], "unsupported")
+        self.assertNotIn("graphCard", result["messages"][-1])
+
+    def test_persistent_rejection_stops_after_one_repair(self):
+        invalid = call("propose_graph_update", source="E1", start=2, fact="A claim from outside the read.")
+        result = self.investigation([call("read_evidence", id=self.eid, start=1, end=1),
+                                     AIMessage(content="Answer preserved."), invalid, invalid])
+        self.assertEqual(result["proposalDiagnostic"]["reason"], "validation_rejected")
+        self.assertEqual(self.model.invoke.call_count, 4)
+        self.assertNotIn("graphCard", result["messages"][-1])

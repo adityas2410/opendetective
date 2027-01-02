@@ -50,11 +50,15 @@ Before the first hosted request, review the recipients and evidence list. **Appr
 
 To withdraw approval, open **Model Settings** in the chat and select **Revoke sharing approval**. The next hosted request will ask again. You can cancel before sending. After sending, Chat shows progress and offers **Retry** or **Edit message** if the request fails.
 
+You can ask an ordinary investigative question such as who recorded a transaction. Chat can propose a connection even when the recorder is already mentioned in a description. If the agent finishes with direct evidence and a possible addition still needs a decision, it can make an extra model call using the material already reviewed in the turn. A rejected proposal can get one correction attempt. The answer stays available if this check fails.
+
 When Case Chat finds a new fact or connection, an **Update graph?** card can appear below the answer. Open the citations to check the evidence. Each finding starts selected. Uncheck any you want to omit, then choose **Yes** to apply the selection. A new entity and its connection appear together when the connection needs both. Use the links below the answer to inspect the published changes.
 
 Choose **No** or send another message in the same chat to dismiss the proposal. Drafting a message, switching chats and reopening the case preserve your choices. If new evidence changes the proposed edit, review the revised card. Permission to share evidence with a provider is separate from permission to update the graph.
 
 Click an underlined name or relationship in a Case Chat answer to open it in **Graph**. A name centers the selected node. A relationship highlights the connection and both endpoints. The details panel shows direction, findings and original citations. Hover over the link to see the supporting filename when names repeat. If a graph update removes the item, use the file citations in the answer to check the original evidence.
+
+When Chat reads a group of rows and then rereads one of them, both citations can lead to the same graph item. Reopening a saved answer can recover these links from its local search record.
 
 Case Chat adds blue knowledge graph links automatically when graph results support a cited location. Hover over a blue link to see the supporting file and location. Expand **Sources used → Graph references** to compare same-name entries or check the rows behind separate payments. Green file links open the original evidence.
 
