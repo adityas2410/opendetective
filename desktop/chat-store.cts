@@ -74,19 +74,14 @@ export function createChatStore(database: DatabaseSync, dataDirectory: string) {
 
   const grant = database.prepare('SELECT scope FROM chat_sharing WHERE chatId = ?');
   const saveGrant = database.prepare('INSERT OR REPLACE INTO chat_sharing(chatId, scope) VALUES (?, ?)');
-  const revoke = database.prepare('DELETE FROM chat_sharing WHERE chatId = ?');
-
   return {
     list: listChats,
     sharing(chatId: string) {
       const row = grant.get(chatId);
-      return row ? JSON.parse(row.scope as string) as { destination: string; evidence: string[] } : undefined;
+      return row ? JSON.parse(row.scope as string) as { destination: string } : undefined;
     },
-    approve(chatId: string, destination: string, evidence: string[]) {
-      saveGrant.run(chatId, JSON.stringify({ destination, evidence }));
-    },
-    revoke(chatId: string) {
-      revoke.run(chatId);
+    approve(chatId: string, destination: string) {
+      saveGrant.run(chatId, JSON.stringify({ destination }));
     },
     has: (caseId: string, chatId: string) => Boolean(find.get(caseId, chatId)),
     create(caseId: string): ChatSession {

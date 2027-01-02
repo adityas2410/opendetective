@@ -547,26 +547,16 @@ void app.whenReady().then(() => {
     const embedding = configuration && configuration.provider !== 'ollama' && catalog.length
       ? configuration.provider + ' / ' + configuration.embeddingModel : '';
     const destination = JSON.stringify([provider, model, endpoint, embedding]);
-    const evidence = catalog.map(file => file.id).sort();
-    const saved = chatStore.sharing(chatId);
-    const needsApproval = Boolean(chat || embedding) &&
-      (saved?.destination !== destination || evidence.some(id => !saved.evidence.includes(id)));
-    const token = createHash('sha256').update(JSON.stringify([caseId, chatId, destination, evidence])).digest('hex');
-    return { record, configuration, catalog, destination, evidence,
-      scope: { chat, embedding, token, files: catalog.map(file => file.name), saved: Boolean(saved), needsApproval } };
+    const needsApproval = Boolean(chat || embedding) && chatStore.sharing(chatId)?.destination !== destination;
+    const token = createHash('sha256').update(JSON.stringify([caseId, chatId, destination])).digest('hex');
+    return { record, configuration, catalog, destination,
+      scope: { chat, embedding, token, files: catalog.map(file => file.name), needsApproval } };
   }
 
   ipcMain.handle('chat:scope', (_event, caseId: string, chatId: string, provider: unknown, model: unknown) => {
     requireProvider(provider);
     if (!validModel(model)) throw new Error('Choose a valid model.');
     return sharingScope(caseId, chatId, provider, model).scope;
-  });
-
-  ipcMain.handle('chat:revoke', (_event, caseId: string, chatId: string) => {
-    requireCase(caseId);
-    if (typeof chatId !== 'string' || !chatStore.has(caseId, chatId)) throw new Error('Chat not found.');
-    if (chatRequests.has(chatId)) throw new Error('Wait for this reply to finish before revoking approval.');
-    chatStore.revoke(chatId);
   });
 
   ipcMain.handle('chat:send', async (event, caseId: unknown, chatId: unknown, provider: unknown, model: unknown,
@@ -590,8 +580,7 @@ void app.whenReady().then(() => {
       diagnostics.record('Chat', 'provider.failed', { chatId, turnId, provider }, caseId);
       throw error;
     });
-    const { configuration, destination, evidence, scope } = sharingScope(caseId, chatId, provider, model);
-    if (mentions.some(id => !evidence.includes(id))) throw new Error('An evidence file is no longer available.');
+    const { configuration, destination, scope } = sharingScope(caseId, chatId, provider, model);
     if (scope.needsApproval && approvalToken !== scope.token) throw new Error('Review the changed sharing scope before sending.');
     const retrieval = configuration && {
       provider: configuration.provider, embeddingModel: configuration.embeddingModel,
@@ -600,10 +589,11 @@ void app.whenReady().then(() => {
     };
     // Check again after async credential lookup, immediately before dispatch.
     const latest = sharingScope(caseId, chatId, provider, model);
+    if (mentions.some(id => !latest.catalog.some(file => file.id === id))) throw new Error('An evidence file is no longer available.');
     if (latest.scope.token !== scope.token || (latest.scope.needsApproval && approvalToken !== latest.scope.token)) {
       throw new Error('The sharing scope changed. Review it before sending.');
     }
-    if (latest.scope.needsApproval) chatStore.approve(chatId, destination, evidence);
+    if (latest.scope.needsApproval) chatStore.approve(chatId, destination);
     return chat('chat:send', caseId, chatId, { provider, model, retrieval,
       sharingGrant: { chat: Boolean(scope.chat), embedding: Boolean(scope.embedding) },
       caseContext: { title: latest.record.title, description: latest.record.description }, message: message.trim(), mentions, turnId, csvTools: true, ...connection }, (progress) => {

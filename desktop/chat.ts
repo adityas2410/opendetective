@@ -43,7 +43,6 @@ export interface SharingScope {
   embedding: string;
   files: string[];
   needsApproval: boolean;
-  saved: boolean;
 }
 
 export type ChatProgress =
@@ -68,7 +67,6 @@ export interface ChatApi {
     selected: number[]): Promise<Conversation & { notice?: string }>;
   models(provider: string): Promise<ChatModel[]>;
   scope(caseId: string, chatId: string, provider: string, model: string): Promise<SharingScope>;
-  revoke(caseId: string, chatId: string): Promise<void>;
   send(caseId: string, chatId: string, provider: string, model: string, message: string,
     mentions: string[], turnId: string, approvalToken?: string): Promise<Conversation>;
   onProgress(listener: (event: ChatProgressEvent) => void): () => void;

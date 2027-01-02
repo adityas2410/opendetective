@@ -417,6 +417,7 @@ app.whenReady().then(async () => {
   await until(async () => !/Review sharing for this chat/.test(await body()), 'declined before sending');
   assert.equal(calls.filter(x => x.method === 'chat:send').length, 0);
   assert(await button('Send'));
+  await until(async () => /including files you add later/.test(await body()), 'approval explains future files');
   await until(() => button('Approve chat and send'), 'single chat approval');
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
   assert.match(await body(), /Sources used · Knowledge graph · Saved findings · Files read \(1\) · No graph matches/);
@@ -460,9 +461,9 @@ app.whenReady().then(async () => {
   const api = 'window.investigationChat';
   const args = [sent.caseId, sent.chatId, sent.provider, sent.model];
   const sharingScope = (...params) => run(`${api}.scope(...${JSON.stringify(params)})`);
-  assert.equal((await sharingScope(...args)).needsApproval, false);
-  assert.equal((await sharingScope(...args.slice(0, 3), 'different-model')).needsApproval, true);
-  const stale = await sharingScope(...args);
+  const original = await sharingScope(...args);
+  assert.equal(original.needsApproval, false);
+  const changed = [...args.slice(0, 3), 'different-model'];
   const added = randomUUID();
   const scopeDb = new DatabaseSync(join(profile, 'opendetective.sqlite'));
   const columns = scopeDb.prepare('PRAGMA table_info(evidence)').all().map(col => col.name);
@@ -470,10 +471,13 @@ app.whenReady().then(async () => {
   scopeDb.prepare(`INSERT INTO evidence SELECT ${values} FROM evidence WHERE caseId=? LIMIT 1`).run(added, sent.caseId);
   try {
     const expanded = await sharingScope(...args);
-    assert.equal(expanded.needsApproval, true);
-    assert.notEqual(stale.token, expanded.token);
-    assert.match(await run(`${api}.send(...${JSON.stringify([...args, 'Stale approval', [], randomUUID(), stale.token])}).then(() => "sent", error => error.message)`), /sharing scope/);
-    assert.equal(calls.filter(x => x.method === 'chat:send').length, 3);
+    assert.equal(expanded.needsApproval, false);
+    assert.equal(expanded.files.length, original.files.length + 1);
+    await run(`${api}.send(...${JSON.stringify([...args, 'Read added evidence', [added], randomUUID()])}).then(() => true)`);
+    assert.equal(calls.filter(x => x.method === 'chat:send').at(-1).params.catalog.length, expanded.files.length);
+    assert.equal((await sharingScope(...changed)).needsApproval, true);
+    assert.match(await run(`${api}.send(...${JSON.stringify([...changed, 'Changed model', [], randomUUID(), original.token])}).then(() => "sent", error => error.message)`), /sharing scope/);
+    assert.equal(calls.filter(x => x.method === 'chat:send').length, 4);
   } finally {
     scopeDb.prepare('DELETE FROM evidence WHERE id=?').run(added);
     scopeDb.close();
@@ -484,8 +488,6 @@ app.whenReady().then(async () => {
   await until(() => run(`(() => { const row = document.querySelector('.case-list-row'); if (row) row.click(); return !!row })()`).catch(() => false), 'case reopen');
   await until(async () => /4 of 4 complete/.test(await body()), 'retained status');
   assert.equal((await sharingScope(...args)).needsApproval, false);
-  await run(`${api}.revoke('${sent.caseId}', '${sent.chatId}')`);
-  assert.equal((await sharingScope(...args)).needsApproval, true);
   const csv = done.find(job => job.format === 'csv');
   const derived = join(profile, 'evidence', record.id, `csv-${csv.id}`);
   mkdirSync(derived, { recursive: true });

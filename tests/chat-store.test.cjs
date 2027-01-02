@@ -67,14 +67,14 @@ test('sharing grants persist by chat and are removed with the chat', (t) => {
   const store = createChatStore(database, directory);
   const a = store.create(first);
   const b = store.create(second);
-  const source = randomUUID();
-  store.approve(a.id, 'chat and embedding', [source]);
+  // Earlier versions saved a file list alongside the destination.
+  database.prepare('INSERT INTO chat_sharing(chatId, scope) VALUES (?, ?)').run(a.id,
+    JSON.stringify({ destination: 'chat and embedding', evidence: [randomUUID()] }));
   const reopened = createChatStore(database, directory);
-  assert.deepEqual(reopened.sharing(a.id), { destination: 'chat and embedding', evidence: [source] });
+  assert.equal(reopened.sharing(a.id).destination, 'chat and embedding');
   assert.equal(reopened.sharing(b.id), undefined);
-  reopened.revoke(a.id);
-  assert.equal(store.sharing(a.id), undefined);
-  reopened.approve(a.id, 'hosted chat', []);
+  reopened.approve(a.id, 'hosted chat');
+  assert.deepEqual(store.sharing(a.id), { destination: 'hosted chat' });
   reopened.delete(first, a.id);
   assert.equal(store.sharing(a.id), undefined);
 });

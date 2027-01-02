@@ -204,7 +204,6 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   const [files, setFiles] = useState<EvidenceRecord[]>();
   const [activeOption, setActiveOption] = useState(0);
   const [outgoing, setOutgoing] = useState<{ message: SubmittedMessage; error?: string; progress?: ChatProgress }>();
-  const [hasApproval, setHasApproval] = useState(false);
   const [sharing, setSharing] = useState<{ submitted: SubmittedMessage; scope: SharingScope; clearDraft: boolean; provider: string; model: string }>();
   const [checkingScope, setCheckingScope] = useState(false);
   const [error, setError] = useState('');
@@ -356,24 +355,6 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     }
   }
 
-  useEffect(() => {
-    if (!active || !provider || !model) return;
-    let valid = true;
-    void window.investigationChat.scope(caseId, chatId, provider, model).then(
-      scope => { if (valid) setHasApproval(scope.saved); },
-      () => { if (valid) setHasApproval(false); });
-    return () => { valid = false; };
-  }, [caseId, chatId, active, provider, model, providerRevision]);
-
-  async function revokeSharing() {
-    setCheckingScope(true);
-    try {
-      await window.investigationChat.revoke(caseId, chatId);
-      setHasApproval(false);
-    } catch (failure) { setError(chatError(failure)); }
-    finally { setCheckingScope(false); }
-  }
-
   async function decide(card: GraphCard, decision: 'yes' | 'no' | 'select', toggle?: number) {
     if (sendingRequest.current || outgoing) return;
     sendingRequest.current = true;
@@ -459,8 +440,6 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     } catch (failure) {
       setOutgoing({ message: submitted, error: chatError(failure) || 'Could not send the message.' });
     } finally {
-      void window.investigationChat.scope(caseId, chatId, provider, model)
-        .then(info => setHasApproval(info.saved), () => setHasApproval(false));
       sendingRequest.current = false;
       onSendingChange(chatId, false);
     }
@@ -516,7 +495,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
   const modelName = models.find((entry) => entry.id === model)?.name ?? model;
 
   function describeSharing(scope: SharingScope) {
-    const lines = ['This approval covers this chat, including future messages, retries and reopening it.'];
+    const lines = ['Approval covers this chat and all case files, including files you add later.'];
     if (scope.chat) {
       lines.push('Chat model: ' + scope.chat,
         'Messages, recent history, case title and description, file names, graph findings, excerpts, images, PDF pages and calculation results may be sent.');
@@ -525,8 +504,8 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
       lines.push('Embedding model: ' + scope.embedding,
         'Graph searches send search text to this provider, which may include case details.');
     }
-    lines.push('You can revoke approval in Model Settings. New files or a changed destination require another review.');
-    lines.push('Evidence in scope:\n' + (scope.files.join('\n') || 'No files'));
+    lines.push('Changing the provider, model or endpoint requires another review.');
+    lines.push('Current evidence:\n' + (scope.files.join('\n') || 'No files'));
     return lines.join('\n\n');
   }
 
@@ -657,8 +636,6 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
               </button>}
             </div>
             {modelError && <p role="alert">{modelError}</p>}
-            {hasApproval && <button type="button" className="secondary" disabled={sending || checkingScope || !!sharing}
-              onClick={() => void revokeSharing()}>Revoke sharing approval</button>}
           </div>
           <label htmlFor={`${fieldId}-message`}>Message</label>
           <textarea id={`${fieldId}-message`} ref={composer} rows={3} value={message} maxLength={12000}

@@ -46,9 +46,9 @@ Open a case and select **Open Chat**. The sidebar lists the case’s chats and l
 
 Ask about a connection across files or select a source with **@** and specify a page, row or line. Choose a model that supports tool calling. Case Chat can search the graph, inspect the original files and run CSV calculations in one turn. Follow a citation to check the source. If indexing is incomplete or Neo4j is offline, Chat can use saved local findings and inspect specific files.
 
-Before the first hosted request, review the recipients and evidence list. **Approve chat and send** saves approval for that chat across messages, searches, file reads, calculations, retries and reopening. A hosted embedding model can receive search text even when the chat model runs locally. Each new chat, a changed model or endpoint, or additional evidence requires a fresh review.
+Before the first hosted request in each chat, review the recipients and current evidence list. **Approve chat and send** covers all case files, including files you add later. Approval carries over to follow-ups, searches, calculations, retries and reopening the chat. Changing the provider, model or endpoint prompts another review. A hosted embedding model can receive search text even when the chat model runs locally.
 
-To withdraw approval, open **Model Settings** in the chat and select **Revoke sharing approval**. The next hosted request will ask again. You can cancel before sending. After sending, Chat shows progress and offers **Retry** or **Edit message** if the request fails.
+You can cancel before sending. After sending, Chat shows progress and offers **Retry** or **Edit message** if the request fails.
 
 You can ask an ordinary investigative question such as who recorded a transaction. Chat can propose a connection even when the recorder is already mentioned in a description. If the agent finishes with direct evidence and a possible addition still needs a decision, it can make an extra model call using the material already reviewed in the turn. A rejected proposal can get one correction attempt. The answer stays available if this check fails.
 
