@@ -8,6 +8,8 @@ function setup(t) {
   const database = new DatabaseSync(':memory:');
   t.after(() => database.close());
   database.exec(`CREATE TABLE cases (id TEXT PRIMARY KEY, embeddingModel TEXT);
+    CREATE TABLE case_chats (id TEXT PRIMARY KEY, caseId TEXT, title TEXT, createdAt TEXT, deleting INTEGER DEFAULT 0);
+    CREATE TABLE chat_graph_cards (chatId TEXT,turnId TEXT,state TEXT,payload TEXT,PRIMARY KEY(chatId,turnId));
     CREATE TABLE evidence (id TEXT PRIMARY KEY, caseId TEXT, name TEXT, format TEXT);
     CREATE TABLE pending_evidence_removals (id TEXT PRIMARY KEY);
     CREATE TABLE pending_case_deletions (caseId TEXT PRIMARY KEY);
@@ -142,4 +144,26 @@ test('evidence deletion and case deletion queue durable graph cleanup', t => {
   database.exec("DELETE FROM cases WHERE id='one'");
   assert.equal(database.prepare("SELECT deleted FROM graph_cleanup WHERE caseId='one'").get().deleted, 1);
   assert.equal(store.nextCleanup().caseId, 'one');
+});
+
+test('Chat diagnostics isolate namesakes and record a visible proposal once', t => {
+  const { database } = setup(t);
+  database.exec(`ALTER TABLE cases ADD COLUMN title TEXT DEFAULT 'Test';
+    INSERT INTO case_chats VALUES ('a1','one','Chat 1','2027',0), ('a2','one','Chat 2','2027',0),
+      ('b1','two','Chat 1','2027',0);
+    INSERT INTO chat_graph_cards VALUES ('a1','t','pending','[{"fact":"private"},{}]');`);
+  const diagnostics = createDiagnosticsStore(database);
+  diagnostics.record('Chat', 'request.started', { chatId: 'a2', turnId: 'b' }, 'one');
+  diagnostics.record('Chat', 'request.started', { chatId: 'b1', turnId: 't' }, 'two');
+  diagnostics.cardShown('two', 'a1', 't');
+  diagnostics.cardShown('one', 'a1', 't');
+  diagnostics.cardShown('one', 'a1', 't');
+  const all = { issuesOnly: false, component: '', search: '', day: '' };
+  const result = diagnostics.list({ ...all, chatId: 'a1' });
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].event, 'graph.card.shown');
+  assert.equal(result.events[0].chatTitle, 'Chat 1');
+  assert.deepEqual(result.events[0].details, { chatId: 'a1', turnId: 't', findings: 2 });
+  assert.equal(result.chats.length, 3);
+  assert.equal(diagnostics.list({ ...all, chatId: 'b1' }).events.length, 1);
 });

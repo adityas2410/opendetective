@@ -89,6 +89,7 @@ contextBridge.exposeInMainWorld('investigationChat', {
   rename: (caseId, chatId, title) => ipcRenderer.invoke('chat:rename', caseId, chatId, title),
   delete: (caseId, chatId) => ipcRenderer.invoke('chat:delete', caseId, chatId),
   load: (caseId, chatId) => ipcRenderer.invoke('chat:load', caseId, chatId),
+  cardShown: (caseId, chatId, turn) => ipcRenderer.invoke('chat:card-shown', caseId, chatId, turn),
   decide: (caseId, chatId, turn, token, decision, selected) =>
     ipcRenderer.invoke('chat:decide', caseId, chatId, turn, token, decision, selected),
   models: (provider) => ipcRenderer.invoke('chat:models', provider),

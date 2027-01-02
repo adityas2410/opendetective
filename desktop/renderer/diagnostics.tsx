@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { DiagnosticFilter, DiagnosticRow } from '../processing';
+import type { DiagnosticFilter, DiagnosticHistory, DiagnosticRow } from '../processing';
 
-const initial: DiagnosticFilter = { issuesOnly: true, component: '', search: '', day: '' };
+const initial: DiagnosticFilter = { issuesOnly: true, component: '', search: '', day: '', chatId: '' };
 
 function EventRow({ row }: { row: DiagnosticRow }) {
   const { component, event, stage, fileName, caseTitle, createdAt, details } = row;
-  const context = [caseTitle, fileName].filter(Boolean).join(' · ');
+  const context = [caseTitle, row.chatTitle, fileName].filter(Boolean).join(' · ');
   const issue = row.resolution === 'open';
   return <details className="diagnostic-event">
     <summary>
@@ -23,8 +23,9 @@ function EventRow({ row }: { row: DiagnosticRow }) {
 export function Diagnostics({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [filter, setFilter] = useState(initial);
-  const [result, setResult] = useState<{ events: DiagnosticRow[]; more: boolean }>();
+  const [result, setResult] = useState<DiagnosticHistory>();
   const [error, setError] = useState(false);
+  const [chats, setChats] = useState<DiagnosticHistory['chats']>([]);
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -35,7 +36,7 @@ export function Diagnostics({ onClose }: { onClose: () => void }) {
     let active = true;
     const timer = setTimeout(() => {
       void window.evidenceProcessing.history(filter).then(data => {
-        if (active) setResult(data);
+        if (active) { setResult(data); setChats(data.chats ?? []); }
       }, () => { if (active) setError(true); });
     }, 150);
     return () => { active = false; clearTimeout(timer); };
@@ -57,9 +58,16 @@ export function Diagnostics({ onClose }: { onClose: () => void }) {
         onChange={event => update({ issuesOnly: event.target.value === 'issues' })}>
         <option value="issues">Issues only</option><option value="all">All events</option>
       </select>
-      <select aria-label="Component" value={filter.component} onChange={event => update({ component: event.target.value })}>
+      <select aria-label="Component" value={filter.component} onChange={event => update({ component: event.target.value, chatId: '' })}>
         <option value="">All components</option>
         {['Application', 'Chat', 'Docker', 'Neo4j', 'Processing', 'Python'].map(name => <option key={name}>{name}</option>)}
+      </select>
+      <select aria-label="Chat" value={filter.chatId} onChange={event => {
+        const chatId = event.target.value;
+        update({ chatId, component: chatId ? 'Chat' : filter.component, issuesOnly: chatId ? false : filter.issuesOnly });
+      }}>
+        <option value="">All chats</option>
+        {chats.map(chat => <option key={chat.id} value={chat.id}>{chat.caseTitle} / {chat.title}</option>)}
       </select>
       <input type="search" aria-label="Search by case or file" placeholder="Search by case or file" value={filter.search}
         onChange={event => update({ search: event.target.value })} />

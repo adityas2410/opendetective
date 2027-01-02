@@ -67,6 +67,18 @@ export function createDiagnosticsStore(db: DatabaseSync) {
     }
   }
 
+  function cardShown(caseId: string, chatId: string, turnId: string) {
+    // A chat may be mounted in multiple windows or reopened at a later date.
+    db.prepare(`INSERT INTO app_diagnostics(createdAt,component,event,caseId,details)
+      SELECT ?, 'Chat', 'graph.card.shown', c.caseId,
+             json_object('chatId',g.chatId,'turnId',g.turnId,'findings',json_array_length(g.payload))
+      FROM chat_graph_cards g JOIN case_chats c ON c.id=g.chatId
+      WHERE c.caseId=? AND c.deleting=0 AND g.chatId=? AND g.turnId=? AND g.state='pending'
+      AND NOT EXISTS (SELECT 1 FROM app_diagnostics a WHERE a.caseId=c.caseId
+        AND a.event='graph.card.shown' AND json_extract(a.details,'$.chatId')=g.chatId
+        AND json_extract(a.details,'$.turnId')=g.turnId)`).run(new Date().toISOString(), caseId, chatId, turnId);
+  }
+
   function list(filter: DiagnosticFilter) {
     const conditions: string[] = [];
     const values: string[] = [];
@@ -74,6 +86,10 @@ export function createDiagnosticsStore(db: DatabaseSync) {
     if (filter.component) {
       conditions.push('d.component = ?');
       values.push(filter.component);
+    }
+    if (filter.chatId) {
+      conditions.push("d.component = 'Chat' AND json_extract(d.details,'$.chatId') = ?");
+      values.push(filter.chatId);
     }
     if (filter.search) {
       conditions.push("instr(lower(coalesce(c.title,'') || ' ' || coalesce(d.fileName,'')), lower(?)) > 0");
@@ -91,12 +107,20 @@ export function createDiagnosticsStore(db: DatabaseSync) {
       ${conditions.length ? 'WHERE ' + conditions.join(' AND ') : ''}
       ORDER BY d.createdAt DESC, d.id DESC LIMIT 201
     `).all(...values);
-    return { more: rows.length > 200, events: rows.slice(0, 200).map(row => ({
-      ...row, details: JSON.parse(row.details as string),
-    })) as unknown as DiagnosticRow[] };
+    const chats = db.prepare(`SELECT h.id, h.title, c.title AS caseTitle FROM case_chats h
+      JOIN cases c ON c.id=h.caseId WHERE h.deleting=0 AND EXISTS (
+        SELECT 1 FROM app_diagnostics a WHERE a.caseId=h.caseId AND a.component='Chat'
+        AND json_extract(a.details,'$.chatId')=h.id)
+      ORDER BY c.title,h.createdAt,h.id`).all() as unknown as { id: string; title: string; caseTitle: string }[];
+    const titles = new Map(chats.map(chat => [chat.id, chat.title]));
+    const events = rows.slice(0, 200).map(row => {
+      const details = JSON.parse(row.details as string);
+      return { ...row, details, chatTitle: row.component === 'Chat' ? titles.get(details.chatId) : undefined };
+    }) as unknown as DiagnosticRow[];
+    return { chats, more: rows.length > 200, events };
   }
 
   // Bound new app history without expiring existing evidence processing records.
   db.prepare('DELETE FROM app_diagnostics WHERE createdAt < ?').run(new Date(Date.now() - 30 * 86400000).toISOString());
-  return { record, list, workerReady };
+  return { record, list, workerReady, cardShown };
 }

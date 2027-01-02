@@ -398,6 +398,20 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
     }
   }
 
+  const pendingTurn = conversation?.messages.find(entry => entry.graphCard?.state === 'pending')?.graphCard?.turn;
+  const cardElement = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const element = cardElement.current;
+    if (!active || outgoing || !element || !pendingTurn) return;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(row => row.isIntersecting)) return;
+      observer.disconnect();
+      void window.investigationChat.cardShown(caseId, chatId, pendingTurn).catch(() => {});
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [caseId, chatId, pendingTurn, active, outgoing]);
+
   function graphCard(card: GraphCard) {
     if (card.state === 'applied') return <p className="graph-result">
       {card.items.length ? 'Graph updated \u00b7 ' : 'Already in the graph'}
@@ -409,7 +423,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
       <button type="button" disabled={savingCard} onClick={() => void decide(card, 'yes')}>Retry update</button>
     </div>;
     if (card.state !== 'pending') return null;
-    return <section className="graph-proposal" aria-label="Proposed graph update">
+    return <section ref={cardElement} className="graph-proposal" aria-label="Proposed graph update">
       <strong>Update graph?</strong>
       {card.items.map((item, index) => <div key={index}>
         <label><input type="checkbox" checked={item.selected} disabled={savingCard || checkingScope}

@@ -73,13 +73,21 @@ export interface ProcessedChunk extends EvidenceChunk {
 }
 
 export interface DiagnosticFilter {
+  chatId?: string;
   issuesOnly: boolean;
   component: string;
   search: string;
   day: string;
 }
 
+export interface DiagnosticHistory {
+  events: DiagnosticRow[];
+  more: boolean;
+  chats: { id: string; title: string; caseTitle: string }[];
+}
+
 export interface DiagnosticRow {
+  chatTitle?: string;
   resolution: 'open' | 'resolved' | 'history' | null;
   component: string;
   caseTitle: string | null;
@@ -94,7 +102,7 @@ export interface DiagnosticRow {
 export interface ProcessingApi {
   list(caseId: string): Promise<ProcessingJob[]>;
   details(caseId: string, evidenceId: string): Promise<ProcessedChunk[]>;
-  history(filter: DiagnosticFilter): Promise<{ events: DiagnosticRow[]; more: boolean }>;
+  history(filter: DiagnosticFilter): Promise<DiagnosticHistory>;
   approve(caseId: string, batchId: string, jobIds: string[]): Promise<void>;
   retry(caseId: string, evidenceId: string): Promise<void>;
   cancel(caseId: string, evidenceId: string): Promise<void>;

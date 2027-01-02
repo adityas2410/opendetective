@@ -26,6 +26,7 @@ class UpdateTests(unittest.TestCase):
         self.directory = self.data / "evidence" / self.case
         self.path = self.directory / "chat.sqlite"
         self.db.executescript("""
+            CREATE TABLE app_diagnostics(createdAt TEXT,component TEXT,event TEXT,caseId TEXT,details TEXT);
             CREATE TABLE case_chats(id TEXT PRIMARY KEY, caseId TEXT, deleting INTEGER DEFAULT 0);
             CREATE TABLE chat_graph_cards(chatId TEXT,turnId TEXT,state TEXT,payload TEXT,PRIMARY KEY(chatId,turnId));
         """)
@@ -65,6 +66,11 @@ class UpdateTests(unittest.TestCase):
         return updates.decide(self.data, self.chat, dict(self.request, turn=self.turn_id,
                               decision=decision, token=self.turn()["token"], selected=selected or []))
 
+    def decisions(self):
+        rows = self.db.execute("SELECT details FROM app_diagnostics WHERE caseId=? AND event='graph.card.decision'",
+                               (self.case,))
+        return [json.loads(r[0]) for r in rows]
+
     def test_select_reload_approve_once(self):
         card = self.offer()
         self.assertEqual(len(card["items"]), 2)
@@ -83,6 +89,8 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(next(iter(findings.values()))["citations"][0]["end"], 1)
         self.assertEqual({n["label"] for n in graph["nodes"] if n["kind"] == "entity"}, {"Hale Maritime", "S-104"})
         self.assertEqual(self.turn()["state"], "applied")
+        self.assertEqual(self.decisions(), [{"chatId": self.chat, "turnId": self.turn_id, "decision": "yes",
+                                            "selected": 1, "result": "applied", "revision": 1}])
         self.assertEqual(self.driver.session.return_value.__enter__.return_value.execute_write.call_count, 1)
         self.assertIsNone(self.offer_for_existing())
 
@@ -104,6 +112,8 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(updates.cards(self.data, self.chat))
         self.offer()
         self.decide("no")
+        self.assertEqual([v["decision"] for v in self.decisions()], ["follow_up", "no"])
+        self.assertEqual([v["selected"] for v in self.decisions()], [0, 0])
         self.assertIsNone(self.turn())
         self.assertFalse(read_findings(self.db, self.case)[0])
 
@@ -111,6 +121,7 @@ class UpdateTests(unittest.TestCase):
         self.offer()
         (self.directory / self.eid).write_text("Another carrier.")
         self.assertIn("changed", self.decide("yes", [0])["notice"])
+        self.assertEqual(self.decisions()[-1]["result"], "evidence_changed")
         self.assertFalse(read_findings(self.db, self.case)[0])
 
     def test_failed_publication_retries_same_candidate(self):
@@ -122,6 +133,8 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.turn()["state"], "applying")
         self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 0)
         self.decide("yes")
+        self.assertEqual([(r["decision"], r["result"], r["selected"]) for r in self.decisions()],
+                         [("yes", "publication_failed", 2), ("retry", "applied", 2)])
         self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 1)
         self.assertEqual(len(read_findings(self.db, self.case)[0]), 2)
 
@@ -161,6 +174,7 @@ class UpdateTests(unittest.TestCase):
         updates.store_pending(self.db, self.case, None, current)
         updates.finish_publication(self.db, self.data, self.case, {}, lambda *_: None)
         self.assertIn("notice", self.decide("yes", [0]))
+        self.assertEqual(self.decisions()[-1]["result"], "review_again")
         self.assertEqual(len(self.turn()["items"][0]["changes"]), 2)
         self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 1)
         self.decide("yes", [0])

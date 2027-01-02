@@ -2,7 +2,9 @@
 import hashlib
 import json
 import re
+import sqlite3
 from contextlib import closing
+from datetime import datetime, timezone
 
 from .chat_sources import ChatError, location, read_excerpt
 from .graph import (GraphError, load_saved_graph, read_findings, stable_id,
@@ -196,9 +198,28 @@ def save_card(data, chat, turn, proposals):
                    (chat, turn, "pending", json.dumps(proposals)))
 
 
+def decision_event(db, case, key, decision, selected, result, revision=None):
+    """Record only locally determined outcomes. Diagnostics must never block an edit."""
+    details = {"chatId": key[0], "turnId": key[1], "decision": decision, "selected": selected, "result": result}
+    if revision is not None:
+        details["revision"] = revision
+    try:
+        db.execute("""INSERT INTO app_diagnostics(createdAt,component,event,caseId,details)
+                      VALUES (?, 'Chat', 'graph.card.decision', ?, ?)""",
+                   (datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                    case, json.dumps(details)))
+    except sqlite3.Error:
+        # A diagnostics write should never cause a publication retry.
+        pass
+
+
 def dismiss(data, chat):
-    with closing(connect(data)) as db:
+    with closing(connect(data)) as db, transaction(db):
+        rows = db.execute("""SELECT turnId,caseId FROM chat_graph_cards g JOIN case_chats c ON c.id=g.chatId
+                             WHERE chatId=? AND state='pending'""", (chat,)).fetchall()
         db.execute("DELETE FROM chat_graph_cards WHERE chatId=? AND state='pending'", (chat,))
+        for row in rows:
+            decision_event(db, row["caseId"], (chat, row["turnId"]), "follow_up", 0, "dismissed")
 
 
 def cards(data, chat):
@@ -279,16 +300,16 @@ def stage(db, directory, request, key, proposals):
         try:
             items = recheck(db, directory, graph, findings, proposal, catalog)
         except ChatError as error:
-            return str(error) + " Ask Chat to check the evidence again."
+            return "evidence_changed", str(error) + " Ask Chat to check the evidence again."
         if items:
             changed |= items != proposal["items"]
             revised.append({**proposal, "items": items})
     if not revised:
         update_card(db, key, "applied", [])
-        return "The graph already contains these findings."
+        return "already_present", "The graph already contains these findings."
     if changed:
         update_card(db, key, "pending", revised)
-        return "The graph changed. Review the revised additions."
+        return "review_again", "The graph changed. Review the revised additions."
 
     nodes, edges = semantic_items(graph)
     by_id = {item["id"]: item for item in (*nodes, *edges)}
@@ -316,7 +337,7 @@ def stage(db, directory, request, key, proposals):
     validate_graph(candidate, findings)
     store_pending(db, case, None, candidate)
     update_card(db, key, "applying", links)
-    return None
+    return None, None
 
 
 def decide(data, chat, request):
@@ -333,8 +354,11 @@ def decide(data, chat, request):
             if row["state"] == "pending":
                 if decision == "no":
                     db.execute("DELETE FROM chat_graph_cards WHERE chatId=? AND turnId=?", key)
+                    decision_event(db, case, key, "no", 0, "dismissed")
                     return {}
                 if request.get("token") != fingerprint(row["payload"]):
+                    if decision == "yes":
+                        decision_event(db, case, key, "yes", 0, "stale_selection")
                     return {"notice": "This proposal changed. Review the current selection."}
                 selected = request.get("selected")
                 if not isinstance(selected, list) or any(type(i) is not int or not 0 <= i < len(items) for i in selected):
@@ -346,11 +370,16 @@ def decide(data, chat, request):
                     return {}
                 if decision != "yes" or not selected:
                     raise ChatError("Choose a finding to apply.")
-                notice = stage(db, data / "evidence" / case, request, key, items)
+                count = len(set(selected))
+                outcome, notice = stage(db, data / "evidence" / case, request, key, items)
                 if notice:
+                    decision_event(db, case, key, "yes", count, outcome)
                     return {"notice": notice}
             elif decision != "yes":
                 raise ChatError("An approved change is awaiting publication. Retry the update.")
+            else:
+                count = len({link["findingId"] for link in items})
+                decision = "retry"
         # A retry completes the durable candidate, never a second edit. An import
         # may already have finished this publication after a lost worker response.
         progress = {}
@@ -360,10 +389,17 @@ def decide(data, chat, request):
             present = {i["id"] for i in (*current["nodes"], *current["relationships"])}
             if not all(link["id"] in present for link in items):
                 db.execute("DELETE FROM chat_graph_cards WHERE chatId=? AND turnId=?", key)
+                decision_event(db, case, key, decision, count, "removed")
                 return {"notice": "A later evidence change removed the approved items."}
             progress["graphUpdated"] = {"caseId": case, "revision": current["revision"],
                                         "nodes": len(current["nodes"]), "relationships": len(current["relationships"])}
         else:
-            finish_publication(db, data, case, request.get("graphDatabase"), progress.update)
-        db.execute("UPDATE chat_graph_cards SET state='applied' WHERE chatId=? AND turnId=?", key)
+            try:
+                finish_publication(db, data, case, request.get("graphDatabase"), progress.update)
+            except Exception:
+                decision_event(db, case, key, decision, count, "publication_failed")
+                raise
+        with transaction(db):
+            db.execute("UPDATE chat_graph_cards SET state='applied' WHERE chatId=? AND turnId=?", key)
+            decision_event(db, case, key, decision, count, "applied", progress["graphUpdated"]["revision"])
         return progress

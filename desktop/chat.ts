@@ -63,6 +63,7 @@ export interface ChatApi {
   rename(caseId: string, chatId: string, title: string): Promise<ChatSession>;
   delete(caseId: string, chatId: string): Promise<void>;
   load(caseId: string, chatId: string): Promise<Conversation>;
+  cardShown(caseId: string, chatId: string, turn: string): Promise<void>;
   decide(caseId: string, chatId: string, turn: string, token: string, decision: 'yes' | 'no' | 'select',
     selected: number[]): Promise<Conversation & { notice?: string }>;
   models(provider: string): Promise<ChatModel[]>;

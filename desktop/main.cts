@@ -400,7 +400,7 @@ void app.whenReady().then(() => {
     return processingStore.details(caseId, id);
   });
   ipcMain.handle('diagnostics:list', (_event, filter: DiagnosticFilter) => {
-    if (typeof filter?.issuesOnly !== 'boolean' || typeof filter.component !== 'string' ||
+    if ((filter?.chatId !== undefined && typeof filter.chatId !== 'string') || typeof filter?.issuesOnly !== 'boolean' || typeof filter.component !== 'string' ||
         typeof filter.search !== 'string' || typeof filter.day !== 'string') throw new Error('Invalid diagnostics filter.');
     return diagnostics.list(filter);
   });
@@ -442,7 +442,7 @@ void app.whenReady().then(() => {
     chatRequests.set(chatId, caseId);
     const started = Date.now();
     if (turn) {
-      diagnostics.record('Chat', 'request.started', { turnId: turn.turnId }, caseId);
+      diagnostics.record('Chat', 'request.started', { chatId, turnId: turn.turnId }, caseId);
     }
     try {
       // One send can now run the whole evidence loop, including up to 15 model calls.
@@ -451,18 +451,18 @@ void app.whenReady().then(() => {
           proposalDiagnostic?: Record<string, string | number>;
         };
       if (turn && result.proposalDiagnostic) {
-        diagnostics.record('Chat', 'graph.proposal', { turnId: turn.turnId, ...result.proposalDiagnostic }, caseId);
+        diagnostics.record('Chat', 'graph.proposal', { chatId, turnId: turn.turnId, ...result.proposalDiagnostic }, caseId);
         delete result.proposalDiagnostic;
       }
       if (method === 'chat:send') {
         touchCase.run(new Date().toISOString(), caseId);
         notifyActivity(caseId);
       }
-      if (turn) diagnostics.record('Chat', 'request.completed', { turnId: turn.turnId, elapsedMs: Date.now() - started }, caseId);
+      if (turn) diagnostics.record('Chat', 'request.completed', { chatId, turnId: turn.turnId, elapsedMs: Date.now() - started }, caseId);
       return result;
     } catch (failure) {
       if (turn) diagnostics.record('Chat', 'request.failed',
-        { turnId: turn.turnId, elapsedMs: Date.now() - started }, caseId);
+        { chatId, turnId: turn.turnId, elapsedMs: Date.now() - started }, caseId);
       throw failure;
     } finally {
       if (turn) { turn.worker.stop(); await turn.worker.closed; }
@@ -492,6 +492,11 @@ void app.whenReady().then(() => {
     chatStore.delete(caseId, chatId);
   });
   ipcMain.handle('chat:load', (_event, caseId: unknown, chatId: unknown) => chat('chat:load', caseId, chatId));
+  ipcMain.handle('chat:card-shown', (_event, caseId: unknown, chatId: unknown, turn: unknown) => {
+    requireCase(caseId);
+    if (typeof chatId !== 'string' || typeof turn !== 'string') throw new Error('Invalid chat reference.');
+    diagnostics.cardShown(caseId, chatId, turn);
+  });
   ipcMain.handle('chat:decide', async (_event, caseId: unknown, chatId: unknown, turn: unknown, token: unknown,
     decision: unknown, selected: unknown) => {
     requireCase(caseId);
@@ -502,8 +507,10 @@ void app.whenReady().then(() => {
     if (!requestPython || !processingRunner || chatRequests.has(chatId)) throw new Error('Chat is busy or unavailable.');
     const invoke = requestPython;
     chatRequests.set(chatId, caseId);
+    let dispatched = false;
     const decide = async () => {
       const graphDatabaseConfig = decision === 'yes' ? await graphDatabase.connection() : undefined;
+      dispatched = true;
       return await invoke('graph:decide', { caseId, chatId, turn, token, decision, selected,
         catalog: chatEvidence.all(caseId), graphDatabase: graphDatabaseConfig }, 120_000) as {
         graphUpdated?: GraphUpdate; notice?: string;
@@ -513,6 +520,13 @@ void app.whenReady().then(() => {
     try {
       result = decision === 'yes' ? await processingRunner.publishGraphUpdate(caseId, decide) : await decide();
       if (result.graphUpdated) notifyGraph(result.graphUpdated);
+    } catch (error) {
+      if (decision === 'yes' && !dispatched) {
+        diagnostics.record('Chat', 'graph.card.decision', {
+          chatId, turnId: turn, decision, selected: selected.length, result: 'blocked_before_publication',
+        }, caseId);
+      }
+      throw error;
     } finally { chatRequests.delete(chatId); }
     return { ...await chat('chat:load', caseId, chatId), notice: result.notice };
   });
@@ -573,7 +587,7 @@ void app.whenReady().then(() => {
       throw new Error('Invalid chat message ID.');
     }
     const connection = await providerConnection(provider).catch(error => {
-      diagnostics.record('Chat', 'provider.failed', { turnId, provider }, caseId);
+      diagnostics.record('Chat', 'provider.failed', { chatId, turnId, provider }, caseId);
       throw error;
     });
     const { configuration, destination, evidence, scope } = sharingScope(caseId, chatId, provider, model);
