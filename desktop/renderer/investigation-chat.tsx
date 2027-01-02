@@ -111,7 +111,8 @@ function GraphLink({ item, onOpen, children }: {
     onClick={() => onOpen({ ...item })}>{children}</button>;
 }
 
-function AnswerSources({ activity, onOpen, graphLinks, caseId, onOpenGraph }: {
+function AnswerSources({ activity, onOpen, graphLinks, graphCard, caseId, onOpenGraph }: {
+  graphCard?: GraphCard;
   graphLinks?: Record<string, GraphReference>;
   caseId: string;
   onOpenGraph: (item: GraphReference) => void;
@@ -120,8 +121,9 @@ function AnswerSources({ activity, onOpen, graphLinks, caseId, onOpenGraph }: {
 }) {
   const { searches, files, calculations, attempted } = activity;
   const references = new Map<string, GraphReference>();
-  for (const item of Object.values(graphLinks ?? {})) {
-    if (item.caseId === caseId) references.set(item.id, item);
+  const applied = graphCard?.state === 'applied' ? graphCard.items : [];
+  for (const item of [...Object.values(graphLinks ?? {}), ...applied]) {
+    if (item.caseId === caseId && !references.has(item.id)) references.set(item.id, item);
   }
   if (!attempted && !references.size) return <p className="muted">No case search</p>;
 
@@ -562,7 +564,7 @@ export function InvestigationChat({ caseId, chatId, active, onSendingChange, onO
                 {entry.graphCard && graphCard(entry.graphCard)}
                 {entry.activity ? (
                   <AnswerSources activity={entry.activity} onOpen={onOpenCitation}
-                    caseId={caseId} graphLinks={entry.graphLinks} onOpenGraph={onOpenGraph} />
+                    caseId={caseId} graphLinks={entry.graphLinks} graphCard={entry.graphCard} onOpenGraph={onOpenGraph} />
                 ) : entry.readSources?.length ? (
                   <p className="muted">Files read: {entry.readSources.map((source, index) => (
                     <Fragment key={source.id}>

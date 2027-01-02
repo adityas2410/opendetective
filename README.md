@@ -70,7 +70,7 @@ Reopen a saved conversation to see links recovered from its locally recorded gra
 
 For troubleshooting, the local chat database saves the graph references offered during a search, their supporting source locations, and which links were used, corrected or rejected. These details are available for new searches only.
 
-Expand **Sources used** beneath an answer to review the evidence for that turn. **Graph references** lists each linked node and relationship once. Click a name or relationship to open it in **Graph**. The filename beneath each link helps distinguish namesakes. New relationship links show the direction from one node to the other.
+Expand **Sources used** beneath an answer to review the evidence for that turn. **Graph references** includes links from the answer and the **Graph updated** confirmation. Each node and relationship appears once. Click a name or relationship to open it in **Graph**. The filename beneath each link helps distinguish namesakes. New relationship links show the direction from one node to the other.
 
 **Graph search** lists evidence linked to search results, including saved findings from file processing. If only saved findings matched, the heading reads **Saved findings**. **Evidence opened** lists original files read during the reply. Each section counts a file once, even when several rows or pages match. A file can appear in both sections. Click a row, page or line to inspect it. CSV calculations appear separately.
 

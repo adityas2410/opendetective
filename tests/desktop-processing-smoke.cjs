@@ -56,9 +56,18 @@ mock.startPythonWorker = () => {
       const common = { caseId: params.caseId, revision: savedGraph.revision, context: 'sample.txt',
         findingId: savedGraph.nodes[0].findings[0].id };
       const entity = { ...common, kind: 'entity', id: 'inventory-node', label: 'Inventory' };
+      const stockroom = { ...entity, id: 'stockroom', label: 'Stockroom' };
+      const relationship = { ...common, kind: 'relationship', source: entity.id, target: stockroom.id,
+        id: 'stored-in', label: 'Stored in', from: 'Inventory', to: 'Stockroom' };
+      const graphCard = { state: 'applied', turn: params.turnId, items: [entity, stockroom,
+        { ...common, kind: 'relationship', source: entity.id, target: stockroom.id, id: 'stored-in', label: 'Stored in' }] };
+      if (params.message === 'Check a calculation') {
+        return { messages: [{ role: 'human', text: params.message }, { role: 'ai', text: 'Synthetic reply', graphCard,
+          activity: { attempted: true, searches: [], files: [], calculations: [] } }] };
+      }
       return { provider: 'gemini', model: 'test-flash-lite', messages: [{role: 'human', text: params.message}, {role: 'ai',
         text: 'Synthetic reply\n\n[Inventory](#G1) [stored in](#G2) [Inventory](#G1) [Inventory](#G3) [Foreign](#G4) [Wrong](#G1)',
-        graphLinks: { G1: entity, G2: { ...common, kind: 'relationship', source: entity.id, target: 'stockroom', id: 'stored-in', label: 'Stored in', from: 'Inventory', to: 'Stockroom' },
+        graphCard, graphLinks: { G1: entity, G2: relationship,
           G3: { ...entity, id: 'deleted-item', context: 'lease.pdf' }, G4: { ...entity, label: 'Foreign', caseId: 'other-case' } },
         activity: { attempted: true, files: [{ id: params.catalog[1].id, name: 'Report.pdf', start: 2, end: 2, location: 'page 2' }],
           searches: [{ graph: 'matched', saved: true, partial: false, sources: [2, 3, 2].map(row => ({
@@ -427,7 +436,7 @@ app.whenReady().then(async () => {
   assert.match(await body(), /Sources used \u00b7 Graph search \(2 files\) \u00b7 Evidence opened \(1 file\) \u00b7 No graph matches/);
   await run('document.querySelector(".chat-sources summary").click()');
   assert.equal(await run('document.querySelectorAll(".chat-markdown .chat-graph-link").length'), 4);
-  assert.equal(await run('document.querySelectorAll(".chat-sources .chat-graph-link").length'), 3);
+  assert.equal(await run('document.querySelectorAll(".chat-sources .chat-graph-link").length'), 4);
   assert.deepEqual(await run('[...document.querySelectorAll(".chat-source-locations button")].map(b => b.textContent)'),
     ['row 2', 'row 3', 'page 2', 'page 2']);
   assert.deepEqual(await run('[...document.querySelectorAll(".chat-sources h4")].map(h => h.textContent)'),
@@ -463,6 +472,12 @@ app.whenReady().then(async () => {
   await until(() => button('Retry'), 'retry with existing consent');
   await until(() => calls.filter(x => x.method === 'chat:send').length === 3, 'no approval on retry');
   await until(async () => /Synthetic reply/.test(await body()), 'retry success');
+  await until(() => run('document.querySelector(".graph-result")?.innerText.includes("Stockroom")'), 'approved graph items');
+  await run('document.querySelector(".chat-sources summary").click()');
+  assert.deepEqual(await run('[...document.querySelectorAll(".chat-sources .chat-graph-link")].map(b => b.textContent)'),
+    ['Inventory', 'Stockroom', 'Stored in']);
+  await run('document.querySelectorAll(".chat-sources .chat-graph-link")[2].click()');
+  await until(async () => (await selectedItem()) === 'stored-in', 'approved relationship opens from sources');
   const sent = calls.find(x => x.method === 'chat:send').params;
   const api = 'window.investigationChat';
   const args = [sent.caseId, sent.chatId, sent.provider, sent.model];
