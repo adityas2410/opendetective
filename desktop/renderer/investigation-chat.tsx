@@ -111,6 +111,18 @@ function GraphLink({ item, onOpen, children }: {
     onClick={() => onOpen({ ...item })}>{children}</button>;
 }
 
+function graphReferenceLabel(references: Map<string, GraphReference>) {
+  let relationships = 0;
+  for (const item of references.values()) {
+    if (item.kind === 'relationship') relationships++;
+  }
+  const nodes = references.size - relationships;
+  const counts = [];
+  if (nodes) counts.push(nodes === 1 ? '1 node' : nodes + ' nodes');
+  if (relationships) counts.push(relationships === 1 ? '1 relationship' : relationships + ' relationships');
+  return 'Graph references (' + counts.join(', ') + ')';
+}
+
 function AnswerSources({ activity, onOpen, graphLinks, graphCard, caseId, onOpenGraph }: {
   graphCard?: GraphCard;
   graphLinks?: Record<string, GraphReference>;
@@ -132,9 +144,10 @@ function AnswerSources({ activity, onOpen, graphLinks, graphCard, caseId, onOpen
   const savedOnly = !graphMatched && searches.some(search => search.saved);
   const searchLabel = fileCountLabel(savedOnly ? 'Saved findings' : 'Graph search', matches);
   const evidenceLabel = fileCountLabel('Evidence opened', files);
+  const referenceLabel = references.size ? graphReferenceLabel(references) : '';
   const methods = [];
+  if (referenceLabel) methods.push(referenceLabel);
   if (matches.length || graphMatched || savedOnly) methods.push(searchLabel);
-  else if (references.size) methods.push('Graph references');
   if (files.length) methods.push(evidenceLabel);
   if (calculations.length) methods.push('CSV calculation');
   const labels = methods.length ? ['Sources used', ...methods] : [];
@@ -152,8 +165,8 @@ function AnswerSources({ activity, onOpen, graphLinks, graphCard, caseId, onOpen
           {index > 0 && ' · '}<span>{label}</span>
         </Fragment>
       ))}</summary>
-      {references.size > 0 && <section>
-        <h4>Graph references</h4>
+      {referenceLabel && <section>
+        <h4>{referenceLabel}</h4>
         <ul className="chat-source-list">
           {Array.from(references.values(), item => (
             <li key={item.id}>

@@ -433,14 +433,14 @@ app.whenReady().then(async () => {
   await until(async () => /including files you add later/.test(await body()), 'approval explains future files');
   await until(() => button('Approve chat and send'), 'single chat approval');
   await until(async () => /Synthetic reply/.test(await body()), 'chat reply');
-  assert.match(await body(), /Sources used \u00b7 Graph search \(2 files\) \u00b7 Evidence opened \(1 file\) \u00b7 No graph matches/);
+  assert.match(await body(), /Sources used \u00b7 Graph references \(3 nodes, 1 relationship\) \u00b7 Graph search \(2 files\) \u00b7 Evidence opened \(1 file\) \u00b7 No graph matches/);
   await run('document.querySelector(".chat-sources summary").click()');
   assert.equal(await run('document.querySelectorAll(".chat-markdown .chat-graph-link").length'), 4);
   assert.equal(await run('document.querySelectorAll(".chat-sources .chat-graph-link").length'), 4);
   assert.deepEqual(await run('[...document.querySelectorAll(".chat-source-locations button")].map(b => b.textContent)'),
     ['row 2', 'row 3', 'page 2', 'page 2']);
   assert.deepEqual(await run('[...document.querySelectorAll(".chat-sources h4")].map(h => h.textContent)'),
-    ['Graph references', 'Graph search (2 files)', 'Evidence opened (1 file)']);
+    ['Graph references (3 nodes, 1 relationship)', 'Graph search (2 files)', 'Evidence opened (1 file)']);
   assert.match(await body(), /Inventory → Stored in → Stockroom/);
   assert.match(await body(), /lease.pdf/);
   assert.equal(await run('document.querySelectorAll(".chat-sources button[title*=Foreign]").length'), 0);
@@ -473,6 +473,8 @@ app.whenReady().then(async () => {
   await until(() => calls.filter(x => x.method === 'chat:send').length === 3, 'no approval on retry');
   await until(async () => /Synthetic reply/.test(await body()), 'retry success');
   await until(() => run('document.querySelector(".graph-result")?.innerText.includes("Stockroom")'), 'approved graph items');
+  assert.equal(await run('document.querySelector(".chat-sources summary span:nth-child(2)").textContent'),
+    'Graph references (2 nodes, 1 relationship)');
   await run('document.querySelector(".chat-sources summary").click()');
   assert.deepEqual(await run('[...document.querySelectorAll(".chat-sources .chat-graph-link")].map(b => b.textContent)'),
     ['Inventory', 'Stockroom', 'Stored in']);
