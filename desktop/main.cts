@@ -363,7 +363,7 @@ void app.whenReady().then(() => {
   ipcMain.handle('graph:checkpoints', async (_event, caseId: unknown, input: CheckpointRequest) => {
     requireCase(caseId);
     if (!requestPython || !processingRunner) throw new Error('Checkpoints require the development build.');
-    if (!input || !['list', 'save', 'restore', 'preview', 'delete'].includes(input.action) ||
+    if (!input || !['list', 'save', 'rename', 'restore', 'preview', 'delete'].includes(input.action) ||
         (input.checkpointId !== undefined && typeof input.checkpointId !== 'string')) {
       throw new Error('Invalid checkpoint request.');
     }

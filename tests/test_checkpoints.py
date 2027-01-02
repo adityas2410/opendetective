@@ -60,6 +60,27 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(len(self.act()["entries"]), 3)
         self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 1)
 
+    def test_rename_changes_only_the_saved_name(self):
+        key = self.save(name="Original")
+        self.save(name="Second")
+        before = self.act("preview", checkpointId=key)
+        self.act("rename", checkpointId=key, name="  First import  ")
+        after = self.act("preview", checkpointId=key)
+        before["entries"][1]["name"] = "First import"
+        self.assertEqual(after, before)
+        self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 1)
+        self.act("rename", checkpointId=key, name="FIRST IMPORT")
+        for invalid in ("  ", None, "x" * 121, " second "):
+            with self.subTest(name=invalid), self.assertRaises(GraphError):
+                self.act("rename", checkpointId=key, name=invalid)
+        other = self.fixture.create_case()
+        with self.assertRaises(GraphError):
+            checkpoints(self.data, other, dict(action="rename", checkpointId=key, name="Foreign"))
+        self.assertEqual(self.act()["entries"][1]["name"], "FIRST IMPORT")
+        self.act("delete", checkpointId=key)
+        with self.assertRaises(GraphError):
+            self.act("rename", checkpointId=key, name="Deleted")
+
     def test_removal_deletes_only_dependent_snapshots(self):
         earlier = self.save()
         new = self.add("Second record")
@@ -127,6 +148,8 @@ class CheckpointTests(unittest.TestCase):
             self.act("restore", checkpointId=old, revision=2, choice="save")
         self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 2)
         self.assertEqual(len(self.act()["entries"]), 2)
+        with self.assertRaisesRegex(GraphError, "Finish restoring"):
+            self.act("rename", checkpointId=old, name="During restore")
         self.act("restore", checkpointId=old, revision=2, choice="save")
         self.assertEqual(len(self.act()["entries"]), 2)
         self.assertEqual(load_saved_graph(self.data, self.case)["revision"], 3)

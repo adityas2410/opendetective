@@ -64,16 +64,35 @@ def current(db, data, case, expected):
     return graph
 
 
+def checkpoint_name(name):
+    if not isinstance(name, str) or len(name.strip()) > 120:
+        raise GraphError("Use up to 120 characters for the checkpoint name.")
+    return name.strip()
+
+
+def rename(db, case, key, name):
+    label = checkpoint_name(name)
+    if not label:
+        raise GraphError("Enter a checkpoint name.")
+    entries = list_saved(db, case)
+    target = next((entry for entry in entries if entry["id"] == key), None)
+    if not target:
+        raise GraphError("This checkpoint is no longer available.")
+    if target["restoring"] is not None:
+        raise GraphError("Finish restoring this checkpoint before renaming it.")
+    if any(entry["id"] != key and entry["name"].casefold() == label.casefold() for entry in entries):
+        raise GraphError("A checkpoint with this name already exists.")
+    db.execute("UPDATE graph_checkpoints SET name=? WHERE caseId=? AND id=?", (label, case, key))
+
+
 def save(db, directory, graph, name):
     case = graph["caseId"]
     validate_graph(graph, read_findings(db, case)[0])
     refs = sources(graph)
     if any(not available(directory, key) for key in refs):
         raise GraphError("A cited file is missing. Check the case evidence.")
-    if not isinstance(name, str) or len(name.strip()) > 120:
-        raise GraphError("Use up to 120 characters for the checkpoint name.")
     stamp = datetime.now(timezone.utc)
-    base = name.strip() or stamp.astimezone().strftime("%Y-%m-%d %H-%M")
+    base = checkpoint_name(name) or stamp.astimezone().strftime("%Y-%m-%d %H-%M")
     label = base
     taken = {row["name"].casefold() for row in list_saved(db, case)}
     suffix = 1
@@ -140,6 +159,8 @@ def checkpoints(data, case, request):
             result = {}
             if action == "save":
                 save(db, directory, current(db, data, case, request.get("revision")), request.get("name", ""))
+            elif action == "rename":
+                rename(db, case, key, request.get("name"))
             elif action == "preview":
                 result["preview"] = read_snapshot(db, case, key)
             elif action == "restore":

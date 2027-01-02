@@ -98,7 +98,7 @@ export interface GraphCheckpoint {
 }
 
 export interface CheckpointRequest {
-  action: 'list' | 'save' | 'preview' | 'delete' | 'restore';
+  action: 'list' | 'save' | 'rename' | 'preview' | 'delete' | 'restore';
   name?: string;
   checkpointId?: string;
   revision?: number;
